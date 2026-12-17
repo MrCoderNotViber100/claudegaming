@@ -224,3 +224,43 @@ def test_billboard_point_flattens_depth_but_keeps_lateral_offsets():
     # camera off to the side: the same head is a sideways offset and stays where it is
     x, y, z = billboard_point(10.0, 10.0, (14.0, 10.0, 2.7), cam_x=10.0, cam_y=30.0)
     assert (round(x, 6), round(y, 6), z) == (14.0, 10.0, 2.7)
+
+
+def test_heavy_blows_shake_off_the_stun():
+    """A stun window is worth a limited amount of damage, then the dragon throws the player off."""
+    w = flat_world()
+    p = god_player(40.0, 36.0)
+    d = Dragon(40.0, 32.0, 0.0, arena=ARENA)
+    d.force_stun(40.0, 32.0, w)
+    assert d.take_damage(50, "sword", "head") == 100
+    assert d.take_damage(50, "sword", "head") == 100
+    events = d.update(DT, w, p)
+    assert d.state == "ground"
+    assert any(e[0] == "shake_off" for e in events)
+    assert math.hypot(p.vx, p.vy) > 3.0               # flung away from the dragon
+    assert d.take_damage(50, "sword", "head") == 50   # no longer doubled
+
+
+def test_bolts_glance_off_a_dragon_on_the_ground():
+    d = Dragon(40.0, 32.0, 0.0, arena=ARENA)
+    d.state = "ground"
+    assert d.take_damage(80, "bolt") == 20
+    assert d.state == "ground"                        # only a dragon in the air is knocked down
+    d.state = "stunned"
+    assert d.take_damage(80, "bolt") == 20
+
+
+def test_grounded_dragon_spits_fire_at_a_player_out_of_reach_on_a_tower():
+    w = flat_world()
+    w.set_rect(36, 24, 39, 27, 6.0)
+    p = god_player(37.5, 25.5)
+    p.z = 6.0
+    d = Dragon(37.5, 31.0, 0.0, arena=ARENA)
+    d.force_stun(37.5, 31.0, w)
+    d.stun_time = 0.0
+    shots = []
+    for _ in range(30 * 8):
+        shots += [e[1] for e in d.update(DT, w, p) if e[0] == "fireball"]
+        if shots:
+            break
+    assert shots and shots[0].kind == "fireball"

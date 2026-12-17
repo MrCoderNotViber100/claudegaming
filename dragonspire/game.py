@@ -377,6 +377,14 @@ class Game:
                                 life=1.2, spread=1.5, up=1.0, gravity=3.0, size=0.12, drag=1.5)
         elif kind == "stunned":
             self.add_toast("It's down! Strike its head!", GOLD, 3.0)
+        elif kind == "shake_off":
+            self.sfx_at("roar", d.x, d.y, 1.4)
+            self.sfx_at("stomp", d.x, d.y, 1.0)
+            self.shake = max(self.shake, 0.8)
+            self.particles.emit(d.x, d.y, d.z + 0.3, 50, (120, 108, 96), color_end=(60, 54, 48), speed=5.0,
+                                life=1.0, spread=1.6, up=1.0, gravity=3.0, size=0.11, drag=1.5)
+            self.add_toast("It heaves you off! Back to the ballistae!" if e[1] else "Vyrmathax shakes off the blows!",
+                           RED, 3.0)
         elif kind == "enrage":
             self.add_toast("Vyrmathax is enraged! The lava rises!", RED, 4.0)
             self.sfx_at("roar", d.x, d.y, 1.6)
@@ -425,7 +433,10 @@ class Game:
             self.particles.emit(x, y, z, 40, (255, 120, 60), color_end=(80, 10, 10), speed=5.0, life=0.8,
                                 spread=0.3, up=1.0, gravity=5.0, size=0.07)
             if dealt > 0:
-                self.add_toast(f"Direct hit! -{int(dealt)}", GOLD, 2.5)
+                if dealt >= 50:
+                    self.add_toast(f"Direct hit! -{int(dealt)}", GOLD, 2.5)
+                else:
+                    self.add_toast(f"The bolt glances off its hide. -{int(dealt)}", CREAM, 2.5)
         elif kind == "bolt_stuck":
             _, x, y, z = e
             self.sfx_at("hit", x, y, 0.5)
@@ -448,7 +459,7 @@ class Game:
                 aim = (tx, ty, tz)
             else:
                 gx, gy = hx + fx * 6.0, hy + fy * 6.0
-                aim = (fx * 6.0, fy * 6.0, self.world.cell_height(gx, gy) - hz)
+                aim = (fx * 6.0, fy * 6.0, self.world.height_at(gx, gy) - hz)
             # start from the mouth as drawn on the billboard, not the true (deeper) head point
             cam = p.camera()
             mx, my, mz = billboard_point(d.x, d.y, (hx + fx * 0.5, hy + fy * 0.5, hz - 0.15), cam.x, cam.y)

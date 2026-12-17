@@ -17,6 +17,9 @@ ENRAGE_AT = 0.35
 ORBIT_ALT = 12.0              # above the arena floor
 BREATH_RANGE = 11.5
 BREATH_HALF_ANGLE = math.radians(26)
+STUN_BREAK = 200.0        # damage a stun window absorbs before the dragon throws the player off
+GROUND_BOLT_MULT = 0.25   # bolts glance off a dragon on the ground: the ballistae are for the sky
+SPIT_RANGE = 30.0
 
 # body-frame hit spheres per pose: (forward, side, up, radius, part)
 POSE_SPHERES = {
@@ -85,6 +88,8 @@ class Dragon:
         self.breath_cd = 1.5
         self.breathing = 0.0
         self.stun_time = 0.0
+        self.stun_damage = 0.0
+        self.spit_cd = 2.0
         self.flap = 0.0
         self.hit_flash = 0.0
         self.away = 0.0
@@ -103,6 +108,7 @@ class Dragon:
         self.z = world.height_at(x, y)
         self.vx = self.vy = self.vz = 0.0
         self.stun_time = self._stun_duration()
+        self.stun_damage = 0.0
         self._set("stunned")
 
     # ----------------------------------------------------------- queries
@@ -203,9 +209,13 @@ class Dragon:
         if not self.hittable or amount <= 0:
             return 0.0
         mult = 2.0 if (kind == "sword" and part == "head" and self.state == "stunned") else 1.0
+        if kind == "bolt" and not self.airborne:
+            mult = GROUND_BOLT_MULT
         dealt = min(self.hp, amount * mult)
         self.hp -= dealt
         self.hit_flash = 1.0
+        if self.state == "stunned":
+            self.stun_damage += dealt
         if self.hp <= 0:
             self.hp = 0.0
             self._pending.append(("death",))
@@ -215,16 +225,9 @@ class Dragon:
                 self.fall = None
             self._set("dying")
             return dealt
-        if kind == "bolt":
-            if self.airborne:
-                self._start_fall(None)
-                self._set("fall")
-            elif self.state == "ground":
-                self.action = None
-                self.breathing = 0.0
-                self.stun_time = self._stun_duration()
-                self._set("stunned")
-                self._pending.append(("stunned",))
+        if kind == "bolt" and self.airborne:
+            self._start_fall(None)
+            self._set("fall")
         return dealt
 
     # ------------------------------------------------------------ update
@@ -260,12 +263,15 @@ class Dragon:
         elif st == "fall":
             self._fall(dt, world, ev)
         elif st == "stunned":
-            if self.timer >= self.stun_time:
+            broke = self.stun_damage >= STUN_BREAK
+            if broke or self.timer >= self.stun_time:
                 self._set("ground")
                 self.action = None
                 self.action_cd = 0.6
                 self.breath_cd = 1.2
                 ev.append(("recover",))
+                if broke:
+                    ev.append(("shake_off", self._shake_off(player)))
         elif st == "ground":
             self._ground(dt, world, player, ev)
         elif st == "dying":
@@ -351,6 +357,19 @@ class Dragon:
         if self.dive_timer <= 0 and alive and self._player_in_arena(player) and self.volley == 0:
             self._start_dive(player)
             ev.append(("dive",))
+
+    def _shake_off(self, player) -> bool:
+        """Battered awake: the dragon heaves up and flings away anyone close by."""
+        dx, dy = player.x - self.x, player.y - self.y
+        dist = math.hypot(dx, dy)
+        if dist > 6.5 or player.z > self.z + 3.0 or not hasattr(player, "vx"):
+            return False
+        if dist < 0.1:
+            dx, dy, dist = math.cos(self.yaw), math.sin(self.yaw), 1.0
+        player.vx += dx / dist * 9.0
+        player.vy += dy / dist * 9.0
+        player.vz = max(getattr(player, "vz", 0.0), 5.0)
+        return True
 
     def _fireball(self, player, spread: float) -> Projectile:
         hx, hy, hz = self.head_pos()
@@ -486,6 +505,7 @@ class Dragon:
                 self.timer = 0.0
             else:
                 self.stun_time = self._stun_duration()
+                self.stun_damage = 0.0
                 self._set("stunned")
                 ev.append(("stunned",))
 
@@ -499,6 +519,8 @@ class Dragon:
             self.yaw += max(-turn, min(turn, ang))
         self.action_cd -= dt
         self.breath_cd -= dt
+        self.spit_cd -= dt
+        high = player.z > self.z + 3.5                       # up on a tower, out of jaw and breath reach
         hx, hy, hz = self.head_pos()
         dhead = math.hypot(player.x - hx, player.y - hy)
         jaw_reach = abs(player.z + 0.9 - hz) < 2.2          # a player high on a tower is out of reach
@@ -538,6 +560,9 @@ class Dragon:
                 elif name == "breath":
                     self.breathing = 1.6
                     ev.append(("breath_start",))
+                elif name == "spit":
+                    self.spit_cd = 2.2 if self.enraged else 3.2
+                    ev.append(("fireball", self._fireball(player, 0.3)))
         elif self.action_cd <= 0 and alive:
             if dist < 6.8 and abs(ang) > 1.9 and tail_reach:
                 self.action = ("tail", 0.5)
@@ -545,9 +570,12 @@ class Dragon:
             elif dhead < 3.2 and abs(ang) < 0.9 and jaw_reach:
                 self.action = ("bite", 0.45)
                 ev.append(("windup", "bite"))
-            elif self.breath_cd <= 0 and dist < 13.0 and abs(ang) < 0.6:
+            elif self.breath_cd <= 0 and dist < 13.0 and abs(ang) < 0.6 and not high:
                 self.action = ("breath", 0.6)
                 ev.append(("windup", "breath"))
+            elif high and self.spit_cd <= 0 and dist < SPIT_RANGE and abs(ang) < 0.5:
+                self.action = ("spit", 0.5)
+                ev.append(("windup", "spit"))
         if self.timer >= (6.0 if self.enraged else 8.0) and self.action is None and self.breathing <= 0:
             self._set("takeoff")
             ev.append(("takeoff",))

@@ -99,3 +99,25 @@ def test_fire_breath_flames_reach_the_player_in_front_of_the_jaws():
                 seen_near = True
                 break
     assert seen_near
+
+
+def test_fire_breath_aimed_away_from_the_player_does_not_crash():
+    g = _arena_game()
+    d = g.dragon
+    p = g.player
+    p.god = True
+    cx, cy = g.town.poi["arena_center"]
+    p.respawn(cx, cy + 6.5, g.world.height_at(cx, cy + 6.5), -math.pi / 2)
+    g.step(1 / 30, InputState())
+    d.force_stun(cx, cy - 1.0, g.world)
+    d.stun_time = 0.0
+    for _ in range(30 * 8):
+        p.x, p.y = cx + 0.5, cy + 6.0
+        g.step(1 / 30, InputState())
+        if d.breathing > 0:
+            break
+    assert d.breathing > 0
+    d.yaw += math.pi                        # the jaws now point away from the player
+    for _ in range(10):
+        g.step(1 / 30, InputState())
+    assert len(g.particles) > 0
