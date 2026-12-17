@@ -1,0 +1,13 @@
+[project]
+name = "dragonspire"
+version = "1.0.0"
+description = "Dragonspire - Rooftops of Eldmoor: a medieval parkour simulator with a numpy raycasting engine (pygame)"
+requires-python = ">=3.10"
+dependencies = ["pygame>=2.1", "numpy>=1.22"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    "ignore::DeprecationWarning:pygame.*",
+    "ignore:pkg_resources is deprecated:UserWarning",
+]

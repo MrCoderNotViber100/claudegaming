@@ -20,7 +20,7 @@ SKY_HORIZON_FRAC = 0.78
 SKY_ELEV_TOP = math.pi / 2          # elevation of sky row 0
 SKY_ELEV_BOTTOM = -math.radians(25)  # elevation of the last sky row
 
-HAZE_COLOR = (186, 202, 218)
+HAZE_COLOR = (172, 190, 214)
 
 
 # ----------------------------------------------------------------------------

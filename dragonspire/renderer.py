@@ -159,12 +159,10 @@ class Renderer:
             return
         P = int(self.max_dist) + 4
         Wp, Hp = wm.w + 2 * P, wm.h + 2 * P
-        hp = np.full((Wp, Hp), BORDER_HEIGHT, np.float32)
-        hp[P:P + wm.w, P:P + wm.h] = wm.heights
-        fp = np.full((Wp, Hp), int(M.ROCK), np.int32)
-        fp[P:P + wm.w, P:P + wm.h] = wm.face
-        tp = np.full((Wp, Hp), int(M.ROCK), np.int32)
-        tp[P:P + wm.w, P:P + wm.h] = wm.top
+        # replicate the map edge outwards so mountain ridges keep their silhouette
+        hp = np.pad(wm.heights.astype(np.float32), P, mode="edge")
+        fp = np.pad(wm.face.astype(np.int32), P, mode="edge")
+        tp = np.pad(wm.top.astype(np.int32), P, mode="edge")
         self._P, self._stride = P, Hp
         self._hp, self._fp, self._tp = hp.ravel(), fp.ravel(), tp.ravel()
         self._pad_key = key
@@ -189,8 +187,8 @@ class Renderer:
         horizon = self.horizon_row(cam)
         eye = float(cam.z)
         # keep the camera inside the padded area
-        px = min(max(float(cam.x), -P + 2.0), wm.w + P - 2.0)
-        py = min(max(float(cam.y), -P + 2.0), wm.h + P - 2.0)
+        px = min(max(float(cam.x), 0.01), wm.w - 0.01)
+        py = min(max(float(cam.y), 0.01), wm.h - 0.01)
         dirx, diry = math.cos(cam.yaw), math.sin(cam.yaw)
         planex, planey = -diry * cam.plane, dirx * cam.plane
 
@@ -234,7 +232,7 @@ class Renderer:
             CURH[k] = cur_h
             # step into the next cell
             side = sdx < sdy
-            idx = idx + np.where(side, step_ix, step_iy)
+            idx = idx + np.where(done, 0, np.where(side, step_ix, step_iy))
             np.add(sdx, ddx, out=sdx, where=side)
             np.add(sdy, ddy, out=sdy, where=~side)
             nh = hp[idx]

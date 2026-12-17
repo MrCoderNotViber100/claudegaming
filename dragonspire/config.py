@@ -22,7 +22,7 @@ DEFAULT_QUALITY = "medium"
 # Renderer
 TEX_SIZE = 64
 MAX_DIST = 46.0          # rays stop here; fog is total at this distance
-FOG_START = 9.0          # fog begins
+FOG_START = 15.0         # fog begins
 MAX_STEPS = 80           # DDA steps per ray
 BORDER_HEIGHT = 40.0     # height of the world outside the map (cliffs)
 PLANE_LEN = 0.80         # camera plane half-width at distance 1 (~77 deg hfov)
