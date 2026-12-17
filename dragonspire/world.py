@@ -16,7 +16,7 @@ from .config import BORDER_HEIGHT, SHADOW_RES, SUN_AZIMUTH, SUN_ELEVATION
 from .materials import LIQUIDS, M
 
 
-@dataclass
+@dataclass(eq=False)
 class Collider:
     x: float
     y: float
@@ -65,15 +65,40 @@ class World:
                 self._col_grid.setdefault((cx, cy), []).append(c)
         return c
 
-    def move_collider(self, c: Collider, x: float, y: float) -> None:
-        """Re-register a (moving) collider at a new position."""
-        for lst in self._col_grid.values():
-            if c in lst:
-                lst.remove(c)
+    def _collider_cells(self, x: float, y: float, r: float):
+        for cx in range(int(math.floor(x - r)), int(math.floor(x + r)) + 1):
+            for cy in range(int(math.floor(y - r)), int(math.floor(y + r)) + 1):
+                yield cx, cy
+
+    def move_collider(self, c: Collider, x: float, y: float, top: float | None = None) -> None:
+        """Re-register a (moving) collider at a new position (and optional new top)."""
+        old = set(self._collider_cells(c.x, c.y, c.r))
+        new = set(self._collider_cells(x, y, c.r))
+        for key in old - new:
+            lst = self._col_grid.get(key)
+            if lst:
+                for i, other in enumerate(lst):
+                    if other is c:
+                        del lst[i]
+                        break
+        for key in new - old:
+            self._col_grid.setdefault(key, []).append(c)
         c.x, c.y = float(x), float(y)
-        for cx in range(int(math.floor(x - c.r)), int(math.floor(x + c.r)) + 1):
-            for cy in range(int(math.floor(y - c.r)), int(math.floor(y + c.r)) + 1):
-                self._col_grid.setdefault((cx, cy), []).append(c)
+        if top is not None:
+            c.top = float(top)
+
+    def remove_collider(self, c: Collider) -> None:
+        for key in self._collider_cells(c.x, c.y, c.r):
+            lst = self._col_grid.get(key)
+            if lst:
+                for i, other in enumerate(lst):
+                    if other is c:
+                        del lst[i]
+                        break
+        for i, other in enumerate(self.colliders):
+            if other is c:
+                del self.colliders[i]
+                break
 
     # ---------------------------------------------------------------- queries
     def in_bounds(self, cx: int, cy: int) -> bool:

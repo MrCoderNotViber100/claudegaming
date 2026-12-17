@@ -65,3 +65,15 @@ def test_liquid_lookup():
     w.set_rect(1, 1, 3, 3, -0.4, M.DIRT, M.WATER)
     assert w.liquid_at(1.5, 1.5) == M.WATER
     assert w.liquid_at(5.5, 5.5) is None
+
+
+def test_move_and_remove_collider():
+    w = World(16, 16)
+    c = w.add_collider(3.5, 3.5, 0.4, 2.0)
+    assert w.max_height_in_circle(3.5, 3.5, 0.2) == 2.0
+    w.move_collider(c, 9.5, 9.5, top=3.0)
+    assert w.max_height_in_circle(3.5, 3.5, 0.2) == 0.0
+    assert w.max_height_in_circle(9.5, 9.5, 0.2) == 3.0
+    w.remove_collider(c)
+    assert w.max_height_in_circle(9.5, 9.5, 0.2) == 0.0
+    assert c not in w.colliders
