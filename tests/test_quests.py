@@ -106,3 +106,11 @@ def test_taken_pickups_restored_from_state(town):
     st2 = GameState.from_dict(st.to_dict())
     tr2 = QuestTracker(town, st2)
     assert tr2.pickups[0].taken
+
+
+def test_every_ballista_tower_can_be_climbed_from_the_arena(town):
+    """The fight is only winnable if the player can get up to the ballistae."""
+    ex, ey = town.poi["arena_entrance"]
+    reach = reachable(town.world, (ex, ey))
+    for (x, y, z) in town.tower_tops:
+        assert reach[int(x), int(y)], f"ballista tower at ({x}, {y}, {z}) cannot be reached"
