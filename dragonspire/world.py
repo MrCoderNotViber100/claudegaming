@@ -1,0 +1,172 @@
+"""The heightmap world: per-cell heights and materials plus spatial queries.
+
+Arrays are indexed ``[x, y]``.  Every cell is a solid column from -infinity up to
+``heights[x, y]``; there are no overhangs.  Round props (trees, wells, the dragon)
+are registered as vertical cylinder colliders.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from .config import BORDER_HEIGHT, SHADOW_RES, SUN_AZIMUTH, SUN_ELEVATION
+from .materials import LIQUIDS, M
+
+
+@dataclass
+class Collider:
+    x: float
+    y: float
+    r: float
+    top: float          # absolute z of the collider's top
+    active: bool = True
+
+
+class World:
+    def __init__(self, w: int, h: int):
+        self.w = w
+        self.h = h
+        self.heights = np.zeros((w, h), np.float32)
+        self.face = np.full((w, h), int(M.STONE_BRICK), np.uint8)
+        self.top = np.full((w, h), int(M.GRASS), np.uint8)
+        self.colliders: list[Collider] = []
+        self._col_grid: dict[tuple[int, int], list[Collider]] = {}
+        self.shadow = None
+        self.shadow_res = SHADOW_RES
+        self.version = 0            # bumped whenever geometry changes
+
+    # ------------------------------------------------------------------ edits
+    def set_rect(self, x0: int, y0: int, x1: int, y1: int, height: float,
+                 face: int | None = None, top: int | None = None) -> None:
+        """Fill cells [x0, x1) x [y0, y1) (clipped to the map)."""
+        x0, x1 = max(0, int(x0)), min(self.w, int(x1))
+        y0, y1 = max(0, int(y0)), min(self.h, int(y1))
+        if x0 >= x1 or y0 >= y1:
+            return
+        self.heights[x0:x1, y0:y1] = height
+        if face is not None:
+            self.face[x0:x1, y0:y1] = int(face)
+        if top is not None:
+            self.top[x0:x1, y0:y1] = int(top)
+        self.version += 1
+
+    def set_cell(self, x: int, y: int, height: float, face: int | None = None,
+                 top: int | None = None) -> None:
+        self.set_rect(x, y, x + 1, y + 1, height, face, top)
+
+    def add_collider(self, x: float, y: float, r: float, top: float) -> Collider:
+        c = Collider(float(x), float(y), float(r), float(top))
+        self.colliders.append(c)
+        for cx in range(int(math.floor(x - r)), int(math.floor(x + r)) + 1):
+            for cy in range(int(math.floor(y - r)), int(math.floor(y + r)) + 1):
+                self._col_grid.setdefault((cx, cy), []).append(c)
+        return c
+
+    def move_collider(self, c: Collider, x: float, y: float) -> None:
+        """Re-register a (moving) collider at a new position."""
+        for lst in self._col_grid.values():
+            if c in lst:
+                lst.remove(c)
+        c.x, c.y = float(x), float(y)
+        for cx in range(int(math.floor(x - c.r)), int(math.floor(x + c.r)) + 1):
+            for cy in range(int(math.floor(y - c.r)), int(math.floor(y + c.r)) + 1):
+                self._col_grid.setdefault((cx, cy), []).append(c)
+
+    # ---------------------------------------------------------------- queries
+    def in_bounds(self, cx: int, cy: int) -> bool:
+        return 0 <= cx < self.w and 0 <= cy < self.h
+
+    def cell_height(self, cx: int, cy: int) -> float:
+        if 0 <= cx < self.w and 0 <= cy < self.h:
+            return float(self.heights[cx, cy])
+        return BORDER_HEIGHT
+
+    def height_at(self, x: float, y: float) -> float:
+        return self.cell_height(int(math.floor(x)), int(math.floor(y)))
+
+    def top_at(self, x: float, y: float) -> int:
+        cx, cy = int(math.floor(x)), int(math.floor(y))
+        if self.in_bounds(cx, cy):
+            return int(self.top[cx, cy])
+        return int(M.ROCK)
+
+    def liquid_at(self, x: float, y: float):
+        t = self.top_at(x, y)
+        return M(t) if t in LIQUIDS else None
+
+    def max_height_in_circle(self, x: float, y: float, r: float) -> float:
+        """Highest obstacle (cell or collider) overlapping the circle at (x, y)."""
+        best = -1e9
+        r2 = r * r
+        x0, x1 = int(math.floor(x - r)), int(math.floor(x + r))
+        y0, y1 = int(math.floor(y - r)), int(math.floor(y + r))
+        for cx in range(x0, x1 + 1):
+            nx = min(max(x, cx), cx + 1) - x
+            for cy in range(y0, y1 + 1):
+                ny = min(max(y, cy), cy + 1) - y
+                if nx * nx + ny * ny < r2 or (cx == math.floor(x) and cy == math.floor(y)):
+                    h = self.cell_height(cx, cy)
+                    if h > best:
+                        best = h
+                cols = self._col_grid.get((cx, cy))
+                if cols:
+                    for c in cols:
+                        if not c.active or c.top <= best:
+                            continue
+                        dx, dy = c.x - x, c.y - y
+                        rr = c.r + r
+                        if dx * dx + dy * dy < rr * rr:
+                            best = c.top
+        return best
+
+    def line_of_sight(self, x0, y0, z0, x1, y1, z1, step: float = 0.25) -> bool:
+        """True when the straight segment between the points clears all cells."""
+        dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
+        dist = math.sqrt(dx * dx + dy * dy)
+        n = max(1, int(dist / step))
+        for i in range(1, n):
+            t = i / n
+            if self.height_at(x0 + dx * t, y0 + dy * t) > z0 + dz * t:
+                return False
+        return True
+
+    # ---------------------------------------------------------------- shadows
+    def compute_shadows(self, sun_azimuth: float = SUN_AZIMUTH,
+                        sun_elevation: float = SUN_ELEVATION,
+                        max_len: float = 26.0) -> None:
+        """Build the sun 'shadow height' map (SHADOW_RES samples per cell).
+
+        A point (x, y, z) is in shadow when z < shadow_height(x, y).  Only geometry
+        inside the map casts shadows; shadows are limited to ``max_len`` metres.
+        """
+        res = self.shadow_res
+        hs = np.repeat(np.repeat(self.heights, res, axis=0), res, axis=1)
+        tan_e = math.tan(sun_elevation)
+        dx, dy = math.cos(sun_azimuth), math.sin(sun_azimuth)
+        steps = int(max_len * res)
+        pad = steps + 2
+        padded = np.pad(hs, pad, mode="constant", constant_values=-1e3)
+        W, H = hs.shape
+        shadow = np.full(hs.shape, -1e3, np.float32)
+        last = None
+        for k in range(1, steps + 1):
+            sx = int(round(k * dx))
+            sy = int(round(k * dy))
+            if (sx, sy) == last:
+                continue
+            last = (sx, sy)
+            t = math.hypot(sx, sy) / res
+            sl = padded[pad + sx:pad + sx + W, pad + sy:pad + sy + H]
+            np.maximum(shadow, sl - t * tan_e, out=shadow)
+        self.shadow = shadow
+
+    def shadow_height(self, x: float, y: float) -> float:
+        if self.shadow is None:
+            return -1e3
+        res = self.shadow_res
+        sx = min(max(int(x * res), 0), self.shadow.shape[0] - 1)
+        sy = min(max(int(y * res), 0), self.shadow.shape[1] - 1)
+        return float(self.shadow[sx, sy])
