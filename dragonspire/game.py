@@ -20,12 +20,16 @@ from .npc import NPC  # noqa: E402
 from .npc_art import build_npc_sprites, build_portrait  # noqa: E402
 from .player import InputState, Player  # noqa: E402
 from .props import build_prop_images  # noqa: E402
-from .quests import QUESTS, objective  # noqa: E402
+from .quests import QUESTS, active_quests, objective  # noqa: E402
 from .renderer import Renderer, SpriteInstance  # noqa: E402
 from .state import GameState  # noqa: E402
 from .textures import build_sky, build_textures  # noqa: E402
+from . import save as savefile  # noqa: E402
+from .inventory import quick_use  # noqa: E402
+from .settings import Settings  # noqa: E402
+from .ui import hud, screens  # noqa: E402
 from .ui.dialogue_box import DialogueScene  # noqa: E402
-from .ui.theme import CREAM, GOLD, font, text  # noqa: E402
+from .ui.theme import CREAM, GOLD, RED, font  # noqa: E402
 from .worldgen import build_eldmoor  # noqa: E402
 
 MOVE_CALLOUTS = {
@@ -45,7 +49,11 @@ class Game:
         self.screen = pygame.display.set_mode(WINDOW_SIZE)
         pygame.display.set_caption(TITLE)
         self.clock = pygame.time.Clock()
-        self.quality = quality or DEFAULT_QUALITY
+        self.settings = Settings.load()
+        if quality:
+            self.settings.quality = quality
+        self.quality = self.settings.quality or DEFAULT_QUALITY
+        self.autosave = not headless
         self.textures = build_textures(TEX_SIZE)
         self.sky = build_sky(1024, 512)
         self.haze = build_sky(1024, 512, haze_only=True)
@@ -72,6 +80,8 @@ class Game:
         self.dead_timer = 0.0
         self.fps = 0.0
         self.scenes: list = []
+        self._map_cache = None
+        self._mini_cache = None
 
     # ------------------------------------------------------------------ setup
     def start_new_game(self) -> None:
@@ -91,8 +101,94 @@ class Game:
         self._spawn_npcs()
         self.scenes = []
         self.toasts = []
-        self.add_toast("Eldmoor", GOLD, 4.0)
+        self.callouts = []
+        self.dead_timer = 0.0
+        self._map_cache = None
+        self._mini_cache = None
+        self.apply_settings()
+
+    # ------------------------------------------------------------ lifecycle
+    def boot(self) -> None:
+        """Fresh world behind the title screen."""
+        self.start_new_game()
+        self.push_scene(screens.TitleScene(self, savefile.has_save()))
+
+    def begin_play(self, load: bool = False) -> None:
+        """Leave the title screen and start playing (optionally from the save)."""
+        if load:
+            data = savefile.load_game()
+            if data is not None:
+                self.apply_save(data)
+        self.scenes = []
+        self._mouse_mode()
+        if load:
+            self.add_toast("Welcome back to Eldmoor", GOLD, 4.0)
+        else:
+            self.add_toast("Eldmoor", GOLD, 4.0)
         self.add_toast("Objective: " + objective(self.state, "main"), CREAM, 6.0)
+
+    def quit(self) -> None:
+        self.running = False
+
+    def save_payload(self) -> dict:
+        p = self.player
+        return {
+            "version": savefile.SAVE_VERSION,
+            "state": self.state.to_dict(),
+            "player": {"x": p.x, "y": p.y, "z": p.z, "yaw": p.yaw, "health": p.health,
+                       "max_health": p.max_health, "stats": dict(p.stats)},
+            "respawn": list(self.respawn_point),
+            "gate_open": bool(self.town.gate_open),
+            "time": self.time,
+        }
+
+    def save(self) -> bool:
+        if self.player is None or self.state is None or not self.player.alive:
+            return False
+        return savefile.save_game(self.save_payload())
+
+    def apply_save(self, data: dict) -> None:
+        try:
+            st = GameState.from_dict(data.get("state", {}))
+            pd = data.get("player", {})
+            x, y = float(pd.get("x", self.player.x)), float(pd.get("y", self.player.y))
+            if not (0.5 < x < self.world.w - 0.5 and 0.5 < y < self.world.h - 0.5):
+                raise ValueError("player outside the map")
+            self.state = st
+            self._install_hooks()
+            p = self.player
+            p.max_health = float(pd.get("max_health", 100.0))
+            z = max(float(pd.get("z", 0.0)), self.world.max_height_in_circle(x, y, p.radius))
+            p.respawn(x, y, z, float(pd.get("yaw", 0.0)))
+            p.health = max(1.0, min(p.max_health, float(pd.get("health", p.max_health))))
+            p.stats.update({k: v for k, v in dict(pd.get("stats", {})).items() if k in p.stats})
+            rp = data.get("respawn")
+            if isinstance(rp, list) and len(rp) == 4:
+                self.respawn_point = tuple(float(v) for v in rp)
+            if data.get("gate_open"):
+                self.town.open_north_gate()
+            self.time = float(data.get("time", 0.0))
+            self.on_load()
+        except (TypeError, ValueError, AttributeError):
+            self.add_toast("The save file was damaged - starting fresh.", RED, 5.0)
+
+    def on_load(self) -> None:
+        """Re-apply world changes recorded in the state (pickups taken, etc.)."""
+
+    def apply_settings(self) -> None:
+        s = self.settings.clamp()
+        self.mouse_sens = 0.0026 * s.sensitivity
+        self.invert_y = s.invert_y
+        if self.player is not None:
+            self.player.base_plane = s.plane
+            self.player.bob_scale = 1.0 if s.head_bob else 0.0
+        if self.world is not None and s.quality != self.quality:
+            self.set_quality(s.quality)
+        self.quality = s.quality
+        self.apply_audio_settings()
+
+    def apply_audio_settings(self) -> None:
+        """Volume changes (no-op until the audio system is installed)."""
 
     def set_quality(self, quality: str) -> None:
         self.quality = quality if quality in QUALITY_PRESETS else DEFAULT_QUALITY
@@ -184,8 +280,8 @@ class Game:
     def start_trial(self, name) -> None:          # replaced by the challenge system
         self.add_toast("Master Wren: 'The course isn't ready yet. Come back soon.'", CREAM, 4.0)
 
-    def open_shop(self, shop) -> None:            # replaced by the shop screen
-        self.add_toast("Mirela: 'My stall opens soon!'", CREAM, 3.0)
+    def open_shop(self, shop) -> None:
+        self.push_scene(screens.ShopScene(self, shop or "mirela"))
 
     def play_song(self, name) -> None:
         self.sfx("lute")
@@ -299,8 +395,8 @@ class Game:
         self.toasts = [[t, life - dt, c] for t, life, c in self.toasts if life - dt > 0]
         if not p.alive:
             self.dead_timer += dt
-            if self.dead_timer > 2.5:
-                self.respawn()
+            if self.dead_timer > 1.3 and not any(isinstance(sc, screens.DeathScene) for sc in self.scenes):
+                self.push_scene(screens.DeathScene(self))
         # fell out of the world somehow
         if p.z < -20:
             self.respawn()
@@ -348,9 +444,80 @@ class Game:
                 else:
                     self.add_toast(objective(st, qid), CREAM, 5.0)
                     self.sfx("quest")
+                if self.autosave:
+                    self.pending_autosave = True
             elif kind == "text":
                 self.add_toast(str(payload), CREAM)
         st.notices.clear()
+        if getattr(self, "pending_autosave", False) and self.top_scene() is None:
+            self.pending_autosave = False
+            self.save()
+
+    # ----------------------------------------------------------- objectives
+    QUEST_TARGETS = {
+        ("main", 1): "npc:aldric", ("main", 2): "npc:wren", ("main", 3): "npc:aldric",
+        ("main", 4): "pickup:dragon_scale", ("main", 5): "npc:bram", ("main", 6): "npc:aldric",
+        ("main", 7): "poi:arena_center", ("main", 8): "npc:aldric",
+        ("pages", 1): "pickup:page", ("pages", 2): "npc:tomas",
+        ("kite", 1): "pickup:kite", ("kite", 2): "npc:pip",
+        ("walls", 1): "towers", ("walls", 2): "npc:hilde",
+        ("bell", 1): "poi:bell_tower_top", ("bell", 2): "npc:maeve",
+    }
+
+    def objective_target(self, qid: str):
+        """World (x, y) the compass should point at for a quest, or None."""
+        spec = self.QUEST_TARGETS.get((qid, self.state.quest_stage(qid)))
+        if spec is None:
+            return None
+        kind, _, arg = spec.partition(":")
+        if kind == "npc":
+            n = self.npc(arg)
+            return (n.x, n.y) if n else None
+        if kind == "poi":
+            v = self.town.poi.get(arg)
+            return (v[0], v[1]) if v else None
+        if kind == "pickup":
+            return self.nearest_pickup(arg)
+        if kind == "towers":
+            return self.nearest_tower()
+        return None
+
+    def nearest_pickup(self, kind: str):
+        return None
+
+    def nearest_tower(self):
+        return None
+
+    def compass_markers(self) -> list:
+        out = []
+        for i, qid in enumerate(active_quests(self.state)[:3]):
+            t = self.objective_target(qid)
+            if t is None:
+                continue
+            color = GOLD if i == 0 else (150, 200, 240)
+            out.append((t[0], t[1], color, QUESTS[qid]["title"] if i == 0 else ""))
+        return out
+
+    def map_surface(self):
+        if self._map_cache is None or self._map_cache[0] != self.world.version:
+            self._map_cache = (self.world.version, hud.build_map_surface(self.world, self.textures))
+        return self._map_cache[1]
+
+    def minimap_surface(self):
+        if self._mini_cache is None or self._mini_cache[0] != self.world.version:
+            base = self.map_surface()
+            k = hud.MINI_SCALE
+            self._mini_cache = (self.world.version,
+                                pygame.transform.scale(base, (base.get_width() * k, base.get_height() * k)))
+        return self._mini_cache[1]
+
+    def death_tip(self) -> str:
+        tips = ["Crouch (Ctrl) just before landing from a height to roll.",
+                "Falls from above about four metres hurt. Roll, or climb down.",
+                "Sister Maeve at the chapel heals the wounded.",
+                "Press Q to drink a tonic when you are hurt.",
+                "Wall-run along walls to cross gaps you cannot jump."]
+        return tips[int(self.time * 7) % len(tips)]
 
     def respawn(self) -> None:
         x, y, z, yaw = self.respawn_point
@@ -358,8 +525,15 @@ class Game:
         self.dead_timer = 0.0
 
     # ----------------------------------------------------------------- draw
+    def current_camera(self):
+        for sc in reversed(self.scenes):
+            cam_fn = getattr(sc, "camera", None)
+            if cam_fn is not None:
+                return cam_fn()
+        return self.player.camera()
+
     def draw_world(self) -> None:
-        cam = self.player.camera()
+        cam = self.current_camera()
         frame = self.renderer.render(cam, self.visible_sprites(cam), self.time)
         pygame.surfarray.blit_array(self.frame_surf, frame)
         view = self.frame_surf
@@ -409,64 +583,7 @@ class Game:
             s.blit(bubble, box.topleft)
 
     def draw_hud(self) -> None:
-        s = self.screen
-        W, H = s.get_size()
-        p = self.player
-        # crosshair
-        pygame.draw.circle(s, (255, 255, 255), (W // 2, H // 2), 3, 1)
-        # bars
-        self._bar(24, H - 54, 260, 16, p.health / p.max_health, (196, 40, 40), "Health")
-        self._bar(24, H - 30, 260, 12, p.stamina / 100.0, (220, 190, 60), None)
-        self.draw_barks()
-        # interaction prompt
-        target = self.interact_target()
-        if target is not None and p.alive:
-            label = f"[E]  Talk to {target.name}"
-            r = text(s, label, font(24, bold=True), CREAM, (W // 2, H // 2 + 46), anchor="midtop",
-                     shadow=(0, 0, 0))
-            if target.title:
-                text(s, target.title, font(18), (220, 200, 160), (W // 2, r.bottom + 2), anchor="midtop",
-                     shadow=(0, 0, 0))
-        # move callouts
-        for i, (msg, life) in enumerate(reversed(self.callouts)):
-            a = max(0, min(255, int(255 * life)))
-            img = self.font.render(msg, True, (255, 236, 170))
-            img.set_alpha(a)
-            s.blit(img, (W // 2 - img.get_width() // 2, int(H * 0.62) + i * 26))
-        # toasts
-        y = 86
-        for msg, life, color in self.toasts:
-            img = font(22, bold=True).render(msg, True, color)
-            sh = font(22, bold=True).render(msg, True, (0, 0, 0))
-            a = int(255 * max(0.0, min(1.0, life * 1.5)))
-            img.set_alpha(a)
-            sh.set_alpha(int(a * 0.7))
-            s.blit(sh, (W // 2 - img.get_width() // 2 + 2, y + 2))
-            s.blit(img, (W // 2 - img.get_width() // 2, y))
-            y += 30
-        if p.hurt_flash > 0:
-            ov = pygame.Surface((W, H), pygame.SRCALPHA)
-            ov.fill((170, 0, 0, int(110 * min(1.0, p.hurt_flash))))
-            s.blit(ov, (0, 0))
-        if not p.alive:
-            ov = pygame.Surface((W, H), pygame.SRCALPHA)
-            ov.fill((40, 0, 0, 150))
-            s.blit(ov, (0, 0))
-            img = self.font_big.render("You have fallen...", True, (240, 220, 200))
-            s.blit(img, (W // 2 - img.get_width() // 2, H // 2 - 40))
-        if self.show_fps:
-            img = self.font_small.render(f"{self.fps:5.1f} fps  {p.speed:4.1f} m/s  {p.state}",
-                                         True, (255, 255, 255))
-            s.blit(img, (W - img.get_width() - 12, H - 26))
-
-    def _bar(self, x, y, w, h, frac, color, label) -> None:
-        s = self.screen
-        pygame.draw.rect(s, (20, 16, 14), (x - 2, y - 2, w + 4, h + 4))
-        pygame.draw.rect(s, (60, 50, 44), (x, y, w, h))
-        pygame.draw.rect(s, color, (x, y, int(w * max(0.0, min(1.0, frac))), h))
-        if label:
-            img = self.font_small.render(label, True, (240, 230, 210))
-            s.blit(img, (x + 6, y))
+        hud.draw_hud(self, self.screen)
 
     def draw(self) -> None:
         if self.world is not None and not any(sc.opaque for sc in self.scenes):
@@ -510,18 +627,29 @@ class Game:
         inp.sprint = bool(keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT])
         inp.crouch_held = bool(keys[pygame.K_LCTRL] or keys[pygame.K_c] or keys[pygame.K_RCTRL])
         inp.look_dx = mdx * self.mouse_sens
-        inp.look_dy = -mdy * self.mouse_sens
+        inp.look_dy = (mdy if self.invert_y else -mdy) * self.mouse_sens
         return inp
 
     def handle_play_key(self, e) -> None:
         """Keys pressed while playing (no overlay open)."""
         if e.key == pygame.K_ESCAPE:
-            if pygame.event.get_grab():
-                self.set_mouse_capture(False)
-            else:
-                self.running = False
+            self.sfx("click")
+            self.push_scene(screens.PauseScene(self))
         elif e.key == pygame.K_e:
             self.interact()
+        elif e.key == pygame.K_m:
+            self.sfx("page")
+            self.push_scene(screens.MapScene(self))
+        elif e.key == pygame.K_j:
+            self.sfx("page")
+            self.push_scene(screens.QuestLogScene(self))
+        elif e.key in (pygame.K_i, pygame.K_TAB):
+            self.sfx("page")
+            self.push_scene(screens.InventoryScene(self))
+        elif e.key == pygame.K_q:
+            msg = quick_use(self)
+            if msg:
+                self.add_toast(msg, CREAM, 2.0)
 
     def frame(self, dt: float, events) -> None:
         """Advance one frame: route input, simulate, draw."""
@@ -554,13 +682,15 @@ class Game:
         self.draw()
 
     def run(self) -> None:
-        self.start_new_game()
-        self._mouse_mode()
+        self.boot()
         while self.running:
             dt = min(self.clock.tick(TARGET_FPS) / 1000.0, 0.05)
             self.fps = self.clock.get_fps()
             self.frame(dt, pygame.event.get())
             pygame.display.flip()
+        if self.top_scene() is None or not isinstance(self.scenes[0], screens.TitleScene):
+            self.save()
+        self.settings.save()
         pygame.quit()
 
 

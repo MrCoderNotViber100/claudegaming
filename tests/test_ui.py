@@ -1,0 +1,125 @@
+import math
+
+import pygame
+
+from dragonspire.ui.widgets import Menu, MenuItem
+
+
+def key(k):
+    return pygame.event.Event(pygame.KEYDOWN, key=k, mod=0, unicode="", scancode=0)
+
+
+def click(pos):
+    return pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=pos)
+
+
+def test_menu_keyboard_navigation_skips_disabled():
+    pygame.init()
+    hits = []
+    m = Menu([MenuItem("New Game", lambda: hits.append("new")),
+              MenuItem("Continue", lambda: hits.append("cont"), enabled=False),
+              MenuItem("Quit", lambda: hits.append("quit"))], center=(400, 300))
+    assert m.index == 0
+    m.handle(key(pygame.K_DOWN))
+    assert m.index == 2
+    m.handle(key(pygame.K_RETURN))
+    assert hits == ["quit"]
+    m.handle(key(pygame.K_DOWN))          # wraps around to the first enabled item
+    assert m.index == 0
+
+
+def test_menu_mouse_click_activates_item():
+    pygame.init()
+    surf = pygame.Surface((800, 600))
+    hits = []
+    m = Menu([MenuItem("A", lambda: hits.append("a")), MenuItem("B", lambda: hits.append("b"))],
+             center=(400, 300))
+    m.draw(surf)
+    m.handle(click(m.rects[1].center))
+    assert hits == ["b"]
+
+
+def test_slider_and_choice_items_adjust_with_left_right():
+    pygame.init()
+    box = {"v": 0.5, "q": "medium"}
+    m = Menu([MenuItem("Volume", kind="slider", get=lambda: box["v"],
+                       set=lambda v: box.__setitem__("v", v), lo=0.0, hi=1.0, step=0.1),
+              MenuItem("Quality", kind="choice", get=lambda: box["q"],
+                       set=lambda v: box.__setitem__("q", v), choices=["low", "medium", "high"])],
+             center=(400, 300))
+    m.handle(key(pygame.K_RIGHT))
+    assert math.isclose(box["v"], 0.6)
+    m.handle(key(pygame.K_DOWN))
+    m.handle(key(pygame.K_LEFT))
+    assert box["q"] == "low"
+
+
+def test_pause_menu_opens_and_resumes(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAGONSPIRE_HOME", str(tmp_path))
+    from dragonspire.game import Game
+    from dragonspire.ui.screens import PauseScene
+    g = Game(headless=True, quality="low")
+    g.start_new_game()
+    g.frame(1 / 30, [key(pygame.K_ESCAPE)])
+    assert isinstance(g.top_scene(), PauseScene)
+    t = g.time
+    g.frame(1 / 30, [])
+    assert g.time == t                      # world paused
+    g.frame(1 / 30, [key(pygame.K_ESCAPE)])
+    assert g.top_scene() is None
+
+
+def test_title_new_game_and_continue(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAGONSPIRE_HOME", str(tmp_path))
+    from dragonspire.game import Game
+    from dragonspire.ui.screens import TitleScene
+    g = Game(headless=True, quality="low")
+    g.boot()
+    title = g.top_scene()
+    assert isinstance(title, TitleScene)
+    assert not title.menu.items[1].enabled          # no save yet: Continue disabled
+    g.frame(1 / 30, [key(pygame.K_RETURN)])         # New Game
+    g.frame(1 / 30, [])
+    assert g.top_scene() is None and g.player is not None
+    g.state.gold = 77
+    g.player.x += 3.0
+    assert g.save()
+    x = g.player.x
+    g.boot()
+    title = g.top_scene()
+    assert title.menu.items[1].enabled
+    g.frame(1 / 30, [key(pygame.K_DOWN), key(pygame.K_RETURN)])     # Continue
+    g.frame(1 / 30, [])
+    assert g.state.gold == 77 and abs(g.player.x - x) < 1e-6
+
+
+def test_overlay_screens_open_and_draw(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAGONSPIRE_HOME", str(tmp_path))
+    from dragonspire.game import Game
+    from dragonspire.ui import screens
+    g = Game(headless=True, quality="low")
+    g.start_new_game()
+    g.state.give("tonic", 2)
+    for k, cls in ((pygame.K_m, screens.MapScene), (pygame.K_j, screens.QuestLogScene),
+                   (pygame.K_i, screens.InventoryScene)):
+        g.frame(1 / 30, [key(k)])
+        assert isinstance(g.top_scene(), cls)
+        g.frame(1 / 30, [])
+        g.frame(1 / 30, [key(pygame.K_ESCAPE)])
+        assert g.top_scene() is None
+    g.open_shop("mirela")
+    assert isinstance(g.top_scene(), screens.ShopScene)
+    g.state.gold = 30
+    g.top_scene().buy("tonic")
+    assert g.state.count("tonic") == 3 and g.state.gold == 5
+
+
+def test_quick_use_heals_with_tonic(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAGONSPIRE_HOME", str(tmp_path))
+    from dragonspire.game import Game
+    g = Game(headless=True, quality="low")
+    g.start_new_game()
+    g.state.give("tonic", 1)
+    g.player.health = 20
+    g.frame(1 / 30, [key(pygame.K_q)])
+    assert g.player.health > 70 and g.state.count("tonic") == 0

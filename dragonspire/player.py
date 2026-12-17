@@ -47,6 +47,8 @@ class Player:
     def __init__(self, x: float, y: float, z: float = 0.0, yaw: float = 0.0):
         self.radius = PLAYER_RADIUS
         self.max_health = 100.0
+        self.base_plane = PLANE_LEN       # field of view (settings)
+        self.bob_scale = 1.0              # head bob amount (settings)
         self.respawn(x, y, z, yaw)
         self.stats = {"jumps": 0, "wallruns": 0, "mantles": 0, "vaults": 0,
                       "rolls": 0, "distance": 0.0, "deaths": 0, "walljumps": 0}
@@ -114,10 +116,10 @@ class Player:
         self.health = min(self.max_health, self.health + amount)
 
     def camera(self) -> Camera:
-        bob = math.sin(self.bob_phase) * 0.045 * self.bob_amount
+        bob = math.sin(self.bob_phase) * 0.045 * self.bob_amount * self.bob_scale
         z = self.z + self.eye + self.eye_offset + bob
         return Camera(self.x, self.y, z, self.yaw, self.pitch,
-                      PLANE_LEN * (1.0 + self.fov_kick), self.cam_roll)
+                      self.base_plane * (1.0 + self.fov_kick), self.cam_roll)
 
     # --------------------------------------------------------------- update
     def update(self, dt: float, inp: InputState, world) -> list:

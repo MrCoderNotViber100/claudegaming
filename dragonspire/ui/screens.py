@@ -1,0 +1,705 @@
+"""Full-screen and overlay screens: title, pause, settings, controls, quest log, map,
+inventory, shop, death and victory."""
+
+from __future__ import annotations
+
+import math
+
+import pygame
+
+from ..items import ITEMS, SHOPS, item_name, usable
+from ..quests import QUEST_ORDER, QUESTS, objective
+from . import Scene
+from .icons import coin_icon, item_icon
+from .theme import CREAM, GOLD, GOLD_DARK, INK, INK_SOFT, RED, draw_panel, font, text, wrap
+from .widgets import Menu, MenuItem
+
+
+def _dim(surf, alpha=150):
+    ov = pygame.Surface(surf.get_size(), pygame.SRCALPHA)
+    ov.fill((10, 8, 6, alpha))
+    surf.blit(ov, (0, 0))
+
+
+def _title(surf, s, y, size=64, color=GOLD):
+    W = surf.get_width()
+    f = font(size, bold=True)
+    for dx, dy in ((3, 3), (-1, -1)):
+        img = f.render(s, True, (20, 12, 6))
+        surf.blit(img, img.get_rect(center=(W // 2 + dx, y + dy)))
+    img = f.render(s, True, color)
+    surf.blit(img, img.get_rect(center=(W // 2, y)))
+
+
+class MenuScene(Scene):
+    """A dimmed overlay with a heading and a vertical menu."""
+    heading = ""
+    pause_world = True
+    dim = 160
+
+    def __init__(self, game, items, width=380, y=None):
+        super().__init__(game)
+        W, H = game.screen.get_size()
+        self.menu = Menu(items, (W // 2, y or H // 2 + 30), width=width)
+        self.menu.sound = game.sfx
+
+    def back(self) -> None:
+        self.close()
+
+    def on_event(self, e) -> None:
+        if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
+            self.game.sfx("click")
+            self.back()
+            return
+        self.menu.handle(e)
+
+    def draw(self, surf) -> None:
+        _dim(surf, self.dim)
+        self.menu.layout()
+        if self.heading:
+            top = self.menu.rects[0].y if self.menu.rects else 200
+            _title(surf, self.heading, top - 70, 50)
+        self.menu.draw(surf)
+
+
+# ---------------------------------------------------------------- title screen
+class TitleScene(Scene):
+    pause_world = False
+    freeze_player = True
+    show_hud = False
+
+    def __init__(self, game, has_save: bool):
+        super().__init__(game)
+        W, H = game.screen.get_size()
+        self.t = 0.0
+        self.menu = Menu([
+            MenuItem("New Game", self.new_game),
+            MenuItem("Continue", self.continue_game, enabled=has_save),
+            MenuItem("Settings", lambda: game.push_scene(SettingsScene(game))),
+            MenuItem("Controls", lambda: game.push_scene(ControlsScene(game))),
+            MenuItem("Quit", game.quit),
+        ], (W // 2, int(H * 0.64)), width=320, item_h=44)
+        self.menu.sound = game.sfx
+
+    def new_game(self) -> None:
+        self.game.begin_play(load=False)
+
+    def continue_game(self) -> None:
+        self.game.begin_play(load=True)
+
+    def on_event(self, e) -> None:
+        if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
+            return
+        self.menu.handle(e)
+
+    def update(self, dt: float) -> None:
+        self.t += dt
+
+    def camera(self):
+        from ..renderer import Camera
+        a = self.t * 0.05 + 2.2
+        cx, cy = 64.0, 72.0
+        r = 24.0
+        x, y = cx + math.cos(a) * r, cy + math.sin(a) * r
+        yaw = math.atan2(cy - y, cx - x)
+        return Camera(x, y, 15.5, yaw, -0.36)
+
+    def draw(self, surf) -> None:
+        W, H = surf.get_size()
+        grad = pygame.Surface((W, H), pygame.SRCALPHA)
+        for y in range(0, H, 4):
+            a = int(150 * max(0.0, (y / H - 0.35) / 0.65) ** 1.2)
+            pygame.draw.rect(grad, (12, 8, 6, a), (0, y, W, 4))
+        surf.blit(grad, (0, 0))
+        _title(surf, "DRAGONSPIRE", int(H * 0.2), 96)
+        _title(surf, "Rooftops of Eldmoor", int(H * 0.2) + 70, 34, CREAM)
+        self.menu.draw(surf)
+        text(surf, "A medieval parkour tale  -  WASD move, Space jump, Shift sprint, E talk", font(16),
+             (220, 206, 180), (W // 2, H - 18), anchor="midbottom", shadow=(0, 0, 0))
+
+
+# ---------------------------------------------------------------- pause
+class PauseScene(MenuScene):
+    heading = "Paused"
+
+    def __init__(self, game):
+        g = game
+        super().__init__(game, [
+            MenuItem("Resume", self.back),
+            MenuItem("Quest Log", lambda: g.push_scene(QuestLogScene(g))),
+            MenuItem("Map", lambda: g.push_scene(MapScene(g))),
+            MenuItem("Inventory", lambda: g.push_scene(InventoryScene(g))),
+            MenuItem("Settings", lambda: g.push_scene(SettingsScene(g))),
+            MenuItem("Controls", lambda: g.push_scene(ControlsScene(g))),
+            MenuItem("Save Game", self.save),
+            MenuItem("Quit to Title", self.quit_to_title),
+        ], width=340, y=game.screen.get_height() // 2 + 40)
+        self.saved_msg = 0.0
+
+    def save(self) -> None:
+        ok = self.game.save()
+        self.game.add_toast("Game saved." if ok else "Could not save the game!", GOLD if ok else RED)
+        self.saved_msg = 2.0
+
+    def quit_to_title(self) -> None:
+        self.game.save()
+        self.game.boot()
+
+    def update(self, dt):
+        self.saved_msg = max(0.0, self.saved_msg - dt)
+
+    def draw(self, surf) -> None:
+        super().draw(surf)
+        if self.saved_msg > 0:
+            text(surf, "Game saved", font(22, bold=True), GOLD, (surf.get_width() // 2, surf.get_height() - 40),
+                 anchor="center", shadow=(0, 0, 0))
+
+
+# ---------------------------------------------------------------- settings
+class SettingsScene(MenuScene):
+    heading = "Settings"
+
+    def __init__(self, game):
+        s = game.settings
+
+        def setter(name):
+            def f(v):
+                setattr(s, name, v)
+                s.clamp()
+                game.apply_settings()
+            return f
+
+        def getter(name):
+            return lambda: getattr(s, name)
+
+        items = [
+            MenuItem("Mouse sensitivity", kind="slider", get=getter("sensitivity"), set=setter("sensitivity"),
+                     lo=0.2, hi=3.0, step=0.1, fmt=lambda v: f"{v:.1f}x"),
+            MenuItem("Invert mouse Y", kind="toggle", get=getter("invert_y"), set=setter("invert_y")),
+            MenuItem("Field of view", kind="slider", get=getter("fov"), set=setter("fov"), lo=60, hi=100,
+                     step=1, fmt=lambda v: f"{int(v)} deg"),
+            MenuItem("Graphics quality", kind="choice", get=getter("quality"), set=setter("quality"),
+                     choices=["low", "medium", "high", "ultra"]),
+            MenuItem("Master volume", kind="slider", get=getter("master_volume"), set=setter("master_volume"),
+                     lo=0, hi=1, step=0.05, fmt=lambda v: f"{int(round(v * 100))}%"),
+            MenuItem("Music volume", kind="slider", get=getter("music_volume"), set=setter("music_volume"),
+                     lo=0, hi=1, step=0.05, fmt=lambda v: f"{int(round(v * 100))}%"),
+            MenuItem("Effects volume", kind="slider", get=getter("sfx_volume"), set=setter("sfx_volume"),
+                     lo=0, hi=1, step=0.05, fmt=lambda v: f"{int(round(v * 100))}%"),
+            MenuItem("Head bob", kind="toggle", get=getter("head_bob"), set=setter("head_bob")),
+            MenuItem("Minimap", kind="toggle", get=getter("show_minimap"), set=setter("show_minimap")),
+            MenuItem("Show FPS", kind="toggle", get=getter("show_fps"), set=setter("show_fps")),
+            MenuItem("Back", self.back),
+        ]
+        super().__init__(game, items, width=560, y=game.screen.get_height() // 2 + 30)
+        self.menu.item_h = 40
+        self.menu.gap = 6
+
+    def back(self) -> None:
+        self.game.settings.save()
+        self.close()
+
+
+# ---------------------------------------------------------------- controls
+CONTROLS = [
+    ("W A S D", "Move"), ("Mouse", "Look"), ("Space", "Jump / wall-jump / climb"),
+    ("Shift", "Sprint (uses stamina)"), ("Ctrl / C", "Crouch, slide while sprinting, roll on landing"),
+    ("E", "Talk / interact / fire ballista"), ("Left click", "Swing sword"), ("Q", "Drink a restorative"),
+    ("J", "Quest log"), ("M", "Map"), ("I / Tab", "Inventory"), ("Esc", "Pause menu"),
+    ("F3", "Show FPS"), ("F11", "Fullscreen"),
+]
+TIPS = [
+    "Jump at a ledge to grab it and pull yourself up.",
+    "Sprint alongside a wall and jump to wall-run; jump again to leap off.",
+    "Jump at a wall and press jump again to kick off it for extra height.",
+    "Crouch just before a hard landing to roll and take no damage.",
+    "Low walls and crates are vaulted automatically while sprinting.",
+]
+
+
+class ControlsScene(Scene):
+    def on_event(self, e) -> None:
+        if e.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+            if getattr(e, "key", None) in (pygame.K_ESCAPE, pygame.K_RETURN, pygame.K_SPACE) \
+                    or e.type == pygame.MOUSEBUTTONDOWN:
+                self.game.sfx("click")
+                self.close()
+
+    def draw(self, surf) -> None:
+        W, H = surf.get_size()
+        _dim(surf, 170)
+        box = pygame.Rect(W // 2 - 430, 70, 860, H - 140)
+        draw_panel(surf, box)
+        text(surf, "Controls", font(40, bold=True), (110, 30, 24), (box.centerx, box.y + 20), anchor="midtop")
+        y = box.y + 84
+        for k, v in CONTROLS:
+            text(surf, k, font(22, bold=True), INK, (box.x + 250, y), anchor="topright")
+            text(surf, v, font(22), INK, (box.x + 280, y))
+            y += 28
+        y += 10
+        text(surf, "Freerunning tips", font(24, bold=True), (110, 30, 24), (box.x + 60, y))
+        y += 34
+        for t in TIPS:
+            text(surf, "-  " + t, font(19), INK_SOFT, (box.x + 70, y))
+            y += 25
+        text(surf, "Press Esc to return", font(18), INK_SOFT, (box.centerx, box.bottom - 16), anchor="midbottom")
+
+
+# ---------------------------------------------------------------- quest log
+class QuestLogScene(Scene):
+    def __init__(self, game):
+        super().__init__(game)
+        st = game.state
+        self.quests = [q for q in QUEST_ORDER if st.quest_stage(q) > 0]
+        self.sel = 0
+        self.rows = []
+
+    def on_event(self, e) -> None:
+        if e.type == pygame.KEYDOWN:
+            if e.key in (pygame.K_ESCAPE, pygame.K_j, pygame.K_TAB):
+                self.game.sfx("click")
+                self.close()
+            elif e.key in (pygame.K_UP, pygame.K_w) and self.quests:
+                self.sel = (self.sel - 1) % len(self.quests)
+                self.game.sfx("tick")
+            elif e.key in (pygame.K_DOWN, pygame.K_s) and self.quests:
+                self.sel = (self.sel + 1) % len(self.quests)
+                self.game.sfx("tick")
+        elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+            for i, r in enumerate(self.rows):
+                if r.collidepoint(e.pos):
+                    self.sel = i
+                    self.game.sfx("tick")
+
+    def draw(self, surf) -> None:
+        W, H = surf.get_size()
+        _dim(surf, 150)
+        box = pygame.Rect(W // 2 - 480, 60, 960, H - 120)
+        draw_panel(surf, box)
+        text(surf, "Quest Log", font(40, bold=True), (110, 30, 24), (box.centerx, box.y + 18), anchor="midtop")
+        st = self.game.state
+        left = pygame.Rect(box.x + 30, box.y + 80, 330, box.h - 120)
+        self.rows = []
+        y = left.y
+        if not self.quests:
+            text(surf, "No quests yet. Talk to the townsfolk!", font(20), INK_SOFT, (left.x, y))
+        for i, qid in enumerate(self.quests):
+            q = QUESTS[qid]
+            done = st.quest_stage(qid) >= q["final"]
+            r = pygame.Rect(left.x, y, left.w, 40)
+            if i == self.sel:
+                hl = pygame.Surface(r.size, pygame.SRCALPHA)
+                hl.fill((140, 90, 40, 70))
+                surf.blit(hl, r.topleft)
+            mark = "v " if done else ("* " if qid == "main" else "- ")
+            text(surf, mark + q["title"], font(22, bold=True), INK_SOFT if done else INK, (r.x + 10, r.y + 8))
+            self.rows.append(r)
+            y += 44
+        pygame.draw.line(surf, GOLD_DARK, (left.right + 15, left.y), (left.right + 15, left.bottom), 2)
+        if self.quests:
+            qid = self.quests[self.sel]
+            q = QUESTS[qid]
+            stage = st.quest_stage(qid)
+            rx = left.right + 40
+            tw = box.right - rx - 30
+            text(surf, q["title"], font(30, bold=True), (110, 30, 24), (rx, left.y))
+            y = left.y + 50
+            status = "Completed" if stage >= q["final"] else "Current objective:"
+            text(surf, status, font(20, bold=True), INK_SOFT, (rx, y))
+            y += 30
+            if stage < q["final"]:
+                for line in wrap(objective(st, qid), font(24), tw):
+                    text(surf, line, font(24), INK, (rx, y))
+                    y += 30
+            y += 20
+            text(surf, "Progress", font(20, bold=True), INK_SOFT, (rx, y))
+            y += 30
+            for s in range(1, min(stage, q["final"]) + 1):
+                line = q["stages"][s].format(scales=3, pages=5, towers=4)
+                done_s = s < stage or stage >= q["final"]
+                text(surf, ("v  " if done_s else ">  ") + line, font(19), INK_SOFT if done_s else INK, (rx, y))
+                y += 26
+        text(surf, "J / Esc to close   -   Up/Down to select", font(17), INK_SOFT,
+             (box.centerx, box.bottom - 14), anchor="midbottom")
+
+
+# ---------------------------------------------------------------- map
+MAP_LABELS = [
+    ("Keep", "keep_door", -5.5), ("Chapel", "chapel_door", -9), ("Market", "market_square", 0),
+    ("Tavern", "tavern", 0), ("Forge", "forge", 0), ("Guild Yard", "guild_yard", 0),
+    ("South Gate", "south_gate", 2.5), ("North Gate", "north_gate", -2.5), ("Windmill", "windmill", 4),
+    ("Watchtower", "watchtower", 5), ("Dragonspire", "arena_center", 0), ("Stone Circle", "stone_circle", 4),
+    ("Pond", "pond", 4),
+]
+
+
+class MapScene(Scene):
+    def on_event(self, e) -> None:
+        if e.type == pygame.KEYDOWN and e.key in (pygame.K_ESCAPE, pygame.K_m):
+            self.game.sfx("click")
+            self.close()
+        elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 3:
+            self.close()
+
+    def draw(self, surf) -> None:
+        W, H = surf.get_size()
+        g = self.game
+        _dim(surf, 170)
+        size = min(H - 90, 620)
+        box = pygame.Rect(W // 2 - size // 2 - 150, (H - size) // 2, size, size)
+        draw_panel(surf, box.inflate(36, 36))
+        img = pygame.transform.scale(g.map_surface(), (size, size))
+        surf.blit(img, box.topleft)
+        pygame.draw.rect(surf, (60, 40, 20), box, 3)
+        k = size / g.world.w
+
+        def P(x, y):
+            return int(box.x + x * k), int(box.y + y * k)
+
+        for label, poi, dy in MAP_LABELS:
+            if poi in g.town.poi:
+                x, y = g.town.poi[poi][:2]
+                text(surf, label, font(16, bold=True), (60, 30, 14), P(x, y + dy), anchor="center",
+                     shadow=(230, 214, 180))
+        hover = None
+        mpos = pygame.mouse.get_pos()
+        for npc in g.npcs:
+            if npc.title in ("Guard",):
+                continue
+            c = P(npc.x, npc.y)
+            pygame.draw.circle(surf, (30, 20, 10), c, 5)
+            pygame.draw.circle(surf, (110, 180, 240), c, 4)
+            if math.hypot(c[0] - mpos[0], c[1] - mpos[1]) < 8:
+                hover = npc
+        for mx, my, color, label in g.compass_markers():
+            c = P(mx, my)
+            pts = [(c[0], c[1] - 10), (c[0] + 8, c[1]), (c[0], c[1] + 10), (c[0] - 8, c[1])]
+            pygame.draw.polygon(surf, color, pts)
+            pygame.draw.polygon(surf, (30, 20, 10), pts, 2)
+        p = g.player
+        c = P(p.x, p.y)
+        fx, fy = math.cos(p.yaw), math.sin(p.yaw)
+        rx, ry = -fy, fx
+        pts = [(c[0] + fx * 13, c[1] + fy * 13), (c[0] - fx * 8 + rx * 8, c[1] - fy * 8 + ry * 8),
+               (c[0] - fx * 4, c[1] - fy * 4), (c[0] - fx * 8 - rx * 8, c[1] - fy * 8 - ry * 8)]
+        pygame.draw.polygon(surf, (200, 30, 30), pts)
+        pygame.draw.polygon(surf, (255, 240, 220), pts, 2)
+        if hover is not None:
+            text(surf, f"{hover.name} - {hover.title}", font(18, bold=True), CREAM,
+                 (mpos[0] + 12, mpos[1] - 10), shadow=(0, 0, 0))
+        # legend
+        lx = box.right + 50
+        lb = pygame.Rect(lx, box.y, W - lx - 40, box.h)
+        draw_panel(surf, lb)
+        text(surf, "Eldmoor", font(32, bold=True), (110, 30, 24), (lb.centerx, lb.y + 16), anchor="midtop")
+        y = lb.y + 70
+        for sym, desc, col in (("arrow", "You", (200, 30, 30)), ("dot", "Townsfolk", (110, 180, 240)),
+                               ("diamond", "Objective", GOLD)):
+            if sym == "arrow":
+                pygame.draw.polygon(surf, col, [(lb.x + 30, y + 2), (lb.x + 40, y + 18), (lb.x + 20, y + 18)])
+            elif sym == "dot":
+                pygame.draw.circle(surf, col, (lb.x + 30, y + 10), 6)
+            else:
+                pygame.draw.polygon(surf, col, [(lb.x + 30, y), (lb.x + 38, y + 10), (lb.x + 30, y + 20),
+                                                (lb.x + 22, y + 10)])
+            text(surf, desc, font(20), INK, (lb.x + 56, y))
+            y += 32
+        y += 14
+        st = g.state
+        from ..quests import active_quests
+        for qid in active_quests(st)[:4]:
+            text(surf, QUESTS[qid]["title"], font(19, bold=True), (110, 30, 24), (lb.x + 20, y))
+            y += 24
+            for line in wrap(objective(st, qid), font(17), lb.w - 40):
+                text(surf, line, font(17), INK, (lb.x + 28, y))
+                y += 21
+            y += 8
+        text(surf, "M / Esc to close", font(16), INK_SOFT, (lb.centerx, lb.bottom - 12), anchor="midbottom")
+
+
+# ---------------------------------------------------------------- inventory
+class InventoryScene(Scene):
+    COLS = 5
+
+    def __init__(self, game):
+        super().__init__(game)
+        self.sel = 0
+        self.cells = []
+        self.use_rect = None
+        self.msg = ""
+
+    def items(self):
+        st = self.game.state
+        order = list(ITEMS.keys())
+        return [i for i in order if st.count(i) > 0] + [i for i in st.items if i not in ITEMS]
+
+    def use(self) -> None:
+        items = self.items()
+        if not items:
+            return
+        from ..inventory import use_item
+        item = items[min(self.sel, len(items) - 1)]
+        msg = use_item(self.game, item)
+        self.msg = msg or "You can't use that."
+        self.sel = min(self.sel, max(0, len(self.items()) - 1))
+
+    def on_event(self, e) -> None:
+        n = len(self.items())
+        if e.type == pygame.KEYDOWN:
+            if e.key in (pygame.K_ESCAPE, pygame.K_i, pygame.K_TAB):
+                self.game.sfx("click")
+                self.close()
+            elif e.key in (pygame.K_RIGHT, pygame.K_d) and n:
+                self.sel = (self.sel + 1) % n
+            elif e.key in (pygame.K_LEFT, pygame.K_a) and n:
+                self.sel = (self.sel - 1) % n
+            elif e.key in (pygame.K_DOWN, pygame.K_s) and n:
+                self.sel = min(n - 1, self.sel + self.COLS)
+            elif e.key in (pygame.K_UP, pygame.K_w) and n:
+                self.sel = max(0, self.sel - self.COLS)
+            elif e.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_e):
+                self.use()
+        elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+            for i, r in enumerate(self.cells):
+                if r.collidepoint(e.pos):
+                    self.sel = i
+                    self.game.sfx("tick")
+            if self.use_rect and self.use_rect.collidepoint(e.pos):
+                self.use()
+
+    def draw(self, surf) -> None:
+        W, H = surf.get_size()
+        _dim(surf, 150)
+        box = pygame.Rect(W // 2 - 470, 70, 940, H - 140)
+        draw_panel(surf, box)
+        g = self.game
+        st = g.state
+        text(surf, "Pack", font(40, bold=True), (110, 30, 24), (box.centerx, box.y + 16), anchor="midtop")
+        surf.blit(coin_icon(26), (box.x + 34, box.y + 30))
+        text(surf, f"{st.gold} gold", font(24, bold=True), (120, 80, 20), (box.x + 68, box.y + 43),
+             anchor="midleft")
+        items = self.items()
+        self.cells = []
+        gx, gy = box.x + 34, box.y + 90
+        cell = 92
+        for i, item in enumerate(items):
+            r = pygame.Rect(gx + (i % self.COLS) * (cell + 10), gy + (i // self.COLS) * (cell + 10), cell, cell)
+            pygame.draw.rect(surf, (90, 62, 36) if i == self.sel else (180, 156, 116), r, border_radius=6)
+            pygame.draw.rect(surf, GOLD if i == self.sel else (110, 80, 50), r, 3, border_radius=6)
+            ic = item_icon(item, 56)
+            surf.blit(ic, ic.get_rect(center=(r.centerx, r.centery - 6)))
+            n = st.count(item)
+            if n > 1:
+                text(surf, f"x{n}", font(18, bold=True), CREAM, (r.right - 8, r.bottom - 6), anchor="bottomright",
+                     shadow=(0, 0, 0))
+            self.cells.append(r)
+        if not items:
+            text(surf, "Your pack is empty.", font(22), INK_SOFT, (gx, gy))
+        # details
+        dx = gx + self.COLS * (cell + 10) + 20
+        dw = box.right - dx - 30
+        self.use_rect = None
+        if items:
+            item = items[min(self.sel, len(items) - 1)]
+            d = ITEMS.get(item, {})
+            text(surf, item_name(item), font(30, bold=True), (110, 30, 24), (dx, gy))
+            y = gy + 44
+            for line in wrap(d.get("desc", ""), font(21), dw):
+                text(surf, line, font(21), INK, (dx, y))
+                y += 27
+            if usable(item):
+                self.use_rect = pygame.Rect(dx, y + 16, 160, 44)
+                pygame.draw.rect(surf, (70, 46, 26), self.use_rect, border_radius=6)
+                pygame.draw.rect(surf, GOLD, self.use_rect, 2, border_radius=6)
+                text(surf, "Use  [Enter]", font(20, bold=True), CREAM, self.use_rect.center, anchor="center")
+        if self.msg:
+            text(surf, self.msg, font(20, bold=True), (120, 60, 20), (dx, box.bottom - 150))
+        # stats
+        ps = g.player.stats
+        y = box.bottom - 110
+        text(surf, "Freerunner's record", font(20, bold=True), (110, 30, 24), (box.x + 34, y))
+        stats = (f"Distance run: {ps['distance'] / 1000:.2f} km     Jumps: {ps['jumps']}     "
+                 f"Wall-runs: {ps['wallruns']}     Climbs: {ps['mantles']}     Vaults: {ps['vaults']}     "
+                 f"Rolls: {ps['rolls']}     Falls: {ps['deaths']}")
+        y += 30
+        for line in wrap(stats, font(18), box.w - 70):
+            text(surf, line, font(18), INK, (box.x + 34, y))
+            y += 22
+        text(surf, "I / Esc to close", font(16), INK_SOFT, (box.centerx, box.bottom - 12), anchor="midbottom")
+
+
+# ---------------------------------------------------------------- shop
+class ShopScene(Scene):
+    def __init__(self, game, shop_id: str):
+        super().__init__(game)
+        self.shop_id = shop_id
+        self.goods = SHOPS.get(shop_id, [])
+        self.sel = 0
+        self.rows = []
+        self.msg = "Take your time, friend."
+
+    def buy(self, item: str) -> bool:
+        st = self.game.state
+        price = ITEMS[item]["price"]
+        if st.gold < price:
+            self.msg = "You can't afford that, friend."
+            self.game.sfx("deny")
+            return False
+        st.add_gold(-price)
+        st.give(item)
+        self.msg = f"A fine choice! One {item_name(item)}."
+        self.game.sfx("coin")
+        return True
+
+    def on_event(self, e) -> None:
+        n = len(self.goods)
+        if e.type == pygame.KEYDOWN:
+            if e.key == pygame.K_ESCAPE:
+                self.game.sfx("click")
+                self.close()
+            elif e.key in (pygame.K_UP, pygame.K_w) and n:
+                self.sel = (self.sel - 1) % n
+                self.game.sfx("tick")
+            elif e.key in (pygame.K_DOWN, pygame.K_s) and n:
+                self.sel = (self.sel + 1) % n
+                self.game.sfx("tick")
+            elif e.key in (pygame.K_RETURN, pygame.K_SPACE, pygame.K_e) and n:
+                self.buy(self.goods[self.sel])
+        elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+            for i, r in enumerate(self.rows):
+                if r.collidepoint(e.pos):
+                    if self.sel == i:
+                        self.buy(self.goods[i])
+                    self.sel = i
+
+    def draw(self, surf) -> None:
+        W, H = surf.get_size()
+        _dim(surf, 140)
+        box = pygame.Rect(W // 2 - 400, 90, 800, H - 180)
+        draw_panel(surf, box)
+        st = self.game.state
+        text(surf, "Mirela's Wares", font(38, bold=True), (110, 30, 24), (box.centerx, box.y + 16), anchor="midtop")
+        surf.blit(coin_icon(24), (box.right - 170, box.y + 28))
+        text(surf, f"{st.gold} gold", font(22, bold=True), (120, 80, 20), (box.right - 140, box.y + 40),
+             anchor="midleft")
+        self.rows = []
+        y = box.y + 84
+        for i, item in enumerate(self.goods):
+            d = ITEMS[item]
+            r = pygame.Rect(box.x + 30, y, box.w - 60, 76)
+            if i == self.sel:
+                hl = pygame.Surface(r.size, pygame.SRCALPHA)
+                hl.fill((140, 90, 40, 70))
+                surf.blit(hl, r.topleft)
+                pygame.draw.rect(surf, GOLD_DARK, r, 2, border_radius=5)
+            surf.blit(item_icon(item, 56), (r.x + 10, r.y + 10))
+            text(surf, d["name"], font(24, bold=True), INK, (r.x + 84, r.y + 8))
+            text(surf, d["desc"], font(18), INK_SOFT, (r.x + 84, r.y + 40))
+            afford = st.gold >= d["price"]
+            text(surf, f"{d['price']} gold", font(22, bold=True), (120, 80, 20) if afford else (150, 60, 50),
+                 (r.right - 20, r.y + 12), anchor="topright")
+            have = st.count(item)
+            if have:
+                text(surf, f"owned: {have}", font(16), INK_SOFT, (r.right - 20, r.y + 44), anchor="topright")
+            self.rows.append(r)
+            y += 84
+        text(surf, self.msg, font(22, bold=True), (110, 30, 24), (box.centerx, box.bottom - 60), anchor="center")
+        text(surf, "Enter / click to buy   -   Esc to leave", font(17), INK_SOFT, (box.centerx, box.bottom - 14),
+             anchor="midbottom")
+
+
+# ---------------------------------------------------------------- death
+class DeathScene(Scene):
+    pause_world = False
+    freeze_player = True
+
+    def __init__(self, game):
+        super().__init__(game)
+        W, H = game.screen.get_size()
+        self.t = 0.0
+        self.menu = Menu([MenuItem("Rise Again", self.rise), MenuItem("Quit to Title", self.title)],
+                         (W // 2, H // 2 + 80), width=300)
+        self.menu.sound = game.sfx
+
+    def rise(self) -> None:
+        self.close()
+        self.game.respawn()
+
+    def title(self) -> None:
+        self.game.boot()
+
+    def on_event(self, e) -> None:
+        if self.t > 0.6:
+            self.menu.handle(e)
+
+    def update(self, dt):
+        self.t += dt
+
+    def draw(self, surf) -> None:
+        W, H = surf.get_size()
+        a = int(min(1.0, self.t / 0.8) * 170)
+        ov = pygame.Surface((W, H), pygame.SRCALPHA)
+        ov.fill((50, 0, 0, a))
+        surf.blit(ov, (0, 0))
+        _title(surf, "You have fallen", H // 2 - 60, 64, (230, 200, 180))
+        tip = self.game.death_tip()
+        text(surf, tip, font(20), CREAM, (W // 2, H // 2 - 8), anchor="center", shadow=(0, 0, 0))
+        if self.t > 0.6:
+            self.menu.draw(surf)
+
+
+# ---------------------------------------------------------------- victory
+class VictoryScene(Scene):
+    pause_world = False
+    freeze_player = True
+
+    LINES = [
+        "Vyrmathax the Ash-Wing is slain.",
+        "",
+        "The bells of Eldmoor ring out across the valley.",
+        "Greta pours free ale. Finn starts on verse one of forty-two.",
+        "Pip tells everyone he knew you first.",
+        "",
+        "DRAGONSPIRE  -  Rooftops of Eldmoor",
+        "",
+        "Design, code, art and sound: generated procedurally",
+        "Engine: a numpy heightmap raycaster in pygame",
+        "",
+        "Thank you for playing!",
+    ]
+
+    def __init__(self, game, stats: dict):
+        super().__init__(game)
+        self.t = 0.0
+        self.stats = stats
+
+    def on_event(self, e) -> None:
+        if self.t > 2.0 and e.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+            self.close()
+            self.game.add_toast("Return to Lord Aldric", GOLD, 5.0)
+
+    def update(self, dt):
+        self.t += dt
+
+    def draw(self, surf) -> None:
+        W, H = surf.get_size()
+        a = int(min(1.0, self.t / 1.5) * 200)
+        ov = pygame.Surface((W, H), pygame.SRCALPHA)
+        ov.fill((10, 6, 2, a))
+        surf.blit(ov, (0, 0))
+        _title(surf, "VICTORY", 110, 90)
+        y = 200
+        for i, line in enumerate(self.LINES):
+            if self.t * 3.0 < i:
+                break
+            text(surf, line, font(24, bold=(i in (0, 6))), GOLD if i in (0, 6) else CREAM, (W // 2, y),
+                 anchor="midtop", shadow=(0, 0, 0))
+            y += 32
+        if self.t > 4.0:
+            y += 10
+            for k, v in self.stats.items():
+                text(surf, f"{k}: {v}", font(20), (220, 206, 180), (W // 2, y), anchor="midtop", shadow=(0, 0, 0))
+                y += 26
+        if self.t > 2.0:
+            text(surf, "Press any key to continue exploring", font(18), (200, 190, 170), (W // 2, H - 30),
+                 anchor="midbottom", shadow=(0, 0, 0))

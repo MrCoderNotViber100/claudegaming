@@ -1,0 +1,255 @@
+"""In-game HUD: bars, gold, compass, minimap, objective, prompts, toasts, timers, boss bar."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pygame
+
+from ..materials import M
+from ..quests import QUESTS, active_quests, objective
+from ..textures import material_colors
+from .icons import coin_icon
+from .theme import CREAM, GOLD, GOLD_DARK, font, text
+
+MINI = 180          # minimap size in pixels
+MINI_SCALE = 3      # pixels per metre on the minimap
+
+
+def build_map_surface(world, textures) -> pygame.Surface:
+    """Top-down painted map of the world (1 px per cell), parchment tinted."""
+    cols = material_colors(textures).astype(np.float32)
+    top = world.top.astype(np.int64)
+    h = world.heights.astype(np.float32)
+    rgb = cols[top]
+    # hill shading (light from the north-west)
+    gx = np.zeros_like(h)
+    gy = np.zeros_like(h)
+    gx[1:-1, :] = h[2:, :] - h[:-2, :]
+    gy[:, 1:-1] = h[:, 2:] - h[:, :-2]
+    shade = np.clip(1.0 - (gx + gy) * 0.06, 0.55, 1.35)
+    lift = np.clip(h / 20.0, -0.2, 0.6)
+    rgb = rgb * shade[..., None] * (1.0 + lift[..., None] * 0.35)
+    # dark outlines where the height jumps (building edges, walls)
+    edge = np.zeros_like(h, bool)
+    edge[1:, :] |= np.abs(h[1:, :] - h[:-1, :]) > 1.2
+    edge[:, 1:] |= np.abs(h[:, 1:] - h[:, :-1]) > 1.2
+    rgb[edge] *= 0.55
+    water = top == int(M.WATER)
+    rgb[water] = rgb[water] * 0.4 + np.array([70, 110, 170], np.float32) * 0.6
+    parch = np.array([226, 208, 170], np.float32)
+    rgb = rgb * 0.78 + parch * 0.22
+    return pygame.surfarray.make_surface(np.clip(rgb, 0, 255).astype(np.uint8))
+
+
+def _angle_diff(a, b):
+    return (a - b + math.pi) % (2 * math.pi) - math.pi
+
+
+def _bar(surf, x, y, w, h, frac, color, label=None, value=None):
+    pygame.draw.rect(surf, (16, 12, 10), (x - 3, y - 3, w + 6, h + 6), border_radius=4)
+    pygame.draw.rect(surf, (54, 42, 34), (x, y, w, h), border_radius=3)
+    fw = int(w * max(0.0, min(1.0, frac)))
+    if fw > 0:
+        pygame.draw.rect(surf, color, (x, y, fw, h), border_radius=3)
+        hi = tuple(min(255, int(c * 1.25)) for c in color)
+        pygame.draw.rect(surf, hi, (x, y, fw, max(2, h // 3)), border_radius=3)
+    pygame.draw.rect(surf, GOLD_DARK, (x - 3, y - 3, w + 6, h + 6), 2, border_radius=4)
+    if label:
+        text(surf, label, font(15, bold=True), CREAM, (x + 8, y + h // 2), anchor="midleft", shadow=(0, 0, 0))
+    if value:
+        text(surf, value, font(15, bold=True), CREAM, (x + w - 8, y + h // 2), anchor="midright",
+             shadow=(0, 0, 0))
+
+
+def draw_compass(game, surf) -> None:
+    W = surf.get_width()
+    p = game.player
+    cw, ch = 560, 34
+    x0, y0 = W // 2 - cw // 2, 10
+    bg = pygame.Surface((cw, ch), pygame.SRCALPHA)
+    bg.fill((16, 12, 10, 150))
+    surf.blit(bg, (x0, y0))
+    pygame.draw.rect(surf, GOLD_DARK, (x0, y0, cw, ch), 1, border_radius=3)
+    half = math.pi * 0.5
+
+    def xpos(bearing):
+        rel = _angle_diff(bearing, p.yaw)
+        if abs(rel) > half:
+            return None
+        return x0 + cw / 2 + rel / half * (cw / 2)
+
+    for k in range(16):
+        b = -math.pi / 2 + k * math.pi / 8
+        x = xpos(b)
+        if x is None:
+            continue
+        if k % 4 == 0:
+            label = "NESW"[k // 4]
+            text(surf, label, font(22, bold=True), GOLD if label == "N" else CREAM, (x, y0 + ch // 2),
+                 anchor="center", shadow=(0, 0, 0))
+        elif k % 2 == 0:
+            text(surf, ["NE", "SE", "SW", "NW"][k // 4], font(14), (200, 186, 160), (x, y0 + ch // 2),
+                 anchor="center")
+        else:
+            pygame.draw.line(surf, (150, 130, 100), (x, y0 + 10), (x, y0 + ch - 10), 1)
+    # markers
+    for mx, my, color, label in game.compass_markers():
+        b = math.atan2(my - p.y, mx - p.x)
+        x = xpos(b)
+        d = math.hypot(mx - p.x, my - p.y)
+        if x is None:
+            rel = _angle_diff(b, p.yaw)
+            x = x0 + 8 if rel < 0 else x0 + cw - 8
+            pts = [(x, y0 + ch // 2 - 7), (x + (-8 if rel < 0 else 8), y0 + ch // 2), (x, y0 + ch // 2 + 7)]
+            pygame.draw.polygon(surf, color, pts)
+            continue
+        pts = [(x, y0 + ch - 2), (x - 7, y0 + ch + 9), (x + 7, y0 + ch + 9)]
+        pygame.draw.polygon(surf, color, pts)
+        pygame.draw.polygon(surf, (30, 20, 10), pts, 1)
+        if label:
+            text(surf, f"{label}  {int(d)} m", font(15, bold=True), color, (x, y0 + ch + 11), anchor="midtop",
+                 shadow=(0, 0, 0))
+    pygame.draw.line(surf, GOLD, (W // 2, y0 - 2), (W // 2, y0 + 6), 2)
+
+
+def draw_minimap(game, surf) -> None:
+    W = surf.get_width()
+    p = game.player
+    big = game.minimap_surface()
+    x0, y0 = W - MINI - 18, 16
+    view = pygame.Surface((MINI, MINI))
+    view.fill((40, 34, 28))
+    sx = p.x * MINI_SCALE - MINI / 2
+    sy = p.y * MINI_SCALE - MINI / 2
+    view.blit(big, (-sx, -sy))
+    # named NPC dots
+    for npc in game.npcs:
+        if npc.title in ("Guard",):
+            continue
+        dx, dy = (npc.x * MINI_SCALE - sx), (npc.y * MINI_SCALE - sy)
+        if 0 <= dx < MINI and 0 <= dy < MINI:
+            pygame.draw.circle(view, (40, 30, 20), (int(dx), int(dy)), 4)
+            pygame.draw.circle(view, (120, 190, 240), (int(dx), int(dy)), 3)
+    for mx, my, color, label in game.compass_markers():
+        dx, dy = mx * MINI_SCALE - sx, my * MINI_SCALE - sy
+        cx, cy = MINI / 2, MINI / 2
+        vx, vy = dx - cx, dy - cy
+        lim = MINI / 2 - 8
+        m = max(abs(vx), abs(vy))
+        if m > lim:
+            vx, vy = vx / m * lim, vy / m * lim
+        px, py = int(cx + vx), int(cy + vy)
+        pygame.draw.polygon(view, color, [(px, py - 7), (px + 6, py), (px, py + 7), (px - 6, py)])
+        pygame.draw.polygon(view, (30, 20, 10), [(px, py - 7), (px + 6, py), (px, py + 7), (px - 6, py)], 1)
+    # player arrow
+    c = (MINI // 2, MINI // 2)
+    fx, fy = math.cos(p.yaw), math.sin(p.yaw)
+    rx, ry = -fy, fx
+    pts = [(c[0] + fx * 9, c[1] + fy * 9), (c[0] - fx * 6 + rx * 6, c[1] - fy * 6 + ry * 6),
+           (c[0] - fx * 3, c[1] - fy * 3), (c[0] - fx * 6 - rx * 6, c[1] - fy * 6 - ry * 6)]
+    pygame.draw.polygon(view, (255, 250, 230), pts)
+    pygame.draw.polygon(view, (30, 20, 10), pts, 2)
+    surf.blit(view, (x0, y0))
+    pygame.draw.rect(surf, (16, 12, 10), (x0 - 4, y0 - 4, MINI + 8, MINI + 8), 3, border_radius=4)
+    pygame.draw.rect(surf, GOLD_DARK, (x0 - 2, y0 - 2, MINI + 4, MINI + 4), 2, border_radius=3)
+    text(surf, "N", font(16, bold=True), GOLD, (x0 + MINI // 2, y0 + 2), anchor="midtop", shadow=(0, 0, 0))
+
+
+def draw_objectives(game, surf) -> None:
+    st = game.state
+    qs = active_quests(st)
+    if not qs:
+        return
+    y = 16
+    x = 18
+    lines = []
+    for i, qid in enumerate(qs[:3]):
+        q = QUESTS[qid]
+        lines.append((q["title"], GOLD if i == 0 else (214, 190, 130), 19 if i == 0 else 16))
+        lines.append(("  " + objective(st, qid), CREAM if i == 0 else (210, 200, 180), 17 if i == 0 else 15))
+    w = max(font(s, bold=True).size(t)[0] for t, _, s in lines) + 26
+    h = sum(font(s).get_linesize() for _, _, s in lines) + 16
+    bg = pygame.Surface((w, h), pygame.SRCALPHA)
+    bg.fill((16, 12, 10, 140))
+    surf.blit(bg, (x - 8, y - 6))
+    pygame.draw.line(surf, GOLD_DARK, (x - 8, y - 6), (x - 8, y - 6 + h), 3)
+    for t, c, s in lines:
+        r = text(surf, t, font(s, bold=(c == GOLD or s == 16)), c, (x, y), shadow=(0, 0, 0))
+        y = r.bottom + 1
+
+
+def draw_hud(game, surf) -> None:
+    W, H = surf.get_size()
+    p = game.player
+    st = game.state
+    s = game.settings
+    # crosshair
+    pygame.draw.circle(surf, (0, 0, 0), (W // 2, H // 2), 4, 1)
+    pygame.draw.circle(surf, (255, 255, 255), (W // 2, H // 2), 3, 1)
+    draw_compass(game, surf)
+    if s.show_minimap:
+        draw_minimap(game, surf)
+    draw_objectives(game, surf)
+    # vitals
+    _bar(surf, 26, H - 58, 280, 18, p.health / p.max_health, (184, 34, 34), "Health",
+         f"{int(math.ceil(p.health))}/{int(p.max_health)}")
+    _bar(surf, 26, H - 31, 280, 11, p.stamina / 100.0, (220, 184, 56) if not p.exhausted else (150, 110, 60))
+    surf.blit(coin_icon(22), (26, H - 92))
+    text(surf, str(st.gold), font(22, bold=True), (255, 220, 110), (54, H - 81), anchor="midleft",
+         shadow=(0, 0, 0))
+    quick = [i for i in ("tonic", "bread", "ale") if st.count(i)]
+    if quick:
+        txt = "  ".join(f"{st.count(i)} {i}" for i in quick)
+        text(surf, f"[Q] use  ({txt})", font(15), (220, 206, 180), (110, H - 81), anchor="midleft",
+             shadow=(0, 0, 0))
+    game.draw_barks()
+    # interaction prompt
+    target = game.interact_target()
+    if target is not None and p.alive:
+        prompt = getattr(target, "prompt", None) or f"Talk to {target.name}"
+        r = text(surf, f"[E]  {prompt}", font(24, bold=True), CREAM, (W // 2, H // 2 + 46), anchor="midtop",
+                 shadow=(0, 0, 0))
+        sub = getattr(target, "title", "")
+        if sub:
+            text(surf, sub, font(18), (220, 200, 160), (W // 2, r.bottom + 2), anchor="midtop", shadow=(0, 0, 0))
+    # move callouts
+    for i, (msg, life) in enumerate(reversed(game.callouts)):
+        a = max(0, min(255, int(255 * life)))
+        img = font(22, bold=True).render(msg, True, (255, 236, 170))
+        img.set_alpha(a)
+        surf.blit(img, (W // 2 - img.get_width() // 2, int(H * 0.64) + i * 26))
+    # trial timer / boss bar hooks
+    trial = getattr(game, "trial", None)
+    if trial is not None and trial.active:
+        trial.draw_hud(surf)
+    boss = getattr(game, "dragon", None)
+    if boss is not None and boss.show_bar:
+        bw = 640
+        bx = W // 2 - bw // 2
+        text(surf, boss.title, font(24, bold=True), (240, 200, 160), (W // 2, H - 76), anchor="midbottom",
+             shadow=(0, 0, 0))
+        _bar(surf, bx, H - 70, bw, 16, boss.hp / boss.max_hp, (170, 40, 30) if not boss.enraged else (230, 90, 20))
+        if boss.state_label:
+            text(surf, boss.state_label, font(17, bold=True), CREAM, (W // 2, H - 44), anchor="midtop",
+                 shadow=(0, 0, 0))
+    # toasts
+    y = 84 if trial is None or not trial.active else 128
+    for msg, life, color in game.toasts:
+        a = int(255 * max(0.0, min(1.0, life * 1.5)))
+        f = font(22, bold=True)
+        img = f.render(msg, True, color)
+        sh = f.render(msg, True, (0, 0, 0))
+        img.set_alpha(a)
+        sh.set_alpha(int(a * 0.7))
+        surf.blit(sh, (W // 2 - img.get_width() // 2 + 2, y + 2))
+        surf.blit(img, (W // 2 - img.get_width() // 2, y))
+        y += 30
+    if p.hurt_flash > 0:
+        ov = pygame.Surface((W, H), pygame.SRCALPHA)
+        ov.fill((170, 0, 0, int(110 * min(1.0, p.hurt_flash))))
+        surf.blit(ov, (0, 0))
+    if s.show_fps or game.show_fps:
+        text(surf, f"{game.fps:5.1f} fps  {p.speed:4.1f} m/s  {p.state}", font(15), (255, 255, 255),
+             (W - 14, H - 12), anchor="bottomright", shadow=(0, 0, 0))
