@@ -52,3 +52,148 @@ def active_quests(state) -> list[str]:
 
 def done_quests(state) -> list[str]:
     return [q for q in QUEST_ORDER if state.quest_stage(q) >= QUESTS[q]["final"]]
+
+
+# ------------------------------------------------------------------ pickups
+import math  # noqa: E402
+from dataclasses import dataclass  # noqa: E402
+
+COIN_VALUE = 5
+
+
+@dataclass
+class Pickup:
+    id: str
+    kind: str          # dragon_scale | page | kite | coin
+    x: float
+    y: float
+    z: float
+    taken: bool = False
+
+
+SCALE_SPOTS = [(39.5, 60.5), (64.0, 49.0), (109.5, 66.5)]        # bell tower, donjon, watchtower
+PAGE_SPOTS = [(51.5, 68.0), (69.0, 61.0), (57.5, 81.5), (68.5, 81.5), (51.0, 75.0)]
+KITE_SPOT = (76.5, 71.5)
+EXTRA_COIN_SPOTS = [
+    (41.0, 72.0), (60.0, 97.6), (68.0, 97.6), (89.5, 64.5), (83.5, 72.5), (70.0, 53.5), (57.5, 53.5),
+    (35.0, 40.5), (92.0, 41.5), (35.5, 97.5), (92.0, 97.5), (55.5, 43.5), (75.5, 43.5), (108.0, 71.5),
+    (92.5, 76.0), (36.5, 70.0),
+]
+
+
+def place_pickups(town) -> list:
+    """Scales, pages, the kite and silver coins, all on reachable high places."""
+    from .reach import reachable
+    w = town.world
+    reach = reachable(w, (town.spawn[0], town.spawn[1]))
+    out = []
+
+    def add(kind, idx, x, y):
+        out.append(Pickup(f"{kind}_{idx}", kind, x, y, float(w.height_at(x, y))))
+
+    for i, (x, y) in enumerate(SCALE_SPOTS):
+        add("dragon_scale", i, x, y)
+    for i, (x, y) in enumerate(PAGE_SPOTS):
+        add("page", i, x, y)
+    add("kite", 0, *KITE_SPOT)
+    used = set(PAGE_SPOTS) | {KITE_SPOT}
+    spots = []
+    for (x0, y0, x1, y1, h) in town.houses:
+        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        if any(x0 <= ux < x1 and y0 <= uy < y1 for ux, uy in used):
+            continue
+        spots.append((cx, cy))
+    spots += EXTRA_COIN_SPOTS
+    n = 0
+    for (x, y) in spots:
+        if 0 <= int(x) < w.w and 0 <= int(y) < w.h and reach[int(x), int(y)] and w.liquid_at(x, y) is None:
+            add("coin", n, x, y)
+            n += 1
+    return out
+
+
+class QuestTracker:
+    """Pickups, trigger zones and automatic quest progress."""
+
+    def __init__(self, town, state):
+        self.town = town
+        self.state = state
+        self.pickups = place_pickups(town)
+        for p in self.pickups:
+            p.taken = state.flag("got:" + p.id)
+        bx, by = town.poi["bell_tower_top"]
+        self.bell = (bx, by, float(town.world.height_at(bx, by)))
+        self.events: list = []
+
+    def collect(self, p: Pickup) -> None:
+        st = self.state
+        p.taken = True
+        st.set_flag("got:" + p.id)
+        if p.kind == "coin":
+            st.add_gold(COIN_VALUE)
+        else:
+            st.give(p.kind)
+        self.events.append(("collect", p))
+
+    def update(self, player, dt: float) -> None:
+        st = self.state
+        if not getattr(player, "alive", True):
+            return
+        for p in self.pickups:
+            if p.taken:
+                continue
+            dx, dy = player.x - p.x, player.y - p.y
+            if dx * dx + dy * dy < 0.85 * 0.85 and p.z - 0.7 <= player.z <= p.z + 1.9:
+                self.collect(p)
+        if st.quest_stage("walls") == 1:
+            for i, (x, y, z) in enumerate(self.town.corner_towers):
+                if st.flag(f"tower_{i}"):
+                    continue
+                if math.hypot(player.x - x, player.y - y) < 2.4 and player.z >= z - 0.6:
+                    st.set_flag(f"tower_{i}")
+                    done = sum(1 for k in range(4) if st.flag(f"tower_{k}"))
+                    st.notices.append(("text", f"Tower {done}/4 - nothing here but pigeons."))
+                    self.events.append(("tower", i))
+        self.advance()
+
+    def advance(self) -> None:
+        st = self.state
+        if st.quest_stage("main") == 4 and st.count("dragon_scale") >= 3:
+            st.set_stage("main", 5)
+        if st.quest_stage("pages") == 1 and st.count("page") >= 5:
+            st.set_stage("pages", 2)
+        if st.quest_stage("kite") == 1 and st.count("kite") >= 1:
+            st.set_stage("kite", 2)
+        if st.quest_stage("walls") == 1 and all(st.flag(f"tower_{i}") for i in range(4)):
+            st.set_stage("walls", 2)
+
+    def bell_in_reach(self, player) -> bool:
+        bx, by, bz = self.bell
+        return math.hypot(player.x - bx, player.y - by) < 1.9 and player.z >= bz - 0.9
+
+    def ring_bell(self) -> None:
+        st = self.state
+        st.set_flag("bell_rung")
+        if st.quest_stage("bell") == 1:
+            st.set_stage("bell", 2)
+        self.events.append(("bell", None))
+
+    def nearest(self, kind: str, x: float, y: float):
+        best, bd = None, 1e18
+        for p in self.pickups:
+            if p.taken or p.kind != kind:
+                continue
+            d = (p.x - x) ** 2 + (p.y - y) ** 2
+            if d < bd:
+                best, bd = p, d
+        return best
+
+    def next_tower(self, x: float, y: float):
+        best, bd = None, 1e18
+        for i, (tx, ty, tz) in enumerate(self.town.corner_towers):
+            if self.state.flag(f"tower_{i}"):
+                continue
+            d = (tx - x) ** 2 + (ty - y) ** 2
+            if d < bd:
+                best, bd = (tx, ty), d
+        return best

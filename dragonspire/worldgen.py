@@ -52,6 +52,7 @@ class Town:
     houses: list = field(default_factory=list)       # (x0, y0, x1, y1, height)
     gate_cells: list = field(default_factory=list)
     tower_tops: list = field(default_factory=list)   # arena ballista spots (x, y, z)
+    corner_towers: list = field(default_factory=list)  # town wall corner tower tops (x, y, z)
     gate_open: bool = False
 
     def open_north_gate(self) -> None:
@@ -493,12 +494,12 @@ class _Builder:
         # farmhouse
         self.house(27, 90, 32, 96, 3.5, "timber", "s")
         # ruined watchtower in the east meadow
-        for x in range(105, 111):
-            for y in range(66, 72):
-                edge = x in (105, 110) or y in (66, 71)
-                if edge:
-                    h = rng.choice([3.0, 4.5, 6.0, 7.5, 9.0, 2.0])
-                    w.set_cell(x, y, h, M.MOSSY_STONE, M.MOSSY_STONE)
+        ring = [(x, 71) for x in range(105, 111)] + [(110, y) for y in range(70, 65, -1)] + \
+               [(x, 66) for x in range(109, 104, -1)] + [(105, y) for y in range(67, 71)]
+        profile = [1.2, 2.4, 3.6, 2.2, 4.4, 5.6, 6.8, 5.4, 7.0, 8.2, 9.4, 10.2, 8.6, 7.0, 5.0, 3.0,
+                   4.2, 1.5, 0.0, 2.6]
+        for (x, y), h in zip(ring, profile):
+            w.set_cell(x, y, h, M.MOSSY_STONE, M.MOSSY_STONE)
         w.set_rect(107, 68, 109, 70, 0.0, M.DIRT, M.DIRT)
         self.reserved[104:112, 65:73] = True
         self.poi["watchtower"] = (108.0, 69.0)
@@ -584,6 +585,54 @@ class _Builder:
         self.props.append(Prop("sign", 88.5, 36.5, w.height_at(88.5, 36.5), 1.7, 0.12))
         self.props.append(Prop("cart", 68.5, 103.0, w.height_at(68.5, 103.0), 1.4, 0.7))
 
+    def parkour_aids(self):
+        """Steps and crate stacks so the quest spots and most rooftops can be climbed."""
+        from .reach import reachable
+        w = self.w
+        # stone steps from the wall-walk up onto each corner tower
+        for (x, y) in ((39, 41), (88, 41), (39, 98), (88, 98)):
+            w.set_cell(x, y, 8.3, M.STONE_BRICK, M.STONE_BRICK)
+        self.corner_towers = [(35.0, 40.5, 10.0), (92.0, 41.5, 10.0), (35.5, 97.5, 10.0), (92.0, 97.5, 10.0)]
+        # buttresses up the keep's donjon
+        w.set_cell(57, 51, 11.0, M.STONE_BRICK, M.STONE_BRICK)
+        w.set_cell(57, 50, 13.0, M.STONE_BRICK, M.STONE_BRICK)
+        # crates behind the tavern (Pip's kite is on its roof)
+        w.set_cell(80, 72, 1.1, M.CRATE, M.CRATE)
+        w.set_cell(80, 71, 2.6, M.CRATE, M.CRATE)
+        # crate stacks against houses nobody can climb yet
+        reach = reachable(w, (64, 94))
+        prop_cells = {(int(p.x), int(p.y)) for p in self.props}
+        ground = {int(M.COBBLE), int(M.DIRT), int(M.GRASS), int(M.SAND)}
+
+        def free(x, y):
+            return (0 <= x < w.w and 0 <= y < w.h and w.heights[x, y] < 0.3 and int(w.top[x, y]) in ground
+                    and (x, y) not in prop_cells)
+
+        for (x0, y0, x1, y1, h) in self.houses:
+            cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+            if reach[cx, cy] or h < 3.0:
+                continue
+            c1h = round(h - 2.4, 2)
+            c2h = round(c1h - 1.9, 2) if c1h > 2.6 else None
+            sides = []
+            for x in range(x0 + 1, x1 - 1):
+                sides.append(((x, y1), (0, 1)))
+                sides.append(((x, y0 - 1), (0, -1)))
+            for y in range(y0 + 1, y1 - 1):
+                sides.append(((x1, y), (1, 0)))
+                sides.append(((x0 - 1, y), (-1, 0)))
+            for (ax, ay), (dx, dy) in sides:
+                cells = [(ax, ay), (ax + dx, ay + dy), (ax + 2 * dx, ay + 2 * dy), (ax + 3 * dx, ay + 3 * dy)]
+                side_cells = [(ax - dy, ay - dx), (ax + dy, ay + dx)]
+                if not all(free(*c) for c in cells + side_cells):
+                    continue
+                if not reach[cells[2]]:
+                    continue
+                w.set_cell(ax, ay, c1h, M.CRATE, M.CRATE)
+                if c2h is not None:
+                    w.set_cell(ax + dx, ay + dy, max(0.9, c2h), M.CRATE, M.CRATE)
+                break
+
     def finish(self) -> Town:
         w = self.w
         # colliders for solid props
@@ -594,7 +643,8 @@ class _Builder:
         spawn = (64.0, 94.5, 0.0, -math.pi / 2)
         return Town(world=w, spawn=spawn, poi=self.poi, props=self.props, paths=self.paths,
                     houses=self.houses, gate_cells=self.gate_cells,
-                    tower_tops=getattr(self, "tower_tops", []))
+                    tower_tops=getattr(self, "tower_tops", []),
+                    corner_towers=getattr(self, "corner_towers", []))
 
 
 def build_eldmoor(seed: int = 1234) -> Town:
@@ -608,4 +658,5 @@ def build_eldmoor(seed: int = 1234) -> Town:
     b.river()
     b.countryside()
     b.vegetation()
+    b.parkour_aids()
     return b.finish()

@@ -256,7 +256,7 @@ DIALOGUES["wren"] = {
                   [O("Thanks.", "hub")]),
         "times": N([("flag:trial_rooftop_gold", "Gold on the Rooftop Run. Even I'm impressed."),
                     ("flag:trial_rooftop_done", "You've finished the Rooftop Run. Beat your time for a better "
-                                                "medal - gold is under 50 seconds."),
+                                                "medal - gold is under 45 seconds."),
                     (None, "You haven't set a time yet.")],
                    [O("Back.", "hub")]),
     },

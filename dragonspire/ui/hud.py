@@ -235,7 +235,7 @@ def draw_hud(game, surf) -> None:
             text(surf, boss.state_label, font(17, bold=True), CREAM, (W // 2, H - 44), anchor="midtop",
                  shadow=(0, 0, 0))
     # toasts
-    y = 84 if trial is None or not trial.active else 128
+    y = 84 if trial is None or not trial.active else 146
     for msg, life, color in game.toasts:
         a = int(255 * max(0.0, min(1.0, life * 1.5)))
         f = font(22, bold=True)

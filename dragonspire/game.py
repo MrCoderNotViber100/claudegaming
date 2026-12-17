@@ -12,15 +12,19 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
 from . import story  # noqa: E402
+from .audio import Audio  # noqa: E402
+from .challenges import RooftopRun  # noqa: E402
 from .config import (DEFAULT_QUALITY, MAX_DIST, QUALITY_PRESETS, TARGET_FPS, TEX_SIZE,  # noqa: E402
                      TITLE, WINDOW_SIZE)
 from .dialogue import DialogueRunner  # noqa: E402
+from .fx_art import build_fx_images  # noqa: E402
 from .items import item_name  # noqa: E402
 from .npc import NPC  # noqa: E402
 from .npc_art import build_npc_sprites, build_portrait  # noqa: E402
+from .particles import Particles  # noqa: E402
 from .player import InputState, Player  # noqa: E402
 from .props import build_prop_images  # noqa: E402
-from .quests import QUESTS, active_quests, objective  # noqa: E402
+from .quests import QUESTS, QuestTracker, active_quests, objective  # noqa: E402
 from .renderer import Renderer, SpriteInstance  # noqa: E402
 from .state import GameState  # noqa: E402
 from .textures import build_sky, build_textures  # noqa: E402
@@ -37,6 +41,31 @@ MOVE_CALLOUTS = {
     "wallkick": "WALL KICK", "slide": "SLIDE", "roll": "ROLL",
 }
 
+# player event -> (sound, volume)
+EVENT_SOUNDS = {
+    "step": ("step", 0.42), "swim": ("swim", 0.5), "jump": ("jump", 0.55), "land": ("land", 0.6),
+    "land_hard": ("land_hard", 0.9), "roll": ("roll", 0.75), "slide": ("slide", 0.6), "splash": ("splash", 0.8),
+    "vault": ("vault", 0.6), "mantle": ("vault", 0.5), "wallrun": ("wallrun", 0.6), "wallstep": ("step", 0.38),
+    "walljump": ("jump", 0.7), "wallkick": ("vault", 0.7), "hurt": ("hurt", 0.8), "death": ("death", 0.9),
+    "burn": ("fireball", 0.3),
+}
+
+PICKUP_SIZE = {"coin": 0.42, "dragon_scale": 0.62, "page": 0.5, "kite": 1.0}
+PICKUP_SPARK = {"coin": (235, 235, 245), "dragon_scale": (255, 130, 50), "page": (250, 240, 200),
+                "kite": (250, 210, 70)}
+BELL_SHOUTS = ["The bell!", "Who's up the bell tower?", "Hark - the bell!", "Saints preserve us!",
+               "Is it the dragon?!", "Ring it again!"]
+
+
+class Interactable:
+    """Something in the world (not a person) that E does something to."""
+
+    def __init__(self, name: str, prompt: str, action, title: str = ""):
+        self.name = name
+        self.prompt = prompt
+        self.action = action
+        self.title = title
+
 
 def _angle_diff(a: float, b: float) -> float:
     return (a - b + math.pi) % (2 * math.pi) - math.pi
@@ -44,6 +73,7 @@ def _angle_diff(a: float, b: float) -> float:
 
 class Game:
     def __init__(self, headless: bool = False, quality: str | None = None):
+        pygame.mixer.pre_init(22050, -16, 2, 512)
         pygame.init()
         self.headless = headless
         self.screen = pygame.display.set_mode(WINDOW_SIZE)
@@ -58,6 +88,13 @@ class Game:
         self.sky = build_sky(1024, 512)
         self.haze = build_sky(1024, 512, haze_only=True)
         self.prop_images = build_prop_images()
+        self.fx_images = build_fx_images()
+        self.audio = Audio(enabled=not headless, warm=not headless)
+        self.particles = Particles()
+        self.tracker: QuestTracker | None = None
+        self.trial = None
+        self.amb_timer = 3.0
+        self.bell_cooldown = 0.0
         self.font_small = pygame.font.Font(None, 22)
         self.font = pygame.font.Font(None, 28)
         self.font_big = pygame.font.Font(None, 54)
@@ -98,6 +135,10 @@ class Game:
         self.state.set_stage("main", 1)
         self.state.notices.clear()
         self._install_hooks()
+        self.tracker = QuestTracker(self.town, self.state)
+        self.trial = None
+        self.particles.clear()
+        self._bell_target = Interactable("Chapel bell", "Ring the bell", self.ring_bell, "The Silent Bell")
         self._spawn_npcs()
         self.scenes = []
         self.toasts = []
@@ -112,6 +153,7 @@ class Game:
         """Fresh world behind the title screen."""
         self.start_new_game()
         self.push_scene(screens.TitleScene(self, savefile.has_save()))
+        self.audio.play_music("town")
 
     def begin_play(self, load: bool = False) -> None:
         """Leave the title screen and start playing (optionally from the save)."""
@@ -121,6 +163,7 @@ class Game:
                 self.apply_save(data)
         self.scenes = []
         self._mouse_mode()
+        self.audio.play_music("town")
         if load:
             self.add_toast("Welcome back to Eldmoor", GOLD, 4.0)
         else:
@@ -156,6 +199,8 @@ class Game:
                 raise ValueError("player outside the map")
             self.state = st
             self._install_hooks()
+            self.tracker = QuestTracker(self.town, self.state)
+            self.trial = None
             p = self.player
             p.max_health = float(pd.get("max_health", 100.0))
             z = max(float(pd.get("z", 0.0)), self.world.max_height_in_circle(x, y, p.radius))
@@ -188,7 +233,10 @@ class Game:
         self.apply_audio_settings()
 
     def apply_audio_settings(self) -> None:
-        """Volume changes (no-op until the audio system is installed)."""
+        s = self.settings
+        audio = getattr(self, "audio", None)
+        if audio is not None:
+            audio.set_volumes(s.master_volume, s.music_volume, s.sfx_volume)
 
     def set_quality(self, quality: str) -> None:
         self.quality = quality if quality in QUALITY_PRESETS else DEFAULT_QUALITY
@@ -277,8 +325,28 @@ class Game:
         self.state.set_flag("blessed")
         self.add_toast("Blessed: +25 maximum health", GOLD, 4.0)
 
-    def start_trial(self, name) -> None:          # replaced by the challenge system
-        self.add_toast("Master Wren: 'The course isn't ready yet. Come back soon.'", CREAM, 4.0)
+    def start_trial(self, name) -> None:
+        if self.trial is None:
+            self.trial = RooftopRun(self.town, self.state)
+        t = self.trial
+        x, y, z, yaw = t.start_pos
+        p = self.player
+        p.respawn(x, y, max(z, self.world.max_height_in_circle(x, y, p.radius)), yaw)
+        t.start(p)
+        self.add_toast(f"{t.name}: follow the banners! Gold under {int(t.gold_time)} s.", GOLD, 4.5)
+
+    def ring_bell(self) -> None:
+        if self.bell_cooldown > 0:
+            return
+        self.bell_cooldown = 2.2
+        self.tracker.ring_bell()
+        bx, by, bz = self.tracker.bell
+        self.sfx("bell", 1.0)
+        self.particles.emit(bx, by, bz + 1.6, 30, (255, 220, 140), speed=2.5, life=1.0, spread=0.2, up=0.5,
+                            gravity=1.0, size=0.05)
+        for npc in self.npcs:
+            if not npc.talking and math.hypot(npc.x - bx, npc.y - by) < 50 and self.rng.random() < 0.55:
+                npc.say(self.rng.choice(BELL_SHOUTS), 3.0)
 
     def open_shop(self, shop) -> None:
         self.push_scene(screens.ShopScene(self, shop or "mirela"))
@@ -287,7 +355,11 @@ class Game:
         self.sfx("lute")
 
     def sfx(self, name: str, volume: float = 1.0) -> None:
-        """Play a sound effect (no-op until the audio system is installed)."""
+        self.audio.play(name, volume)
+
+    def sfx_at(self, name: str, x: float, y: float, volume: float = 1.0) -> None:
+        cam = self.player.camera()
+        self.audio.play_at(name, x, y, (cam.x, cam.y, cam.yaw), volume)
 
     def after_dialogue(self) -> None:
         todo, self.pending = self.pending, []
@@ -348,18 +420,54 @@ class Game:
         out = []
         lim = MAX_DIST * MAX_DIST
         fx, fy = math.cos(cam.yaw), math.sin(cam.yaw)
+
+        def visible(x, y):
+            dx, dy = x - cam.x, y - cam.y
+            return dx * dx + dy * dy <= lim and dx * fx + dy * fy >= -1.0
+
         for npc in self.npcs:
-            dx, dy = npc.x - cam.x, npc.y - cam.y
-            if dx * dx + dy * dy > lim or dx * fx + dy * fy < -1.0:
+            if not visible(npc.x, npc.y):
                 continue
             view, mirror = npc.view_for(cam.x, cam.y)
             key = ("side_m" if mirror else "side") if view == "side" else view
             img = self.npc_sprites[npc.style_key][(key, npc.frame())]
             out.append(SpriteInstance(npc.x, npc.y, npc.z, npc.height, img, tag=npc))
+        fx_img = self.fx_images
+        t = self.time
+        if self.tracker is not None:
+            for pk in self.tracker.pickups:
+                if pk.taken or not visible(pk.x, pk.y):
+                    continue
+                img = fx_img[pk.kind]
+                ph = pk.x * 1.37 + pk.y * 0.71
+                size = PICKUP_SIZE[pk.kind]
+                spin = 0.15 + 0.85 * abs(math.cos(t * 2.2 + ph)) if pk.kind in ("coin", "dragon_scale") else 1.0
+                bob = 0.12 * math.sin(t * 2.4 + ph)
+                out.append(SpriteInstance(pk.x, pk.y, pk.z + 0.3 + bob, size, img, width=size * img.aspect * spin,
+                                          fullbright=pk.kind != "page", tag=pk))
+                if pk.kind == "dragon_scale":
+                    out.append(SpriteInstance(pk.x, pk.y, pk.z, 4.5, fx_img["beam"], width=1.1, blend="add",
+                                              fullbright=True))
+            bx, by, bz = self.tracker.bell
+            if visible(bx, by):
+                out.append(SpriteInstance(bx, by, bz, 2.5, fx_img["bell"], width=1.9))
+        trial = self.trial if self.trial is not None else None
+        cps = trial.checkpoints if trial is not None else ()
+        nxt = trial.next_index if trial is not None and trial.active else -1
+        for i, (x, y, z) in enumerate(cps):
+            if not visible(x, y):
+                continue
+            last = i == len(cps) - 1
+            out.append(SpriteInstance(x + 0.35, y + 0.35, z, 1.7, fx_img["pennant_gold" if last else "pennant"]))
+            if i == nxt:
+                out.append(SpriteInstance(x, y, z, 7.0, fx_img["beam"], width=1.6, blend="add", fullbright=True))
+            elif i == nxt + 1:
+                out.append(SpriteInstance(x, y, z, 4.0, fx_img["beam_blue"], width=0.9, blend="add",
+                                          fullbright=True))
         return out
 
     def interact_target(self):
-        """The NPC the player would talk to by pressing E, if any."""
+        """The NPC or object the player would use by pressing E, if any."""
         p = self.player
         if p is None or not p.alive:
             return None
@@ -373,24 +481,49 @@ class Game:
             if d > 0.05 and (dx * fx + dy * fy) / d < 0.5:
                 continue
             best, bd = npc, d
-        return best
+        if best is not None:
+            return best
+        for target in self.object_targets():
+            return target
+        return None
+
+    def object_targets(self):
+        """Usable objects in reach, nearest first."""
+        p = self.player
+        if self.tracker is not None and self.tracker.bell_in_reach(p):
+            yield self._bell_target
 
     def interact(self) -> None:
         target = self.interact_target()
         if isinstance(target, NPC):
             self.talk_to(target)
+        elif isinstance(target, Interactable):
+            target.action()
 
     def step(self, dt: float, inp: InputState) -> list:
         self.time += dt
         p = self.player
+        trial = self.trial
+        if trial is not None and trial.counting_down:
+            inp = InputState(look_dx=inp.look_dx, look_dy=inp.look_dy)
         events = p.update(dt, inp, self.world)
         for e in events:
             if e in MOVE_CALLOUTS:
                 self.callouts.append([MOVE_CALLOUTS[e], 1.0])
+        self._event_effects(events)
         self.callouts = [[t, life - dt] for t, life in self.callouts if life - dt > 0][-4:]
         for npc in self.npcs:
             npc.update(dt, self.world, p, self.rng)
         self._barks(dt)
+        self.bell_cooldown = max(0.0, self.bell_cooldown - dt)
+        if self.tracker is not None:
+            self.tracker.update(p, dt)
+            self._tracker_events(dt)
+        if trial is not None:
+            trial.update(p, dt)
+            self._trial_events()
+        self.particles.update(dt, self.world)
+        self._ambience(dt)
         self._drain_notices()
         self.toasts = [[t, life - dt, c] for t, life, c in self.toasts if life - dt > 0]
         if not p.alive:
@@ -401,6 +534,69 @@ class Game:
         if p.z < -20:
             self.respawn()
         return events
+
+    def _event_effects(self, events) -> None:
+        p = self.player
+        for e in events:
+            snd = EVENT_SOUNDS.get(e)
+            if snd is not None:
+                self.sfx(*snd)
+            if e in ("land_hard", "roll"):
+                self.particles.emit(p.x, p.y, p.z + 0.05, 18, (150, 132, 108), speed=1.6, life=0.6, spread=0.2,
+                                    up=0.6, gravity=2.5, size=0.06, drag=2.0)
+            elif e == "splash":
+                self.particles.emit(p.x, p.y, p.z + 0.1, 40, (190, 220, 240), speed=2.4, life=0.8, spread=0.2,
+                                    up=2.6, gravity=9.0, size=0.04)
+            elif e == "burn":
+                self.particles.emit(p.x, p.y, p.z + 0.2, 10, (255, 170, 60), color_end=(90, 30, 10), speed=0.6,
+                                    life=0.8, spread=0.25, up=1.2, size=0.04)
+
+    def _tracker_events(self, dt: float) -> None:
+        tr = self.tracker
+        for kind, arg in tr.events:
+            if kind == "collect":
+                pk = arg
+                self.particles.emit(pk.x, pk.y, pk.z + 0.6, 26, PICKUP_SPARK[pk.kind], speed=2.2, life=0.7,
+                                    spread=0.1, up=1.2, gravity=3.0, size=0.04)
+            elif kind == "tower":
+                self.sfx("checkpoint")
+        tr.events.clear()
+        # glinting dragon scales nearby
+        p = self.player
+        for pk in tr.pickups:
+            if pk.kind == "dragon_scale" and not pk.taken and self.rng.random() < dt * 6:
+                if abs(pk.x - p.x) < 40 and abs(pk.y - p.y) < 40:
+                    self.particles.emit(pk.x, pk.y, pk.z + 0.6, 1, (255, 190, 90), color_end=(120, 40, 10),
+                                        speed=0.4, life=1.2, spread=0.25, up=0.7, size=0.035)
+
+    def _trial_events(self) -> None:
+        t = self.trial
+        for kind, arg in t.events:
+            if kind == "beep":
+                self.sfx("beep")
+            elif kind == "go":
+                self.sfx("go")
+            elif kind == "checkpoint":
+                self.sfx("checkpoint")
+                x, y, z = t.checkpoints[arg - 1]
+                self.particles.emit(x, y, z + 1.0, 30, (255, 214, 110), speed=2.5, life=0.8, spread=0.3, up=1.0,
+                                    gravity=2.0, size=0.05)
+            elif kind == "finish":
+                self.sfx("fanfare")
+            elif kind == "fail":
+                self.sfx("deny")
+        t.events.clear()
+
+    def _ambience(self, dt: float) -> None:
+        p = self.player
+        self.audio.set_ambience(max(0.1, min(1.0, (p.z - 2.0) / 12.0)))
+        self.amb_timer -= dt
+        if self.amb_timer <= 0:
+            self.amb_timer = self.rng.uniform(3.5, 9.0)
+            a = self.rng.uniform(0, math.tau)
+            d = self.rng.uniform(6, 20)
+            self.sfx_at("bird", p.x + math.cos(a) * d, p.y + math.sin(a) * d, 0.7)
+        self.audio.update(dt)
 
     def _barks(self, dt: float) -> None:
         p = self.player
@@ -483,19 +679,29 @@ class Game:
         return None
 
     def nearest_pickup(self, kind: str):
-        return None
+        if self.tracker is None:
+            return None
+        pk = self.tracker.nearest(kind, self.player.x, self.player.y)
+        return (pk.x, pk.y) if pk is not None else None
 
     def nearest_tower(self):
-        return None
+        if self.tracker is None:
+            return None
+        return self.tracker.next_tower(self.player.x, self.player.y)
 
     def compass_markers(self) -> list:
         out = []
+        trial = self.trial
+        if trial is not None and trial.active:
+            x, y, _ = trial.next_checkpoint()
+            out.append((x, y, GOLD, f"Checkpoint {trial.next_index + 1}/{len(trial.checkpoints)}"))
         for i, qid in enumerate(active_quests(self.state)[:3]):
             t = self.objective_target(qid)
             if t is None:
                 continue
-            color = GOLD if i == 0 else (150, 200, 240)
-            out.append((t[0], t[1], color, QUESTS[qid]["title"] if i == 0 else ""))
+            first = i == 0 and not out
+            color = GOLD if first else (150, 200, 240)
+            out.append((t[0], t[1], color, QUESTS[qid]["title"] if first else ""))
         return out
 
     def map_surface(self):
@@ -535,6 +741,7 @@ class Game:
     def draw_world(self) -> None:
         cam = self.current_camera()
         frame = self.renderer.render(cam, self.visible_sprites(cam), self.time)
+        self.particles.draw(self.renderer, frame, cam)
         pygame.surfarray.blit_array(self.frame_surf, frame)
         view = self.frame_surf
         if abs(cam.roll) > 0.004:
