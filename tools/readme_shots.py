@@ -1,0 +1,152 @@
+"""Render the screenshots used by the README (headless).
+
+Usage: python tools/readme_shots.py [OUTDIR]   (default: docs/screenshots)
+"""
+
+import math
+import os
+import sys
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+import pygame  # noqa: E402
+
+from dragonspire.game import Game  # noqa: E402
+from dragonspire.player import InputState  # noqa: E402
+from dragonspire.ui import screens  # noqa: E402
+from dragonspire.worldgen import ARENA_FLOOR  # noqa: E402
+
+DT = 1 / 30
+
+
+def save(g, out, name):
+    g.draw()
+    pygame.image.save(g.screen, os.path.join(out, name + ".png"))
+    print("saved", name)
+
+
+def place(g, x, y, yaw, pitch, z=None):
+    p = g.player
+    w = g.world
+    p.respawn(x, y, z if z is not None else w.max_height_in_circle(x, y, p.radius), yaw)
+    p.pitch = pitch
+
+
+def fresh(quality="high"):
+    g = Game(headless=True, quality=quality)
+    g.start_new_game()
+    g.scenes = []
+    return g
+
+
+def title(out):
+    g = fresh()
+    g.push_scene(screens.TitleScene(g, False))
+    for _ in range(45):
+        g.frame(DT, [])
+    save(g, out, "01_title")
+
+
+def rooftops(out):
+    g = fresh()
+    place(g, 57.0, 88.5, -0.9, -0.12, 6.5)
+    g.player.z = max(6.5, g.world.max_height_in_circle(57.0, 88.5, g.player.radius))
+    for _ in range(3):
+        g.step(DT, InputState())
+    save(g, out, "02_rooftops")
+
+
+def dialogue(out):
+    g = fresh()
+    npc = next(n for n in g.npcs if n.name == "Captain Hilde")
+    a = math.atan2(g.player.y - npc.y, g.player.x - npc.x)
+    x, y = npc.x + math.cos(a) * 2.2, npc.y + math.sin(a) * 2.2
+    place(g, x, y, math.atan2(npc.y - y, npc.x - x), 0.0)
+    g.step(DT, InputState())
+    g.talk_to(npc)
+    for _ in range(90):
+        g.frame(DT, [])
+    save(g, out, "03_dialogue")
+
+
+def town_map(out):
+    g = fresh()
+    g.push_scene(screens.MapScene(g))
+    for _ in range(5):
+        g.frame(DT, [])
+    save(g, out, "04_map")
+
+
+def rooftop_run(out):
+    g = fresh()
+    g.start_trial("rooftop")
+    t = g.trial
+    p = g.player
+    for _ in range(int(30 * 3.6)):
+        g.step(DT, InputState())
+    # run the first two banners, then look down the route at the third
+    for i in range(2):
+        x, y, z = t.checkpoints[i]
+        p.respawn(x, y, max(z, g.world.max_height_in_circle(x, y, p.radius)), 0.0)
+        for _ in range(int(30 * 4.5)):
+            g.step(DT, InputState())
+            if t.next_index > i:
+                break
+    for _ in range(int(30 * 2.0)):            # let the "GO!" fade while the clock runs
+        g.step(DT, InputState())
+    nx, ny, nz = t.checkpoints[t.next_index]
+    p.yaw = math.atan2(ny - p.y, nx - p.x)
+    p.pitch = math.atan2(nz - (p.z + 1.6), math.hypot(nx - p.x, ny - p.y)) + 0.12
+    g.toasts = []
+    g.step(DT, InputState())
+    save(g, out, "05_rooftop_run")
+
+
+def boss(out):
+    g = fresh()
+    g.state.set_stage("main", 7)
+    g.state.give("dragonbane")
+    g.open_gate()
+    g.player.god = True
+    d, p = g.dragon, g.player
+    cx, cy = g.town.poi["arena_center"]
+    # in the air, seen from a ballista tower
+    tx, ty, tz = g.town.tower_tops[2]
+    place(g, tx, ty, -math.pi / 2, 0.25)
+    for i in range(30 * 6):
+        g.step(DT, InputState())
+        if g.projectiles and i > 100:
+            break
+    p.yaw = math.atan2(d.y - p.y, d.x - p.x)
+    p.pitch = math.atan2(d.z + 2 - (p.z + 1.6), math.hypot(d.x - p.x, d.y - p.y))
+    g.toasts = []
+    save(g, out, "06_dragon_ballista")
+    # on the ground, breathing fire at the player
+    g.projectiles = []
+    p.respawn(cx, cy + 6.5, ARENA_FLOOR, -math.pi / 2)
+    d.force_stun(cx, cy - 1.0, g.world)
+    d.stun_time = 0.0
+    for _ in range(30 * 8):
+        p.x, p.y = cx + 0.5, cy + 6.0
+        p.yaw = math.atan2(d.y - p.y, d.x - p.x)
+        g.step(DT, InputState())
+        if 0 < d.breathing < 1.2:
+            break
+    p.pitch = 0.05
+    g.toasts = []
+    g.step(DT, InputState())
+    save(g, out, "07_dragon_breath")
+
+
+def main():
+    out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "docs", "screenshots")
+    os.makedirs(out, exist_ok=True)
+    for shot in (title, rooftops, dialogue, town_map, rooftop_run, boss):
+        shot(out)
+
+
+if __name__ == "__main__":
+    main()
