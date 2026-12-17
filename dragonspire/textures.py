@@ -1,0 +1,679 @@
+"""Procedural texture atlas and sky panorama, generated with numpy.
+
+Every texture is an array indexed ``[u, v, rgb]`` (u = horizontal, v = vertical,
+v = 0 at the top), matching ``pygame.surfarray`` ordering.  Nothing is loaded from
+disk: each material has a small recipe built from tileable value noise, bricks,
+voronoi cells and simple shapes.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from .config import SUN_AZIMUTH, SUN_ELEVATION
+from .materials import M
+
+# Fraction of the sky image height that lies above the horizon (row of 0 degrees).
+SKY_HORIZON_FRAC = 0.78
+SKY_ELEV_TOP = math.pi / 2          # elevation of sky row 0
+SKY_ELEV_BOTTOM = -math.radians(25)  # elevation of the last sky row
+
+HAZE_COLOR = (186, 202, 218)
+
+
+# ----------------------------------------------------------------------------
+# noise and shape helpers
+# ----------------------------------------------------------------------------
+
+def _grid(s: int):
+    u = np.arange(s, dtype=np.float32)[:, None] + 0.5
+    v = np.arange(s, dtype=np.float32)[None, :] + 0.5
+    return np.broadcast_to(u, (s, s)), np.broadcast_to(v, (s, s))
+
+
+def _vnoise(s: int, cu: int, cv: int, rng) -> np.ndarray:
+    """Tileable smooth value noise in [0, 1] with cu x cv lattice cells."""
+    cu, cv = max(1, min(cu, s)), max(1, min(cv, s))
+    g = rng.random((cu, cv)).astype(np.float32)
+    tu = (np.arange(s) + 0.5) * cu / s
+    tv = (np.arange(s) + 0.5) * cv / s
+    iu = np.floor(tu).astype(int)
+    iv = np.floor(tv).astype(int)
+    fu = (tu - iu).astype(np.float32)
+    fv = (tv - iv).astype(np.float32)
+    iu1, iv1 = (iu + 1) % cu, (iv + 1) % cv
+    iu, iv = iu % cu, iv % cv
+    fu = fu * fu * (3 - 2 * fu)
+    fv = fv * fv * (3 - 2 * fv)
+    a = g[np.ix_(iu, iv)]
+    b = g[np.ix_(iu1, iv)]
+    c = g[np.ix_(iu, iv1)]
+    d = g[np.ix_(iu1, iv1)]
+    fu = fu[:, None]
+    fv = fv[None, :]
+    return (a * (1 - fu) + b * fu) * (1 - fv) + (c * (1 - fu) + d * fu) * fv
+
+
+def _fbm(s: int, cu: int, cv: int, octaves: int, rng, gain: float = 0.5) -> np.ndarray:
+    out = np.zeros((s, s), np.float32)
+    amp, tot = 1.0, 0.0
+    for _ in range(octaves):
+        out += amp * _vnoise(s, cu, cv, rng)
+        tot += amp
+        amp *= gain
+        cu *= 2
+        cv *= 2
+    return out / tot
+
+
+def _mix(n, c0, c1) -> np.ndarray:
+    n = np.clip(n, 0.0, 1.0)[..., None]
+    return np.asarray(c0, np.float32) * (1 - n) + np.asarray(c1, np.float32) * n
+
+
+def _voronoi(s: int, n: int, rng):
+    pts = rng.random((n, 2)).astype(np.float32) * s
+    u, v = _grid(s)
+    du = np.abs(u[..., None] - pts[:, 0])
+    du = np.minimum(du, s - du)
+    dv = np.abs(v[..., None] - pts[:, 1])
+    dv = np.minimum(dv, s - dv)
+    d = np.sqrt(du * du + dv * dv)
+    part = np.partition(d, 1, axis=2)
+    idx = np.argmin(d, axis=2)
+    return idx, part[..., 0], part[..., 1]
+
+
+def _bricks(s, rows, cols, base, var, mortar, rng, mortar_px=2, stagger=True,
+            grime=0.18):
+    u, v = _grid(s)
+    bh = s / rows
+    bw = s / cols
+    row = np.floor(v / bh).astype(int)
+    off = np.where(row % 2 == 1, bw / 2, 0.0) if stagger else 0.0
+    uu = (u + off) % s
+    col = np.floor(uu / bw).astype(int)
+    ids = row * (cols + 2) + col
+    colors = np.asarray(base, np.float32) + rng.normal(0, var, (rows * (cols + 2) + cols + 4, 1)) \
+        + rng.normal(0, var * 0.3, (rows * (cols + 2) + cols + 4, 3))
+    img = colors[ids]
+    lu = uu % bw
+    lv = v % bh
+    # bevel: light top-left edge, dark bottom-right edge
+    edge_hi = (lv < mortar_px + 1.5) | (lu < mortar_px + 1.5)
+    edge_lo = (lv > bh - 1.5) | (lu > bw - 1.5)
+    img = img * np.where(edge_hi, 1.12, 1.0)[..., None]
+    img = img * np.where(edge_lo, 0.82, 1.0)[..., None]
+    n = _fbm(s, 8, 8, 3, rng)
+    img = img * (1 - grime + grime * 2 * n)[..., None]
+    m = (lu < mortar_px) | (lv < mortar_px)
+    img[m] = np.asarray(mortar, np.float32) * (0.9 + 0.2 * n[m])[..., None]
+    return img
+
+
+def _speckle(img, rng, prob, factor):
+    m = rng.random(img.shape[:2]) < prob
+    img[m] *= factor
+    return img
+
+
+def _rect(img, u0, v0, u1, v1, color):
+    img[int(u0):int(u1), int(v0):int(v1)] = color
+    return img
+
+
+def _wood_grain(s, rng, base, dark, cu=2, cv=24):
+    n = _fbm(s, cu, cv, 3, rng)
+    rings = 0.5 + 0.5 * np.sin(n * 28.0)
+    return _mix(rings * 0.6 + n * 0.4, dark, base)
+
+
+# ----------------------------------------------------------------------------
+# material recipes  (each returns float32 (s, s, 3))
+# ----------------------------------------------------------------------------
+
+def _grass(s, rng):
+    n = _fbm(s, 4, 4, 4, rng)
+    img = _mix(n, (50, 98, 36), (98, 148, 56))
+    blades = rng.random((s, s))
+    img[blades > 0.92] *= 1.28
+    img[blades < 0.07] *= 0.72
+    flowers = rng.random((s, s)) > 0.996
+    img[flowers] = (230, 220, 120)
+    return img
+
+
+def _dirt(s, rng):
+    n = _fbm(s, 4, 4, 4, rng)
+    img = _mix(n, (96, 72, 48), (140, 110, 76))
+    pebbles = rng.random((s, s)) > 0.975
+    img[pebbles] = (150, 142, 130)
+    return _speckle(img, rng, 0.06, 0.8)
+
+
+def _cobble(s, rng):
+    idx, d1, d2 = _voronoi(s, 18, rng)
+    tone = rng.normal(0, 14, (18, 1)).astype(np.float32) + rng.normal(0, 5, (18, 3))
+    base = np.asarray((122, 116, 108), np.float32) + tone[idx]
+    edge = np.clip((d2 - d1) / 7.0, 0.55, 1.0)
+    img = base * edge[..., None]
+    n = _fbm(s, 8, 8, 3, rng)
+    img *= (0.85 + 0.3 * n)[..., None]
+    gap = (d2 - d1) < 1.8
+    img[gap] = (52, 48, 44)
+    return img
+
+
+def _stone_brick(s, rng):
+    return _bricks(s, 4, 2, (130, 126, 120), 10, (80, 76, 70), rng)
+
+
+def _timber_base(s, rng):
+    u, v = _grid(s)
+    n = _fbm(s, 8, 8, 3, rng)
+    img = _mix(n, (206, 192, 162), (232, 222, 196))
+    img = _speckle(img, rng, 0.04, 0.93)
+    grain = _wood_grain(s, rng, (92, 62, 38), (58, 38, 24), cu=2, cv=16)
+    beam = (u < 5) | (v < 5) | (v > s - 5) | ((v > 30) & (v < 35))
+    img[beam] = grain[beam]
+    return img, grain, u, v
+
+
+def _timber(s, rng):
+    img, grain, u, v = _timber_base(s, rng)
+    # diagonal brace in the lower panel
+    brace = (v > 34) & (np.abs((u - 5) - (s - 5 - v) * (s - 10) / (s - 39)) < 3.2)
+    img[brace] = grain[brace]
+    return img
+
+
+def _timber_window(s, rng):
+    img, grain, u, v = _timber_base(s, rng)
+    # window in the upper panel
+    win = (u > 17) & (u < 47) & (v > 9) & (v < 28)
+    frame = (u > 14) & (u < 50) & (v > 6) & (v < 31) & ~win
+    img[frame] = grain[frame] * 1.1
+    glass = _mix(_fbm(s, 4, 4, 2, rng), (36, 46, 60), (70, 92, 112))
+    lattice = ((np.abs(((u + v) % 7) - 3.5) < 0.6) | (np.abs(((u - v) % 7) - 3.5) < 0.6))
+    img[win] = glass[win]
+    img[win & lattice] = (40, 34, 30)
+    # warm glow in some panes
+    glow = win & (v > 18) & (u > 22) & (u < 42) & ~lattice
+    img[glow] = img[glow] * 0.5 + np.asarray((230, 170, 80), np.float32) * 0.5
+    # flower box
+    box = (u > 15) & (u < 49) & (v >= 31) & (v < 34)
+    img[box] = (96, 60, 34)
+    flowers = (u > 16) & (u < 48) & (v > 27) & (v < 31) & (rng.random((s, s)) > 0.45)
+    img[flowers] = np.where(rng.random((s, s, 1)) > 0.5, (200, 50, 60), (230, 200, 70))[flowers]
+    # brace in the lower panel
+    brace = (v > 34) & (np.abs((u - 5) - (s - 5 - v) * (s - 10) / (s - 39)) < 3.2)
+    img[brace] = grain[brace]
+    return img
+
+
+def _timber_door(s, rng):
+    u, v = _grid(s)
+    n = _fbm(s, 8, 8, 3, rng)
+    img = _mix(n, (206, 192, 162), (232, 222, 196))
+    grain = _wood_grain(s, rng, (92, 62, 38), (58, 38, 24), cu=2, cv=16)
+    beam = (u < 5) | (v < 4) | ((v > 18) & (v < 22))
+    img[beam] = grain[beam]
+    # arched door, bottom 2/3 of the 3 m texture
+    cx, top, r = 32.0, 34.0, 15.0
+    door = (np.abs(u - cx) < r) & (v > top) | (((u - cx) ** 2 + (v - top) ** 2) < r * r)
+    door &= v > 22
+    frame = (np.abs(u - cx) < r + 3) & (v > top) | (((u - cx) ** 2 + (v - top) ** 2) < (r + 3) ** 2)
+    frame &= (v > 21) & ~door
+    planks = _mix(_fbm(s, 2, 20, 3, rng), (88, 56, 32), (128, 86, 50))
+    seams = (np.abs(((u - cx + r) % 7.5)) < 1.0)
+    img[frame] = (70, 66, 62)
+    img[door] = planks[door]
+    img[door & seams] *= 0.6
+    hinge = door & ((np.abs(v - 40) < 1.6) | (np.abs(v - 56) < 1.6)) & (u < cx + 4)
+    img[hinge] = (40, 40, 44)
+    ring = door & (np.abs(np.hypot(u - (cx + 8), v - 47) - 2.4) < 0.9)
+    img[ring] = (150, 140, 90)
+    return img
+
+
+def _roof_red(s, rng):
+    u, v = _grid(s)
+    th, tw = 8.0, 8.0
+    row = np.floor(v / th).astype(int)
+    off = np.where(row % 2 == 1, tw / 2, 0.0)
+    uu = (u + off) % s
+    col = np.floor(uu / tw).astype(int)
+    ids = (row * 9 + col) % 97
+    tone = rng.normal(0, 12, (97, 1)).astype(np.float32) + rng.normal(0, 4, (97, 3))
+    base = np.asarray((168, 70, 44), np.float32) + tone[ids]
+    lv = (v % th) / th
+    lu = (uu % tw) / tw - 0.5
+    curve = 1.0 - 0.75 * lu * lu
+    shade = 0.72 + 0.4 * lv * curve
+    img = base * shade[..., None]
+    gap = (lv > 0.9) | (np.abs(lu) > 0.46)
+    img[gap] *= 0.55
+    moss = _fbm(s, 4, 4, 3, rng) > 0.68
+    img[moss] = img[moss] * 0.5 + np.asarray((80, 96, 50), np.float32) * 0.5
+    return img
+
+
+def _thatch(s, rng):
+    n = _fbm(s, 24, 3, 3, rng)
+    img = _mix(n, (140, 110, 56), (214, 184, 106))
+    streak = _fbm(s, 32, 2, 2, rng) > 0.62
+    img[streak] *= 0.78
+    return _speckle(img, rng, 0.05, 1.12)
+
+
+def _planks(s, rng):
+    u, v = _grid(s)
+    ph = s / 5
+    row = np.floor(v / ph).astype(int)
+    tone = rng.normal(0, 12, (6, 1)).astype(np.float32)
+    grain = _wood_grain(s, rng, (150, 106, 64), (104, 70, 42), cu=2, cv=20)
+    grain = np.transpose(grain, (1, 0, 2)) if False else grain
+    img = grain + tone[row]
+    gap = (v % ph) < 1.3
+    img[gap] = (52, 36, 24)
+    nails = ((np.abs(u - 4) < 1.0) | (np.abs(u - 60) < 1.0)) & (np.abs((v % ph) - ph / 2) < 1.0)
+    img[nails] = (60, 60, 64)
+    return img
+
+
+def _rock(s, rng):
+    n = _fbm(s, 4, 4, 5, rng)
+    ridged = 1 - np.abs(2 * _fbm(s, 3, 6, 4, rng) - 1)
+    img = _mix(n, (88, 82, 76), (146, 138, 126))
+    img *= (0.8 + 0.25 * ridged)[..., None]
+    crack = ridged > 0.93
+    img[crack] *= 0.55
+    u, v = _grid(s)
+    strata = (np.sin(v * 0.45 + n * 5) > 0.92)
+    img[strata] *= 0.82
+    return img
+
+
+def _snow(s, rng):
+    n = _fbm(s, 4, 4, 4, rng)
+    img = _mix(n, (205, 214, 228), (246, 248, 252))
+    return _speckle(img, rng, 0.03, 1.04)
+
+
+def _water(s, rng):
+    u, v = _grid(s)
+    n = _fbm(s, 4, 4, 4, rng)
+    img = _mix(n, (30, 74, 120), (54, 112, 160))
+    wave = np.sin(u * 0.35 + n * 7.0) * np.sin(v * 0.21 + n * 5.0)
+    img[wave > 0.72] = img[wave > 0.72] * 0.4 + np.asarray((170, 210, 235), np.float32) * 0.6
+    return img
+
+
+def _lava(s, rng):
+    r = 1 - np.abs(2 * _fbm(s, 4, 4, 5, rng) - 1)
+    img = _mix(np.clip((r - 0.55) / 0.45, 0, 1), (70, 16, 8), (236, 96, 20))
+    hot = r > 0.9
+    img[hot] = (255, 222, 110)
+    return img
+
+
+def _cloth(color):
+    def make(s, rng):
+        u, v = _grid(s)
+        stripe = (np.floor(u / 16).astype(int) % 2) == 0
+        cream = np.asarray((228, 216, 186), np.float32)
+        col = np.asarray(color, np.float32)
+        img = np.where(stripe[..., None], col, cream)
+        fold = 0.82 + 0.18 * np.sin(u * 2 * math.pi / 16 + 1.0)
+        weave = 0.94 + 0.06 * ((u.astype(int) + v.astype(int)) % 2)
+        img = img * (fold * weave)[..., None]
+        hem = v > s - 6
+        img[hem] *= 0.75
+        return img * (0.9 + 0.2 * _fbm(s, 4, 4, 2, rng))[..., None]
+    return make
+
+
+def _crate(s, rng):
+    u, v = _grid(s)
+    img = _wood_grain(s, rng, (168, 124, 74), (120, 84, 48), cu=2, cv=18)
+    border = (u < 6) | (u > s - 6) | (v < 6) | (v > s - 6)
+    diag = np.abs(u - v) < 3.5
+    dark = _wood_grain(s, rng, (130, 92, 54), (92, 62, 36), cu=18, cv=2)
+    img[border | diag] = dark[border | diag]
+    edge = (u < 1.5) | (u > s - 1.5) | (v < 1.5) | (v > s - 1.5)
+    img[edge] = (50, 36, 24)
+    nails = ((np.abs(u - 3) < 1) | (np.abs(u - s + 3) < 1)) & ((np.abs(v - 3) < 1) | (np.abs(v - s + 3) < 1))
+    img[nails] = (70, 70, 74)
+    return img
+
+
+def _hay(s, rng):
+    n = _fbm(s, 20, 4, 3, rng)
+    img = _mix(n, (170, 136, 60), (226, 196, 108))
+    u, v = _grid(s)
+    tie = (np.abs(v - 20) < 1.5) | (np.abs(v - 44) < 1.5)
+    img[tie] = (110, 80, 40)
+    return _speckle(img, rng, 0.08, 0.8)
+
+
+def _mossy_stone(s, rng):
+    img = _bricks(s, 4, 2, (116, 118, 110), 10, (74, 76, 66), rng)
+    moss = _fbm(s, 4, 4, 4, rng)
+    m = moss > 0.52
+    k = np.clip((moss - 0.52) * 5, 0, 1)[..., None]
+    green = np.asarray((70, 104, 48), np.float32) * (0.8 + 0.4 * rng.random((s, s, 1)))
+    img = np.where(m[..., None], img * (1 - k) + green * k, img)
+    return img
+
+
+def _dark_stone(s, rng):
+    img = _bricks(s, 3, 2, (62, 56, 60), 8, (30, 24, 26), rng, mortar_px=2)
+    crack = (1 - np.abs(2 * _fbm(s, 4, 4, 4, rng) - 1)) > 0.95
+    img[crack] = (150, 50, 20)
+    return img
+
+
+def _sand(s, rng):
+    n = _fbm(s, 6, 6, 4, rng)
+    img = _mix(n, (186, 164, 118), (218, 198, 150))
+    return _speckle(img, rng, 0.1, 0.9)
+
+
+def _wheat(s, rng):
+    n = _fbm(s, 32, 3, 3, rng)
+    img = _mix(n, (150, 120, 44), (226, 196, 92))
+    stalk = _fbm(s, 48, 2, 2, rng) > 0.6
+    img[stalk] = img[stalk] * 1.12
+    green = rng.random((s, s)) > 0.97
+    img[green] = (120, 140, 60)
+    return img
+
+
+def _chapel_stone(s, rng):
+    return _bricks(s, 6, 3, (198, 186, 158), 8, (150, 140, 120), rng, mortar_px=1, grime=0.12)
+
+
+def _stained_glass(s, rng):
+    u, v = _grid(s)
+    img = _bricks(s, 12, 3, (196, 184, 156), 7, (148, 138, 118), rng, mortar_px=1, grime=0.1)
+    cx, top, r = 32.0, 22.0, 13.0
+    inside_rect = (np.abs(u - cx) < r) & (v > top) & (v < s - 6)
+    # pointed (gothic) arch from two offset circles
+    arch = (v <= top) & (v > top - 2 * r) & \
+        (((u - (cx - r * 0.45)) ** 2 + (v - top) ** 2) < (r * 1.45) ** 2) & \
+        (((u - (cx + r * 0.45)) ** 2 + (v - top) ** 2) < (r * 1.45) ** 2) & (np.abs(u - cx) < r)
+    win = inside_rect | arch
+    frame = np.zeros_like(win)
+    for du in (-2, -1, 1, 2):
+        frame |= np.roll(win, du, axis=0)
+    for dv in (-2, -1, 1, 2):
+        frame |= np.roll(win, dv, axis=1)
+    frame &= ~win
+    idx, d1, d2 = _voronoi(s, 22, rng)
+    palette = np.asarray([(180, 30, 40), (40, 70, 170), (220, 170, 40), (40, 130, 70),
+                          (150, 60, 150), (230, 220, 190)], np.float32)
+    glass = palette[idx % len(palette)] * (0.85 + 0.3 * _fbm(s, 4, 4, 2, rng))[..., None]
+    lead = (d2 - d1) < 1.3
+    img[frame] = (110, 104, 92)
+    img[win] = glass[win]
+    img[win & lead] = (30, 28, 26)
+    return img
+
+
+def _hedge(s, rng):
+    n = _fbm(s, 6, 6, 4, rng)
+    img = _mix(n, (28, 66, 26), (66, 118, 46))
+    leaves = rng.random((s, s))
+    img[leaves > 0.9] *= 1.3
+    img[leaves < 0.12] *= 0.6
+    return img
+
+
+def _roof_slate(s, rng):
+    u, v = _grid(s)
+    th, tw = 8.0, 10.67
+    row = np.floor(v / th).astype(int)
+    off = np.where(row % 2 == 1, tw / 2, 0.0)
+    uu = (u + off) % s
+    col = np.floor(uu / tw).astype(int)
+    ids = (row * 7 + col) % 89
+    tone = rng.normal(0, 9, (89, 1)).astype(np.float32)
+    img = np.asarray((78, 86, 102), np.float32) + tone[ids]
+    lv = (v % th) / th
+    img *= (0.78 + 0.32 * lv)[..., None]
+    gap = (lv > 0.88) | ((uu % tw) < 1.0)
+    img[gap] *= 0.5
+    return img
+
+
+def _iron_bars(s, rng):
+    u, v = _grid(s)
+    img = np.zeros((s, s, 3), np.float32) + _mix(_fbm(s, 4, 4, 2, rng), (16, 14, 14), (34, 30, 28))
+    bar_v = (u % 11) < 4
+    bar_h = (np.abs(v - 18) < 2.2) | (np.abs(v - 46) < 2.2)
+    iron = _mix(_fbm(s, 8, 8, 2, rng), (70, 70, 76), (112, 112, 118))
+    hi = (u % 11) < 1.2
+    m = bar_v | bar_h
+    img[m] = iron[m]
+    img[bar_v & hi] *= 1.3
+    rivet = bar_v & bar_h & ((u % 11) > 1) & ((u % 11) < 3)
+    img[rivet] = (150, 150, 156)
+    return img
+
+
+def _scorched(s, rng):
+    n = _fbm(s, 5, 5, 4, rng)
+    img = _mix(n, (28, 24, 22), (70, 62, 56))
+    embers = rng.random((s, s)) > 0.985
+    img[embers] = (220, 90, 30)
+    return img
+
+
+def _gold(s, rng):
+    idx, d1, d2 = _voronoi(s, 26, rng)
+    shade = np.clip(1.0 - d1 / 7.0, 0.3, 1.0)
+    img = np.asarray((214, 168, 52), np.float32) * (0.6 + 0.6 * shade)[..., None]
+    img[d1 < 1.2] = (255, 244, 180)
+    return img
+
+
+def _marble(s, rng):
+    u, v = _grid(s)
+    n = _fbm(s, 4, 4, 5, rng)
+    veins = np.abs(np.sin((u + v * 0.6) / 7.0 + n * 9.0))
+    img = _mix(n, (208, 204, 196), (236, 234, 228))
+    img[veins < 0.08] *= 0.72
+    return img
+
+
+def _castle_window(s, rng):
+    u, v = _grid(s)
+    img = _bricks(s, 8, 2, (130, 126, 120), 10, (80, 76, 70), rng)
+    slit = ((np.abs(u - 32) < 2.5) & (v > 10) & (v < 54)) | ((np.abs(v - 30) < 2.0) & (np.abs(u - 32) < 9))
+    surround = np.zeros_like(slit)
+    for d in (-2, 2):
+        surround |= np.roll(slit, d, axis=0) | np.roll(slit, d, axis=1)
+    surround &= ~slit
+    img[surround] = (150, 146, 138)
+    img[slit] = (14, 12, 12)
+    return img
+
+
+def _bark(s, rng):
+    n = _fbm(s, 16, 2, 4, rng)
+    img = _mix(n, (58, 40, 26), (112, 82, 54))
+    groove = _fbm(s, 24, 2, 2, rng) > 0.64
+    img[groove] *= 0.6
+    return img
+
+
+def _stone_door(s, rng):
+    u, v = _grid(s)
+    img = _bricks(s, 6, 2, (130, 126, 120), 10, (80, 76, 70), rng)
+    cx, top, r = 32.0, 34.0, 19.0
+    door = ((np.abs(u - cx) < r) & (v > top)) | (((u - cx) ** 2 + (v - top) ** 2) < r * r)
+    arch = ((np.abs(u - cx) < r + 4) & (v > top)) | (((u - cx) ** 2 + (v - top) ** 2) < (r + 4) ** 2)
+    arch &= ~door
+    img[arch] = _bricks(s, 10, 6, (150, 144, 132), 6, (90, 86, 80), rng)[arch]
+    planks = _mix(_fbm(s, 2, 24, 3, rng), (72, 46, 28), (116, 78, 46))
+    img[door] = planks[door]
+    seam = door & (np.abs(u - cx) < 1.0)
+    img[seam] = (30, 22, 16)
+    band = door & ((np.abs(v - 32) < 1.8) | (np.abs(v - 46) < 1.8) | (np.abs(v - 58) < 1.8))
+    img[band] = (48, 48, 52)
+    stud = band & ((u.astype(int) % 5) == 0)
+    img[stud] = (140, 140, 140)
+    return img
+
+
+_RECIPES = {
+    M.GRASS: _grass,
+    M.DIRT: _dirt,
+    M.COBBLE: _cobble,
+    M.STONE_BRICK: _stone_brick,
+    M.TIMBER: _timber,
+    M.TIMBER_WINDOW: _timber_window,
+    M.TIMBER_DOOR: _timber_door,
+    M.ROOF_RED: _roof_red,
+    M.THATCH: _thatch,
+    M.PLANKS: _planks,
+    M.ROCK: _rock,
+    M.SNOW: _snow,
+    M.WATER: _water,
+    M.LAVA: _lava,
+    M.CLOTH_RED: _cloth((176, 40, 44)),
+    M.CLOTH_BLUE: _cloth((44, 72, 160)),
+    M.CRATE: _crate,
+    M.HAY: _hay,
+    M.MOSSY_STONE: _mossy_stone,
+    M.DARK_STONE: _dark_stone,
+    M.SAND: _sand,
+    M.WHEAT: _wheat,
+    M.CHAPEL_STONE: _chapel_stone,
+    M.STAINED_GLASS: _stained_glass,
+    M.HEDGE: _hedge,
+    M.ROOF_SLATE: _roof_slate,
+    M.IRON_BARS: _iron_bars,
+    M.SCORCHED: _scorched,
+    M.GOLD: _gold,
+    M.MARBLE: _marble,
+    M.CLOTH_GREEN: _cloth((46, 120, 62)),
+    M.CASTLE_WINDOW: _castle_window,
+    M.BARK: _bark,
+    M.STONE_DOOR: _stone_door,
+}
+
+
+def build_textures(size: int = 64) -> np.ndarray:
+    """Return the texture atlas, shape (len(M), size, size, 3) uint8 indexed [mat, u, v]."""
+    atlas = np.zeros((len(M), size, size, 3), np.uint8)
+    for m in M:
+        rng = np.random.default_rng(1009 + 31 * int(m))
+        img = _RECIPES[m](size, rng)
+        atlas[int(m)] = np.clip(img, 0, 255).astype(np.uint8)
+    return atlas
+
+
+def material_colors(atlas: np.ndarray) -> np.ndarray:
+    """Average colour of every material (for the minimap), shape (len(M), 3) uint8."""
+    return atlas.reshape(atlas.shape[0], -1, 3).mean(axis=1).astype(np.uint8)
+
+
+# ----------------------------------------------------------------------------
+# sky
+# ----------------------------------------------------------------------------
+
+def sky_row_elevation(rows: int) -> np.ndarray:
+    """Elevation angle (radians) of each sky row."""
+    hz = rows * SKY_HORIZON_FRAC
+    r = np.arange(rows, dtype=np.float32) + 0.5
+    above = SKY_ELEV_TOP * (hz - r) / hz
+    below = SKY_ELEV_BOTTOM * (r - hz) / (rows - hz)
+    return np.where(r < hz, above, below)
+
+
+def build_sky(width: int = 1024, height: int = 512, haze_only: bool = False) -> np.ndarray:
+    """Sky panorama indexed [azimuth column, elevation row, rgb].
+
+    Column c covers azimuth 2*pi*c/width (world yaw), row 0 is the zenith and row
+    ``height*SKY_HORIZON_FRAC`` is the horizon.  ``haze_only`` returns the plain
+    gradient used as the fog colour (no clouds, sun or mountains).
+    """
+    rng = np.random.default_rng(77)
+    elev = sky_row_elevation(height)[None, :]                    # (1, H)
+    az = (np.arange(width, dtype=np.float32) + 0.5) / width * 2 * math.pi
+    az = az[:, None]                                             # (W, 1)
+    t = np.clip(elev / (math.pi / 2), 0, 1) ** 0.55
+    zenith = np.asarray((58, 104, 186), np.float32)
+    horizon = np.asarray(HAZE_COLOR, np.float32)
+    img = horizon * (1 - t[..., None]) + zenith * t[..., None]
+    img = np.broadcast_to(img, (width, height, 3)).copy()
+    below = (elev < 0)[0]
+    img[:, below] = horizon
+    if haze_only:
+        return np.clip(img, 0, 255).astype(np.uint8)
+
+    # sun glow and disc
+    sx, sy, sz = math.cos(SUN_AZIMUTH), math.sin(SUN_AZIMUTH), 0.0
+    ce, se = math.cos(SUN_ELEVATION), math.sin(SUN_ELEVATION)
+    dx = np.cos(az) * np.cos(elev)
+    dy = np.sin(az) * np.cos(elev)
+    dz = np.sin(elev) * np.ones_like(az)
+    dot = dx * sx * ce + dy * sy * ce + dz * se
+    glow = np.clip(dot, 0, 1) ** 24
+    img += glow[..., None] * np.asarray((90, 70, 30), np.float32)
+    disc = dot > 0.9993
+    img[disc] = (255, 250, 228)
+
+    # clouds: tileable along azimuth via value noise on a wide lattice
+    cloud_w = width
+    n = _cloud_noise(cloud_w, height, rng)
+    band = np.clip(elev / 0.2, 0, 1) * np.clip((1.25 - elev) / 0.6, 0, 1)
+    cover = np.clip((n - 0.52) / 0.2, 0, 1) * band
+    cloud_col = np.asarray((248, 248, 252), np.float32) * (0.82 + 0.18 * n[..., None])
+    img = img * (1 - cover[..., None] * 0.9) + cloud_col * (cover[..., None] * 0.9)
+
+    # distant mountain silhouettes near the horizon (hazy)
+    prof_rng = np.random.default_rng(5)
+    prof = np.zeros(width, np.float32)
+    for k, amp in ((3, 0.05), (7, 0.03), (17, 0.015), (41, 0.007)):
+        phase = prof_rng.random() * 2 * math.pi
+        prof += amp * (0.5 + 0.5 * np.sin(np.arange(width) * 2 * math.pi * k / width + phase))
+    prof = prof[:, None]
+    mount = (elev < prof) & (elev > -0.02)
+    mcol = np.asarray((132, 150, 172), np.float32)
+    shade = np.clip((prof - elev) / 0.08, 0, 1)
+    mixc = horizon * (1 - 0.55 * (1 - shade[..., None] * 0.4)) + mcol * 0.55 * (1 - shade[..., None] * 0.4)
+    img = np.where(mount[..., None], mixc, img)
+    return np.clip(img, 0, 255).astype(np.uint8)
+
+
+def _cloud_noise(w: int, h: int, rng) -> np.ndarray:
+    out = np.zeros((w, h), np.float32)
+    amp, tot = 1.0, 0.0
+    cu, cv = 12, 6
+    for _ in range(5):
+        g = rng.random((cu, cv)).astype(np.float32)
+        tu = (np.arange(w) + 0.5) * cu / w
+        tv = (np.arange(h) + 0.5) * cv / h
+        iu = np.floor(tu).astype(int)
+        iv = np.floor(tv).astype(int)
+        fu = tu - iu
+        fv = tv - iv
+        fu = (fu * fu * (3 - 2 * fu))[:, None]
+        fv = (fv * fv * (3 - 2 * fv))[None, :]
+        iu1 = (iu + 1) % cu
+        iv1 = np.minimum(iv + 1, cv - 1)
+        iu %= cu
+        a = g[np.ix_(iu, iv)]
+        b = g[np.ix_(iu1, iv)]
+        c = g[np.ix_(iu, iv1)]
+        d = g[np.ix_(iu1, iv1)]
+        out += amp * ((a * (1 - fu) + b * fu) * (1 - fv) + (c * (1 - fu) + d * fu) * fv)
+        tot += amp
+        amp *= 0.5
+        cu *= 2
+        cv *= 2
+    return out / tot
