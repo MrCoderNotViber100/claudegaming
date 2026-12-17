@@ -123,3 +123,17 @@ def test_quick_use_heals_with_tonic(tmp_path, monkeypatch):
     g.player.health = 20
     g.frame(1 / 30, [key(pygame.K_q)])
     assert g.player.health > 70 and g.state.count("tonic") == 0
+
+
+def test_victory_record_fits_in_two_short_lines():
+    from dragonspire.ui.screens import record_lines
+
+    stats = {"jumps": 12, "wallruns": 3, "mantles": 4, "vaults": 2, "rolls": 1,
+             "distance": 1234.5, "deaths": 2, "walljumps": 5}
+    lines = record_lines(stats)
+    assert len(lines) == 2
+    joined = "   ".join(lines)
+    for part in ("Distance 1.23 km", "Jumps 12", "Wall-runs 3", "Wall-jumps 5", "Climbs 4",
+                 "Vaults 2", "Rolls 1", "Falls 2"):
+        assert part in joined
+    assert all(len(line) <= 64 for line in lines)

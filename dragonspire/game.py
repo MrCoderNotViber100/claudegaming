@@ -14,9 +14,12 @@ import pygame  # noqa: E402
 from . import story  # noqa: E402
 from .audio import Audio  # noqa: E402
 from .challenges import RooftopRun  # noqa: E402
+from .combat import Ballista, FirePatch, sword_strike, update_fire, update_projectiles  # noqa: E402
 from .config import (DEFAULT_QUALITY, MAX_DIST, QUALITY_PRESETS, TARGET_FPS, TEX_SIZE,  # noqa: E402
                      TITLE, WINDOW_SIZE)
 from .dialogue import DialogueRunner  # noqa: E402
+from .dragon import Dragon  # noqa: E402
+from .dragon_art import billboard_point, build_dragon_sprites, view_index  # noqa: E402
 from .fx_art import build_fx_images  # noqa: E402
 from .items import item_name  # noqa: E402
 from .npc import NPC  # noqa: E402
@@ -25,16 +28,16 @@ from .particles import Particles  # noqa: E402
 from .player import InputState, Player  # noqa: E402
 from .props import build_prop_images  # noqa: E402
 from .quests import QUESTS, QuestTracker, active_quests, objective  # noqa: E402
-from .renderer import Renderer, SpriteInstance  # noqa: E402
+from .renderer import Decal, Renderer, SpriteInstance  # noqa: E402
 from .state import GameState  # noqa: E402
 from .textures import build_sky, build_textures  # noqa: E402
 from . import save as savefile  # noqa: E402
 from .inventory import quick_use  # noqa: E402
 from .settings import Settings  # noqa: E402
-from .ui import hud, screens  # noqa: E402
+from .ui import hud, screens, weapon  # noqa: E402
 from .ui.dialogue_box import DialogueScene  # noqa: E402
 from .ui.theme import CREAM, GOLD, RED, font  # noqa: E402
-from .worldgen import build_eldmoor  # noqa: E402
+from .worldgen import ARENA_FLOOR, ARENA_R, build_eldmoor  # noqa: E402
 
 MOVE_CALLOUTS = {
     "vault": "VAULT", "mantle": "CLIMB", "wallrun": "WALL RUN", "walljump": "WALL JUMP",
@@ -53,6 +56,10 @@ EVENT_SOUNDS = {
 PICKUP_SIZE = {"coin": 0.42, "dragon_scale": 0.62, "page": 0.5, "kite": 1.0}
 PICKUP_SPARK = {"coin": (235, 235, 245), "dragon_scale": (255, 130, 50), "page": (250, 240, 200),
                 "kite": (250, 210, 70)}
+FIGHT_CHECKPOINT = (108.5, 31.5, ARENA_FLOOR, -math.pi / 2)
+SWORD_DAMAGE, DRAGONBANE_DAMAGE = 25.0, 50.0
+CELEBRATION_BARKS = ["Hail the Dragonslayer!", "Free ale at the Gilded Goose tonight!", "You did it!",
+                     "The Ash-Wing is dead!", "Three cheers for the hero of Eldmoor!", "Finn's writing you a song!"]
 BELL_SHOUTS = ["The bell!", "Who's up the bell tower?", "Hark - the bell!", "Saints preserve us!",
                "Is it the dragon?!", "Ring it again!"]
 
@@ -95,6 +102,18 @@ class Game:
         self.trial = None
         self.amb_timer = 3.0
         self.bell_cooldown = 0.0
+        self.dragon: Dragon | None = None
+        self.dragon_sprites = None
+        self.ballistae: list = []
+        self.projectiles: list = []
+        self.fire_patches: list = []
+        self.sword_swing = None          # seconds into the current swing, or None
+        self.sword_cd = 0.0
+        self.sword_struck = False
+        self.sword_shown = 0.0
+        self.shake = 0.0
+        self.victory_timer = None
+        self.firework_timer = 2.0
         self.font_small = pygame.font.Font(None, 22)
         self.font = pygame.font.Font(None, 28)
         self.font_big = pygame.font.Font(None, 54)
@@ -139,6 +158,7 @@ class Game:
         self.trial = None
         self.particles.clear()
         self._bell_target = Interactable("Chapel bell", "Ring the bell", self.ring_bell, "The Silent Bell")
+        self._setup_boss()
         self._spawn_npcs()
         self.scenes = []
         self.toasts = []
@@ -219,6 +239,257 @@ class Game:
 
     def on_load(self) -> None:
         """Re-apply world changes recorded in the state (pickups taken, etc.)."""
+        self._setup_boss()
+
+    # --------------------------------------------------------------- boss
+    def _setup_boss(self) -> None:
+        town = self.town
+        px, py = town.poi["dragon_perch"]
+        cx, cy = town.poi["arena_center"]
+        self.dragon = Dragon(px, py, self.world.height_at(px, py), arena=(cx, cy, ARENA_FLOOR, ARENA_R), seed=7)
+        self.ballistae = [Ballista(x, y, z) for (x, y, z) in town.tower_tops]
+        self.projectiles = []
+        self.fire_patches = []
+        self.victory_timer = None
+        if self.state is not None and self.state.flag("dragon_slain"):
+            d = self.dragon
+            d.force_stun(cx, cy, self.world)
+            d.hp = 0.0
+            d.state = "dead"
+            d.death_reported = True
+
+    def dragon_art(self) -> dict:
+        if self.dragon_sprites is None:
+            self.dragon_sprites = build_dragon_sprites()
+        return self.dragon_sprites
+
+    def in_arena(self) -> bool:
+        p = self.player
+        cx, cy = self.town.poi["arena_center"]
+        return math.hypot(p.x - cx, p.y - cy) < ARENA_R + 0.5 and p.z > ARENA_FLOOR - 2.0
+
+    @property
+    def fight_active(self) -> bool:
+        d = self.dragon
+        return d is not None and d.state not in ("dormant", "dead")
+
+    def fire_resist(self) -> float:
+        return 0.4 if self.state.flag("salved") else 0.0
+
+    def fire_ballista(self, b) -> None:
+        if not b.ready:
+            self.sfx("deny", 0.6)
+            return
+        cam = self.player.camera()
+        d = self.dragon
+        bolt = b.fire(cam.yaw, cam.pitch, target=d if d is not None and d.hittable else None)
+        if bolt is not None:
+            self.projectiles.append(bolt)
+            self.sfx("ballista")
+            self.shake = max(self.shake, 0.35)
+
+    def attack(self) -> None:
+        p = self.player
+        if p is None or not p.alive or self.sword_cd > 0:
+            return
+        self.sword_cd = 0.45
+        self.sword_swing = 0.0
+        self.sword_struck = False
+        self.sword_shown = 4.0
+        self.sfx("swing", 0.7)
+
+    def _update_sword(self, dt: float) -> None:
+        self.sword_cd = max(0.0, self.sword_cd - dt)
+        self.sword_shown = max(0.0, self.sword_shown - dt)
+        if self.fight_active:
+            self.sword_shown = max(self.sword_shown, 1.0)
+        if self.sword_swing is None:
+            return
+        self.sword_swing += dt
+        if not self.sword_struck and self.sword_swing >= 0.1:
+            self.sword_struck = True
+            dmg = DRAGONBANE_DAMAGE if self.state.count("dragonbane") else SWORD_DAMAGE
+            hit, part, dealt = sword_strike(self.player, self.dragon, dmg)
+            if hit:
+                x, y, z = self.dragon.head_pos() if part == "head" else self.dragon.center()
+                self.sfx_at("hit", x, y, 1.0)
+                self.particles.emit(x, y, z, 22, (255, 200, 120), color_end=(120, 20, 10), speed=4.0, life=0.5,
+                                    spread=0.2, up=1.0, gravity=6.0, size=0.05)
+                self.callouts.append([f"-{int(dealt)}" + ("  HEAD!" if part == "head" and dealt > dmg else ""), 1.0])
+                self.shake = max(self.shake, 0.25)
+        if self.sword_swing > 0.42:
+            self.sword_swing = None
+
+    def _update_boss(self, dt: float) -> None:
+        d = self.dragon
+        if d is None:
+            return
+        p = self.player
+        st = self.state
+        if (d.state == "dormant" and p.alive and st.quest_stage("main") >= 7 and not st.flag("dragon_slain")
+                and self.in_arena()):
+            d.wake()
+            self.respawn_point = FIGHT_CHECKPOINT
+            self.audio.play_music("boss")
+            self.add_toast("Vyrmathax, the Ash-Wing!", RED, 4.0)
+            self.add_toast("Man the ballistae on the towers to bring it down.", CREAM, 6.0)
+        d.fire_resist = self.fire_resist()
+        for e in d.update(dt, self.world, p):
+            self._dragon_event(e)
+        for b in self.ballistae:
+            b.update(dt)
+        for e in update_projectiles(self.projectiles, dt, self.world, p, d, self.fire_resist()):
+            self._projectile_event(e)
+        self._event_effects(update_fire(self.fire_patches, dt, p, self.fire_resist()))
+        self._boss_particles(dt)
+        if self.victory_timer is not None:
+            self.victory_timer -= dt
+            if self.victory_timer <= 0:
+                self.victory_timer = None
+                self.push_scene(screens.VictoryScene(self, dict(p.stats)))
+
+    def _dragon_event(self, e) -> None:
+        d = self.dragon
+        kind = e[0]
+        hx, hy, _ = d.head_pos()
+        if kind == "roar":
+            self.sfx_at("roar", d.x, d.y, 1.6)
+            self.shake = max(self.shake, 0.9)
+        elif kind in ("takeoff", "flap"):
+            self.sfx_at("wing", d.x, d.y, 1.0 if kind == "takeoff" else 0.6)
+        elif kind == "fireball":
+            self.projectiles.append(e[1])
+            self.sfx_at("fireball", hx, hy, 0.9)
+        elif kind == "dive":
+            self.sfx_at("roar", d.x, d.y, 0.8)
+        elif kind == "breath_start":
+            self.sfx_at("breath", hx, hy, 1.2)
+        elif kind == "player_hit":
+            self._event_effects(e[2])
+        elif kind in ("bite", "tail"):
+            self.sfx_at("hit" if e[1] else "swing", hx if kind == "bite" else d.x, hy if kind == "bite" else d.y)
+            if e[1]:
+                self.shake = max(self.shake, 0.5)
+        elif kind == "crash":
+            self.sfx_at("stomp", d.x, d.y, 1.6)
+            self.shake = max(self.shake, 1.0)
+            self.particles.emit(d.x, d.y, d.z + 0.3, 70, (120, 108, 96), color_end=(60, 54, 48), speed=6.0,
+                                life=1.2, spread=1.5, up=1.0, gravity=3.0, size=0.12, drag=1.5)
+        elif kind == "stunned":
+            self.add_toast("It's down! Strike its head!", GOLD, 3.0)
+        elif kind == "enrage":
+            self.add_toast("Vyrmathax is enraged! The lava rises!", RED, 4.0)
+            self.sfx_at("roar", d.x, d.y, 1.6)
+            self.shake = max(self.shake, 1.0)
+            self._raise_lava()
+        elif kind == "death":
+            self.sfx_at("roar", d.x, d.y, 1.8)
+            self.shake = max(self.shake, 1.2)
+            self.add_toast("Vyrmathax falls!", GOLD, 4.0)
+        elif kind == "dead":
+            st = self.state
+            st.set_flag("dragon_slain")
+            if st.quest_stage("main") < 8:
+                st.set_stage("main", 8)
+            self.projectiles = []
+            self.audio.play_music("victory")
+            self.sfx("fanfare")
+            self.respawn_point = (self.town.spawn[0], self.town.spawn[1], self.town.spawn[2], self.town.spawn[3])
+            self.victory_timer = 2.0
+        elif kind == "leave":
+            self.audio.play_music("town")
+            self.add_toast("Vyrmathax returns to its perch.", CREAM, 4.0)
+
+    def after_victory(self) -> None:
+        self.audio.play_music("town")
+
+    def _projectile_event(self, e) -> None:
+        kind = e[0]
+        if kind == "explode":
+            _, x, y, z = e
+            self.sfx_at("explosion", x, y, 1.1)
+            self.particles.emit(x, y, z, 50, (255, 190, 80), color_end=(90, 30, 10), speed=5.0, life=0.7,
+                                spread=0.3, up=1.5, gravity=2.0, size=0.08)
+            self.particles.emit(x, y, z + 0.4, 20, (70, 64, 60), color_end=(40, 38, 36), speed=1.2, life=1.6,
+                                spread=0.4, up=1.6, size=0.12, drag=0.8)
+            ground = self.world.height_at(x, y)
+            if z - ground < 0.8 and self.world.liquid_at(x, y) is None:
+                self.fire_patches.append(FirePatch(x, y, ground))
+            p = self.player
+            if math.hypot(p.x - x, p.y - y) < 6:
+                self.shake = max(self.shake, 0.5)
+        elif kind == "bolt_hit":
+            _, part, dealt, x, y, z = e
+            self.sfx_at("hit", x, y, 1.4)
+            self.sfx_at("roar", x, y, 1.0)
+            self.particles.emit(x, y, z, 40, (255, 120, 60), color_end=(80, 10, 10), speed=5.0, life=0.8,
+                                spread=0.3, up=1.0, gravity=5.0, size=0.07)
+            if dealt > 0:
+                self.add_toast(f"Direct hit! -{int(dealt)}", GOLD, 2.5)
+        elif kind == "bolt_stuck":
+            _, x, y, z = e
+            self.sfx_at("hit", x, y, 0.5)
+            self.particles.emit(x, y, z, 10, (160, 140, 120), speed=2.0, life=0.4, spread=0.05, gravity=6.0,
+                                size=0.04)
+        elif kind == "player_hit":
+            self._event_effects(e[2])
+
+    def _boss_particles(self, dt: float) -> None:
+        d = self.dragon
+        pt = self.particles
+        if d.breathing > 0:
+            hx, hy, hz = d.head_pos()
+            fx, fy = math.cos(d.yaw), math.sin(d.yaw)
+            # aim the gout at the player when they stand before the jaws, else at the ground ahead
+            p = self.player
+            tx, ty, tz = p.x - hx, p.y - hy, p.z + 1.0 - hz
+            th = math.hypot(tx, ty)
+            if 0.5 < th < 12.0 and (tx * fx + ty * fy) / th > 0.8:
+                aim = (tx, ty, tz)
+            else:
+                gx, gy = hx + fx * 6.0, hy + fy * 6.0
+                aim = (fx * 6.0, fy * 6.0, self.world.cell_height(gx, gy) - hz)
+            # start from the mouth as drawn on the billboard, not the true (deeper) head point
+            cam = p.camera()
+            mx, my, mz = billboard_point(d.x, d.y, (hx + fx * 0.5, hy + fy * 0.5, hz - 0.15), cam.x, cam.y)
+            aim = (aim[0] + hx - mx, aim[1] + hy - my, aim[2] + hz - mz)
+            reach = math.sqrt(aim[0] ** 2 + aim[1] ** 2 + aim[2] ** 2)
+            pt.emit(mx, my, mz, 16, (255, 220, 120), color_end=(150, 30, 10), speed=max(13.0, reach * 2.4),
+                    life=0.75, spread=0.1, gravity=-1.0, size=0.12, drag=1.0, direction=aim, cone=0.2)
+        if d.state == "dying" or (d.state == "dead" and self.rng.random() < 0.3):
+            x, y, z = d.center()
+            pt.emit(x, y, z, 3, (255, 150, 60), color_end=(60, 20, 10), speed=1.0, life=1.6, spread=1.2,
+                    up=1.6, size=0.05)
+        for s in self.projectiles:
+            if s.kind == "fireball":
+                pt.emit(s.x, s.y, s.z, 3, (255, 170, 60), color_end=(80, 30, 10), speed=0.6, life=0.45, spread=0.15,
+                        size=0.09)
+            else:
+                pt.emit(s.x, s.y, s.z, 1, (220, 210, 190), speed=0.1, life=0.25, spread=0.02, size=0.03)
+        for f in self.fire_patches:
+            if self.rng.random() < dt * 30:
+                pt.emit(f.x, f.y, f.z + 0.1, 2, (255, 160, 50), color_end=(90, 20, 10), speed=0.5, life=0.6,
+                        spread=f.r * 0.45, up=1.8, size=0.07)
+
+    def _raise_lava(self) -> None:
+        """Enraged: the lava pools in the arena spill over their edges."""
+        from .materials import M
+        w = self.world
+        cx, cy = self.town.poi["arena_center"]
+        cells = []
+        for x in range(int(cx - ARENA_R), int(cx + ARENA_R) + 1):
+            for y in range(int(cy - ARENA_R), int(cy + ARENA_R) + 1):
+                if w.liquid_at(x + 0.5, y + 0.5) is not None:
+                    cells.append((x, y))
+        grow = set()
+        for (x, y) in cells:
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    nx, ny = x + dx, y + dy
+                    if abs(float(w.heights[nx, ny]) - ARENA_FLOOR) < 0.01 and w.liquid_at(nx + 0.5, ny + 0.5) is None:
+                        grow.add((nx, ny))
+        for (x, y) in grow:
+            w.set_cell(x, y, ARENA_FLOOR - 0.3, M.DARK_STONE, M.LAVA)
 
     def apply_settings(self) -> None:
         s = self.settings.clamp()
@@ -451,6 +722,23 @@ class Game:
             bx, by, bz = self.tracker.bell
             if visible(bx, by):
                 out.append(SpriteInstance(bx, by, bz, 2.5, fx_img["bell"], width=1.9))
+        d = self.dragon
+        if d is not None:
+            dx, dy = d.x - cam.x, d.y - cam.y
+            if dx * dx + dy * dy <= (MAX_DIST + 12) ** 2 and dx * fx + dy * fy >= -9.0:
+                art = self.dragon_art()
+                ds = art[(d.frame_name, view_index(d.yaw, d.x, d.y, cam.x, cam.y))]
+                out.append(SpriteInstance(d.x, d.y, d.z + ds.z_bottom, ds.height, ds.image, width=ds.width,
+                                          flash=d.hit_flash * 0.55, tag=d))
+        for b in self.ballistae:
+            if visible(b.x, b.y) and math.hypot(b.x - cam.x, b.y - cam.y) > 2.5:
+                out.append(SpriteInstance(b.x, b.y, b.z, 1.4, fx_img["ballista"]))
+        for s in self.projectiles:
+            if visible(s.x, s.y):
+                if s.kind == "fireball":
+                    out.append(SpriteInstance(s.x, s.y, s.z - 0.45, 0.9, fx_img["fireball"], fullbright=True))
+                else:
+                    out.append(SpriteInstance(s.x, s.y, s.z - 0.1, 0.2, fx_img["bolt"], width=0.8))
         trial = self.trial if self.trial is not None else None
         cps = trial.checkpoints if trial is not None else ()
         nxt = trial.next_index if trial is not None and trial.active else -1
@@ -492,6 +780,17 @@ class Game:
         p = self.player
         if self.tracker is not None and self.tracker.bell_in_reach(p):
             yield self._bell_target
+        for b in self.ballistae:
+            if math.hypot(p.x - b.x, p.y - b.y) < 2.0 and p.z >= b.z - 0.6:
+                prompt = "Fire the ballista" if b.ready else f"Ballista reloading... {b.cooldown:.0f}s"
+                yield Interactable("Ballista", prompt, lambda b=b: self.fire_ballista(b), "Aim at the dragon")
+
+    def manned_ballista(self):
+        p = self.player
+        for b in self.ballistae:
+            if math.hypot(p.x - b.x, p.y - b.y) < 1.3 and p.z >= b.z - 0.6:
+                return b
+        return None
 
     def interact(self) -> None:
         target = self.interact_target()
@@ -522,6 +821,9 @@ class Game:
         if trial is not None:
             trial.update(p, dt)
             self._trial_events()
+        self._update_boss(dt)
+        self._update_sword(dt)
+        self.shake = max(0.0, self.shake - dt * 1.8)
         self.particles.update(dt, self.world)
         self._ambience(dt)
         self._drain_notices()
@@ -600,12 +902,33 @@ class Game:
 
     def _barks(self, dt: float) -> None:
         p = self.player
+        party = self.state.flag("dragon_slain")
         for npc in self.npcs:
             if npc.talking or npc.bark is not None or npc.bark_cooldown > 0 or not npc.barks:
                 continue
             d = math.hypot(npc.x - p.x, npc.y - p.y)
             if 1.5 < d < 7.0 and self.rng.random() < dt * 0.5:
-                npc.say(self.rng.choice(npc.barks))
+                lines = CELEBRATION_BARKS if party and self.rng.random() < 0.6 else npc.barks
+                npc.say(self.rng.choice(lines))
+        if party:
+            self._fireworks(dt)
+
+    def _fireworks(self, dt: float) -> None:
+        """After the dragon falls, Eldmoor celebrates over the market square."""
+        mx, my = self.town.poi["market_square"]
+        p = self.player
+        if math.hypot(p.x - mx, p.y - my) > 60:
+            return
+        self.firework_timer -= dt
+        if self.firework_timer > 0:
+            return
+        self.firework_timer = self.rng.uniform(1.2, 3.0)
+        x, y = mx + self.rng.uniform(-14, 14), my + self.rng.uniform(-14, 14)
+        z = 24 + self.rng.uniform(0, 8)
+        col = self.rng.choice([(255, 90, 70), (255, 210, 90), (120, 200, 255), (180, 255, 140), (255, 140, 230)])
+        self.particles.emit(x, y, z, 90, col, color_end=(60, 40, 30), speed=7.0, life=1.6, spread=0.2,
+                            gravity=3.0, size=0.12, drag=1.2)
+        self.sfx_at("explosion", x, y, 0.35)
 
     def add_toast(self, msg: str, color=CREAM, seconds: float = 3.5) -> None:
         self.toasts.append([msg, seconds, color])
@@ -726,6 +1049,11 @@ class Game:
         return tips[int(self.time * 7) % len(tips)]
 
     def respawn(self) -> None:
+        if self.fight_active and self.dragon.state != "dying":
+            self.dragon.reset_to_perch()
+            self.projectiles = []
+            self.fire_patches = []
+            self.audio.play_music("town")
         x, y, z, yaw = self.respawn_point
         self.player.respawn(x, y, z, yaw)
         self.dead_timer = 0.0
@@ -738,9 +1066,26 @@ class Game:
                 return cam_fn()
         return self.player.camera()
 
+    def decals(self) -> list:
+        out = []
+        d = self.dragon
+        if d is not None and d.state != "dormant":
+            g = self.world.height_at(d.x, d.y)
+            alt = d.z - g
+            if alt > 0.5:
+                out.append(Decal(d.x, d.y, 3.2, g, strength=0.5 * max(0.0, 1.0 - alt / 30.0)))
+        for f in self.fire_patches:
+            out.append(Decal(f.x, f.y, f.r, f.z, strength=0.55))
+        return out
+
     def draw_world(self) -> None:
         cam = self.current_camera()
-        frame = self.renderer.render(cam, self.visible_sprites(cam), self.time)
+        if self.shake > 0.01 and not self.scenes:
+            k = self.shake
+            cam.z += self.rng.uniform(-0.08, 0.08) * k
+            cam.yaw += self.rng.uniform(-0.012, 0.012) * k
+            cam.pitch += self.rng.uniform(-0.012, 0.012) * k
+        frame = self.renderer.render(cam, self.visible_sprites(cam), self.time, self.decals())
         self.particles.draw(self.renderer, frame, cam)
         pygame.surfarray.blit_array(self.frame_surf, frame)
         view = self.frame_surf
@@ -792,10 +1137,20 @@ class Game:
     def draw_hud(self) -> None:
         hud.draw_hud(self, self.screen)
 
+    def draw_weapon(self) -> None:
+        if self.player is None or not self.player.alive or self.scenes:
+            return
+        b = self.manned_ballista()
+        if b is not None:
+            weapon.draw_ballista_view(self, b, self.screen)
+        elif self.sword_shown > 0 or self.sword_swing is not None:
+            weapon.draw_sword(self, self.screen)
+
     def draw(self) -> None:
         if self.world is not None and not any(sc.opaque for sc in self.scenes):
             self.draw_world()
             if all(sc.show_hud for sc in self.scenes):
+                self.draw_weapon()
                 self.draw_hud()
         for sc in list(self.scenes):
             sc.draw(self.screen)
@@ -820,8 +1175,11 @@ class Game:
                     inp.jump = True
                 elif e.key in (pygame.K_LCTRL, pygame.K_c, pygame.K_RCTRL):
                     inp.crouch = True
-            elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1 and not pygame.event.get_grab():
-                self.set_mouse_capture(True)
+            elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+                if pygame.event.get_grab() or self.headless:
+                    self.attack()
+                else:
+                    self.set_mouse_capture(True)
         keys = pygame.key.get_pressed()
         inp.forward = (1.0 if keys[pygame.K_w] or keys[pygame.K_UP] else 0.0) - \
             (1.0 if keys[pygame.K_s] or keys[pygame.K_DOWN] else 0.0)
@@ -853,6 +1211,8 @@ class Game:
         elif e.key in (pygame.K_i, pygame.K_TAB):
             self.sfx("page")
             self.push_scene(screens.InventoryScene(self))
+        elif e.key == pygame.K_f:
+            self.attack()
         elif e.key == pygame.K_q:
             msg = quick_use(self)
             if msg:

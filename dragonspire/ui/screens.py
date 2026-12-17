@@ -204,7 +204,7 @@ class SettingsScene(MenuScene):
 CONTROLS = [
     ("W A S D", "Move"), ("Mouse", "Look"), ("Space", "Jump / wall-jump / climb"),
     ("Shift", "Sprint (uses stamina)"), ("Ctrl / C", "Crouch, slide while sprinting, roll on landing"),
-    ("E", "Talk / interact / fire ballista"), ("Left click", "Swing sword"), ("Q", "Drink a restorative"),
+    ("E", "Talk / interact / fire ballista"), ("Left click / F", "Swing sword"), ("Q", "Drink a restorative"),
     ("J", "Quest log"), ("M", "Map"), ("I / Tab", "Inventory"), ("Esc", "Pause menu"),
     ("F3", "Show FPS"), ("F11", "Fullscreen"),
 ]
@@ -649,6 +649,14 @@ class DeathScene(Scene):
 
 
 # ---------------------------------------------------------------- victory
+def record_lines(stats: dict) -> list[str]:
+    """The freerunner's record as two short lines (victory screen)."""
+    g = stats.get
+    return [f"Distance {g('distance', 0) / 1000:.2f} km   Jumps {g('jumps', 0)}   "
+            f"Wall-runs {g('wallruns', 0)}   Wall-jumps {g('walljumps', 0)}",
+            f"Climbs {g('mantles', 0)}   Vaults {g('vaults', 0)}   Rolls {g('rolls', 0)}   Falls {g('deaths', 0)}"]
+
+
 class VictoryScene(Scene):
     pause_world = False
     freeze_player = True
@@ -677,6 +685,9 @@ class VictoryScene(Scene):
         if self.t > 2.0 and e.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
             self.close()
             self.game.add_toast("Return to Lord Aldric", GOLD, 5.0)
+            hook = getattr(self.game, "after_victory", None)
+            if hook is not None:
+                hook()
 
     def update(self, dt):
         self.t += dt
@@ -688,18 +699,18 @@ class VictoryScene(Scene):
         ov.fill((10, 6, 2, a))
         surf.blit(ov, (0, 0))
         _title(surf, "VICTORY", 110, 90)
-        y = 200
+        y = 186
         for i, line in enumerate(self.LINES):
             if self.t * 3.0 < i:
                 break
             text(surf, line, font(24, bold=(i in (0, 6))), GOLD if i in (0, 6) else CREAM, (W // 2, y),
                  anchor="midtop", shadow=(0, 0, 0))
-            y += 32
+            y += 30
         if self.t > 4.0:
-            y += 10
-            for k, v in self.stats.items():
-                text(surf, f"{k}: {v}", font(20), (220, 206, 180), (W // 2, y), anchor="midtop", shadow=(0, 0, 0))
-                y += 26
+            y += 8
+            for line in record_lines(self.stats):
+                text(surf, line, font(19), (220, 206, 180), (W // 2, y), anchor="midtop", shadow=(0, 0, 0))
+                y += 24
         if self.t > 2.0:
             text(surf, "Press any key to continue exploring", font(18), (200, 190, 170), (W // 2, H - 30),
                  anchor="midbottom", shadow=(0, 0, 0))

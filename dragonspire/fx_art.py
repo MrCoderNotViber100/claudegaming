@@ -152,6 +152,38 @@ def draw_glint() -> pygame.Surface:
     return s
 
 
+def draw_fireball() -> pygame.Surface:
+    s = _surf(32, 32)
+    for r, c in ((15, (150, 30, 10)), (12, (230, 80, 20)), (9, (255, 150, 40)), (6, (255, 220, 120)),
+                 (3, (255, 250, 220))):
+        pygame.draw.circle(s, c, (16, 16), r)
+    return s
+
+
+def draw_bolt() -> pygame.Surface:
+    """A ballista bolt seen side-on (it is small; the trail sells the motion)."""
+    s = _surf(48, 12)
+    pygame.draw.rect(s, (96, 66, 40), (6, 5, 34, 3))
+    pygame.draw.polygon(s, (150, 150, 160), [(40, 2), (47, 6), (40, 10)])
+    pygame.draw.polygon(s, (200, 200, 190), [(0, 1), (8, 5), (8, 7), (0, 11)])
+    return s
+
+
+def draw_ballista() -> pygame.Surface:
+    """A siege crossbow on a timber trestle."""
+    s = _surf(96, 72)
+    wood, wood_d, iron = (120, 82, 48), (82, 54, 30), (90, 92, 100)
+    pygame.draw.polygon(s, wood_d, [(30, 72), (38, 40), (44, 40), (40, 72)])
+    pygame.draw.polygon(s, wood_d, [(66, 72), (58, 40), (52, 40), (56, 72)])
+    pygame.draw.rect(s, wood, (20, 34, 56, 10))                     # the stock, end-on-ish
+    pygame.draw.arc(s, wood_d, (2, 8, 92, 52), math.pi * 0.08, math.pi * 0.92, 6)   # bow arms
+    pygame.draw.line(s, (220, 210, 180), (8, 30), (48, 40), 2)       # string
+    pygame.draw.line(s, (220, 210, 180), (88, 30), (48, 40), 2)
+    pygame.draw.rect(s, iron, (44, 30, 8, 16))
+    pygame.draw.polygon(s, iron, [(44, 30), (48, 22), (52, 30)])     # bolt head
+    return s
+
+
 def _add_image(surface: pygame.Surface) -> SpriteImage:
     """Sprite whose black pixels are transparent (for additive effects)."""
     import numpy as np
@@ -172,4 +204,7 @@ def build_fx_images() -> dict:
         "pennant_gold": SpriteImage.from_surface(draw_pennant((214, 168, 40))),
         "bell": SpriteImage.from_surface(draw_bell()),
         "glint": _add_image(draw_glint()),
+        "fireball": SpriteImage.from_surface(draw_fireball()),
+        "bolt": SpriteImage.from_surface(draw_bolt()),
+        "ballista": SpriteImage.from_surface(draw_ballista()),
     }
