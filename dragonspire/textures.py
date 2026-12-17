@@ -616,7 +616,7 @@ def build_sky(width: int = 1024, height: int = 512, haze_only: bool = False) -> 
         return np.clip(img, 0, 255).astype(np.uint8)
 
     # sun glow and disc
-    sx, sy, sz = math.cos(SUN_AZIMUTH), math.sin(SUN_AZIMUTH), 0.0
+    sx, sy = math.cos(SUN_AZIMUTH), math.sin(SUN_AZIMUTH)
     ce, se = math.cos(SUN_ELEVATION), math.sin(SUN_ELEVATION)
     dx = np.cos(az) * np.cos(elev)
     dy = np.sin(az) * np.cos(elev)

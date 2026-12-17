@@ -18,11 +18,11 @@ How a frame is built
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 import numpy as np
 
-from .config import (BORDER_HEIGHT, FOG_START, MAX_DIST, MAX_STEPS, PLANE_LEN,
+from .config import (FOG_START, MAX_DIST, MAX_STEPS, PLANE_LEN,
                      SHADOW_DARKEN, SUN_AZIMUTH, SUN_ELEVATION)
 from .materials import M, VSCALE
 from .textures import SKY_ELEV_BOTTOM, SKY_ELEV_TOP, SKY_HORIZON_FRAC
@@ -158,7 +158,7 @@ class Renderer:
         if getattr(self, "_pad_key", None) == key:
             return
         P = int(self.max_dist) + 4
-        Wp, Hp = wm.w + 2 * P, wm.h + 2 * P
+        Hp = wm.h + 2 * P
         # replicate the map edge outwards so mountain ridges keep their silhouette
         hp = np.pad(wm.heights.astype(np.float32), P, mode="edge")
         fp = np.pad(wm.face.astype(np.int32), P, mode="edge")

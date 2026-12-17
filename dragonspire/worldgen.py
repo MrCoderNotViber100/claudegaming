@@ -157,7 +157,6 @@ class _Builder:
         w.face[floor] = M.DARK_STONE
         w.top[floor] = np.where(noise[floor] > 0.55, M.SCORCHED, M.DARK_STONE)
         w.version += 1
-        rng = self.rng
         # lava pools
         for (lx, ly) in ((104, 12), (116, 20), (108, 22), (114, 10)):
             w.set_rect(lx, ly, lx + 2, ly + 2, ARENA_FLOOR - 0.3, M.DARK_STONE, M.LAVA)
@@ -172,9 +171,6 @@ class _Builder:
             _crenellate(w, tx, ty, tx + 3, ty + 3, top, 0.7, M.DARK_STONE)
             w.set_cell(tx + 1, ty + 1, top, M.DARK_STONE, M.STONE_BRICK)
             # rubble steps leading up on the side facing the arena centre
-            sx = 1 if dx < 0 else -1
-            sy = 1 if dy < 0 else -1
-            steps = [(tx + 1 + sx * 2, ty + 1, 1.4), (tx + 1 + sx * 3, ty + 1, 0.0)] if False else []
             # rubble climb: 3 blocks stepping toward the tower along x
             bx = tx + (3 if dx < 0 else -1)
             for k, hh in enumerate((4.6, 3.2, 1.6)):
@@ -361,7 +357,6 @@ class _Builder:
 
     def buildings(self):
         w = self.w
-        rng = self.rng
         # ---- the keep (north centre)
         w.set_rect(50, 42, 78, 55, 9.0, M.CASTLE_WINDOW, M.STONE_BRICK)
         _crenellate(w, 50, 42, 78, 55, 9.0, 0.8)
@@ -472,7 +467,6 @@ class _Builder:
     # ---------------------------------------------------------------- countryside
     def countryside(self):
         w = self.w
-        rng = self.rng
         # farms south-west with wheat and hay
         for fx0, fy0, fx1, fy1 in ((12, 100, 24, 106), (26, 100, 32, 106), (12, 114, 30, 118)):
             for x in range(fx0, fx1):
