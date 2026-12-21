@@ -55,3 +55,5 @@ ROLL_WINDOW = 0.30
 SAFE_FALL_SPEED = 13.5   # landing faster than this hurts
 FALL_DAMAGE_PER_MS = 9.0
 STAMINA_MAX = 100.0
+SPRINT_DRAIN = 9.0       # stamina per second while sprinting, on the ground or mid-leap
+SPRINT_JUMP_COST = 2.5   # extra stamina for a running jump

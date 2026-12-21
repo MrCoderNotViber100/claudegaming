@@ -511,6 +511,25 @@ class _Builder:
         self.reserved[18:30, 24:36] = True
         self.poi["stone_circle"] = (24.0, 30.0)
 
+    def lamp(self, x: float, y: float) -> None:
+        """Stand a lamp post on open street as near (x, y) as possible, never on a roof."""
+        w = self.w
+        best = None
+        for i in range(-12, 13):
+            for j in range(-12, 13):
+                px, py = x + i * 0.25, y + j * 0.25
+                d = i * i + j * j
+                if best is not None and d >= best[0]:
+                    continue
+                if abs(w.height_at(px, py)) > 0.2 or w.liquid_at(px, py) is not None:
+                    continue
+                if w.max_height_in_circle(px, py, 0.2) > 0.2:
+                    continue
+                best = (d, px, py)
+        if best is not None:
+            _, px, py = best
+            self.props.append(Prop("lamp", px, py, w.height_at(px, py), 2.7, 0.1))
+
     def vegetation(self):
         w = self.w
         rng = self.rng
@@ -571,7 +590,7 @@ class _Builder:
         # lamp posts along streets
         for (x, y) in ((61.4, 60.5), (66.6, 60.5), (61.4, 80.5), (66.6, 80.5), (61.4, 90.5),
                        (66.6, 90.5), (49.6, 85.5), (78.4, 85.5), (53.6, 70.0), (74.4, 77.5)):
-            self.props.append(Prop("lamp", x, y, w.height_at(x, y), 2.7, 0.1))
+            self.lamp(x, y)
         # scarecrows in the fields, signposts
         self.props.append(Prop("scarecrow", 18.5, 103.0, w.height_at(18.5, 103.0), 2.1, 0.2))
         self.props.append(Prop("scarecrow", 22.5, 116.0, w.height_at(22.5, 116.0), 2.1, 0.2))

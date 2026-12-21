@@ -19,7 +19,8 @@ from dataclasses import dataclass
 
 from .config import (COYOTE_TIME, CROUCH_EYE, CROUCH_SPEED, EYE_HEIGHT, FALL_DAMAGE_PER_MS,
                      GRAVITY, JUMP_BUFFER, JUMP_VELOCITY, MANTLE_REACH, MANTLE_TIME,
-                     PLANE_LEN, PLAYER_RADIUS, ROLL_WINDOW, SAFE_FALL_SPEED, SPRINT_SPEED,
+                     PLANE_LEN, PLAYER_RADIUS, ROLL_WINDOW, SAFE_FALL_SPEED, SPRINT_DRAIN,
+                     SPRINT_JUMP_COST, SPRINT_SPEED,
                      STAMINA_MAX, STEP_HEIGHT, SWIM_SPEED, VAULT_TIME, WALK_SPEED,
                      WALLRUN_MIN_SPEED, WALLRUN_TIME)
 from .materials import M
@@ -184,17 +185,18 @@ class Player:
         if self.state == "wallrun":
             self.stamina -= 15.0 * dt
             draining = True
-        elif can_sprint and hs > WALK_SPEED * 0.8 and self.on_ground:
-            self.stamina -= 9.0 * dt
+        elif can_sprint and hs > WALK_SPEED * 0.8:
+            # leaping along costs as much as running: no free ride between footfalls
+            self.stamina -= SPRINT_DRAIN * dt
             draining = True
         if draining:
             self.stamina_delay = 0.5
-        else:
+        elif self.on_ground:             # you only catch your breath with your feet down
             self.stamina_delay -= dt
             if self.stamina_delay <= 0:
                 self.stamina += 28.0 * dt
         self.stamina = _clamp(self.stamina, 0.0, STAMINA_MAX)
-        if self.stamina <= 0.0:
+        if self.stamina <= 0.5:              # the same threshold that stops the sprint
             self.exhausted = True
         elif self.exhausted and self.stamina >= 25.0:
             self.exhausted = False
@@ -331,6 +333,9 @@ class Player:
 
     def _jump(self, ev) -> None:
         self.vz = 4.8 if self.swimming else JUMP_VELOCITY
+        if self.speed > WALK_SPEED + 0.5:
+            self.stamina = max(0.0, self.stamina - SPRINT_JUMP_COST)
+            self.stamina_delay = 0.5
         if self.state == "slide":
             hs = self.speed
             if hs > 0:

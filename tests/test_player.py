@@ -199,3 +199,46 @@ def test_camera_follows_player():
     cam = p.camera()
     assert abs(cam.x - 10.5) < 1e-6
     assert abs(cam.z - EYE_HEIGHT) < 0.05
+
+
+def test_sprint_jumping_exhausts_stamina_like_running():
+    w = flat(400)
+
+    def hop(t):
+        return InputState(forward=1.0, sprint=True, jump=True, jump_held=True)
+
+    p = Player(10.5, 200.5, 0.0, yaw=0.0)
+    lowest = 100.0
+    exhausted_at = None
+    t = 0.0
+    while t < 14.0:
+        p.update(DT, hop(t), w)
+        t += DT
+        lowest = min(lowest, p.stamina)
+        if p.exhausted and exhausted_at is None:
+            exhausted_at = t
+    assert exhausted_at is not None and exhausted_at < 11.5     # no slower than plain running
+
+    # once winded, hopping must not keep sprint speed alive
+    p = Player(10.5, 200.5, 0.0, yaw=0.0)
+    p.stamina, p.exhausted, p.vx = 0.0, True, 6.8
+    run(p, w, 3.0, script=lambda t: InputState(forward=1.0, sprint=True, jump=True))
+    assert p.speed < 4.2
+
+
+def test_stamina_does_not_refill_in_mid_air():
+    w = flat()
+    p = Player(10.5, 10.5, 60.0)
+    p.stamina = 40.0
+    p.stamina_delay = 0.0
+    run(p, w, 1.0)
+    assert not p.on_ground
+    assert p.stamina == 40.0
+
+
+def test_standing_still_refills_stamina():
+    w = flat()
+    p = Player(10.5, 10.5, 0.0)
+    p.stamina = 40.0
+    run(p, w, 1.5)
+    assert p.stamina > 60.0

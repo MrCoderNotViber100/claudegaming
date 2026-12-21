@@ -63,3 +63,14 @@ def test_square_and_arena_walk_reachable_after_gate_opens(town):
     assert walk_reachable(w, town.spawn, town.poi["keep_door"])
     assert walk_reachable(w, town.spawn, town.poi["arena_center"])
     assert w.height_at(*town.poi["arena_center"]) >= 8.0      # raised plateau
+
+
+def test_lamp_posts_stand_on_the_street(town):
+    """Lamp posts belong on the ground, never on a roof, wall or crate."""
+    w = town.world
+    lamps = [p for p in town.props if p.kind == "lamp"]
+    assert len(lamps) >= 8
+    for p in lamps:
+        assert p.z < 0.5, (p.x, p.y, p.z)
+        assert w.max_height_in_circle(p.x, p.y, 0.05) <= p.z + 2.7 + 1e-6
+        assert not any(x0 <= p.x < x1 and y0 <= p.y < y1 for x0, y0, x1, y1, _ in town.houses), (p.x, p.y)
