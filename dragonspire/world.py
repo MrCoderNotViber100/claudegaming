@@ -1,8 +1,11 @@
 """The heightmap world: per-cell heights and materials plus spatial queries.
 
 Arrays are indexed ``[x, y]``.  Every cell is a solid column from -infinity up to
-``heights[x, y]``; there are no overhangs.  Round props (trees, wells, the dragon)
-are registered as vertical cylinder colliders.
+``heights[x, y]``.  Cells can also be *hollow*: they then have a gap between
+``floor[x, y]`` and ``ceil[x, y]`` (a room, a doorway, a window) underneath the solid
+roof that reaches up to ``heights``.  Queries without a ``z`` treat hollow cells as
+solid, so rooftops work the same whether or not there is a room below.  Round props
+(trees, wells, the dragon) are registered as vertical cylinder colliders.
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .config import BORDER_HEIGHT, SHADOW_RES, SUN_AZIMUTH, SUN_ELEVATION
+from .config import BODY_HEIGHT, BORDER_HEIGHT, SHADOW_RES, SUN_AZIMUTH, SUN_ELEVATION
 from .materials import LIQUIDS, M
 
 
@@ -32,6 +35,14 @@ class World:
         self.heights = np.zeros((w, h), np.float32)
         self.face = np.full((w, h), int(M.STONE_BRICK), np.uint8)
         self.top = np.full((w, h), int(M.GRASS), np.uint8)
+        # hollow cells: rooms, doorways and windows under a roof
+        self.hollow = np.zeros((w, h), bool)
+        self.floor = np.zeros((w, h), np.float32)
+        self.ceil = np.zeros((w, h), np.float32)
+        self.floor_mat = np.full((w, h), int(M.PLANKS), np.uint8)
+        self.ceil_mat = np.full((w, h), int(M.PLANKS), np.uint8)
+        self.inner = np.full((w, h), int(M.PLASTER), np.uint8)   # wall faces seen from indoors
+        self.indoor_light = None    # per shadow-map sample brightness of rooms
         self.colliders: list[Collider] = []
         self._col_grid: dict[tuple[int, int], list[Collider]] = {}
         self.shadow = None
@@ -47,6 +58,7 @@ class World:
         if x0 >= x1 or y0 >= y1:
             return
         self.heights[x0:x1, y0:y1] = height
+        self.hollow[x0:x1, y0:y1] = False
         if face is not None:
             self.face[x0:x1, y0:y1] = int(face)
         if top is not None:
@@ -56,6 +68,22 @@ class World:
     def set_cell(self, x: int, y: int, height: float, face: int | None = None,
                  top: int | None = None) -> None:
         self.set_rect(x, y, x + 1, y + 1, height, face, top)
+
+    def carve(self, x0: int, y0: int, x1: int, y1: int, floor: float, ceil: float,
+              floor_mat: int | None = None, ceil_mat: int | None = None) -> None:
+        """Hollow out cells [x0, x1) x [y0, y1) between ``floor`` and ``ceil``."""
+        x0, x1 = max(0, int(x0)), min(self.w, int(x1))
+        y0, y1 = max(0, int(y0)), min(self.h, int(y1))
+        if x0 >= x1 or y0 >= y1:
+            return
+        self.hollow[x0:x1, y0:y1] = True
+        self.floor[x0:x1, y0:y1] = floor
+        self.ceil[x0:x1, y0:y1] = ceil
+        if floor_mat is not None:
+            self.floor_mat[x0:x1, y0:y1] = int(floor_mat)
+        if ceil_mat is not None:
+            self.ceil_mat[x0:x1, y0:y1] = int(ceil_mat)
+        self.version += 1
 
     def add_collider(self, x: float, y: float, r: float, top: float) -> Collider:
         c = Collider(float(x), float(y), float(r), float(top))
@@ -122,8 +150,46 @@ class World:
         t = self.top_at(x, y)
         return M(t) if t in LIQUIDS else None
 
-    def max_height_in_circle(self, x: float, y: float, r: float) -> float:
-        """Highest obstacle (cell or collider) overlapping the circle at (x, y)."""
+    def surface_at(self, x: float, y: float, z: float) -> float:
+        """The surface under a point at height z: a room's floor, else the ground or roof."""
+        cx, cy = int(math.floor(x)), int(math.floor(y))
+        if self.in_bounds(cx, cy) and self.hollow[cx, cy] and z < self.ceil[cx, cy]:
+            return float(self.floor[cx, cy])
+        return self.cell_height(cx, cy)
+
+    def solid_at(self, x: float, y: float, z: float) -> bool:
+        cx, cy = int(math.floor(x)), int(math.floor(y))
+        if z >= self.cell_height(cx, cy):
+            return False
+        if self.in_bounds(cx, cy) and self.hollow[cx, cy]:
+            return not (self.floor[cx, cy] <= z < self.ceil[cx, cy])
+        return True
+
+    def indoors(self, x: float, y: float, z: float) -> bool:
+        cx, cy = int(math.floor(x)), int(math.floor(y))
+        return bool(self.in_bounds(cx, cy) and self.hollow[cx, cy] and z < self.ceil[cx, cy])
+
+    def ceiling_in_circle(self, x: float, y: float, r: float, z: float) -> float:
+        """Lowest ceiling above a body at height z that overlaps the circle (inf outdoors)."""
+        best = math.inf
+        r2 = r * r
+        for cx in range(int(math.floor(x - r)), int(math.floor(x + r)) + 1):
+            for cy in range(int(math.floor(y - r)), int(math.floor(y + r)) + 1):
+                if not self.in_bounds(cx, cy) or not self.hollow[cx, cy]:
+                    continue
+                nx = min(max(x, cx), cx + 1) - x
+                ny = min(max(y, cy), cy + 1) - y
+                if nx * nx + ny * ny < r2 and z < self.ceil[cx, cy]:
+                    best = min(best, float(self.ceil[cx, cy]))
+        return best
+
+    def max_height_in_circle(self, x: float, y: float, r: float, z: float | None = None,
+                             headroom: float = BODY_HEIGHT) -> float:
+        """Highest obstacle (cell or collider) overlapping the circle at (x, y).
+
+        With the body's feet height ``z``, hollow cells count as their floor when a
+        body ``headroom`` tall fits under the ceiling; otherwise they are solid.
+        """
         best = -1e9
         r2 = r * r
         x0, x1 = int(math.floor(x - r)), int(math.floor(x + r))
@@ -134,6 +200,9 @@ class World:
                 ny = min(max(y, cy), cy + 1) - y
                 if nx * nx + ny * ny < r2 or (cx == math.floor(x) and cy == math.floor(y)):
                     h = self.cell_height(cx, cy)
+                    if (z is not None and self.in_bounds(cx, cy) and self.hollow[cx, cy]
+                            and z + headroom <= self.ceil[cx, cy] + 0.02):
+                        h = float(self.floor[cx, cy])
                     if h > best:
                         best = h
                 cols = self._col_grid.get((cx, cy))
@@ -150,11 +219,11 @@ class World:
     def line_of_sight(self, x0, y0, z0, x1, y1, z1, step: float = 0.25) -> bool:
         """True when the straight segment between the points clears all cells."""
         dx, dy, dz = x1 - x0, y1 - y0, z1 - z0
-        dist = math.sqrt(dx * dx + dy * dy)
+        dist = math.sqrt(dx * dx + dy * dy + dz * dz)
         n = max(1, int(dist / step))
         for i in range(1, n):
             t = i / n
-            if self.height_at(x0 + dx * t, y0 + dy * t) > z0 + dz * t:
+            if self.solid_at(x0 + dx * t, y0 + dy * t, z0 + dz * t):
                 return False
         return True
 

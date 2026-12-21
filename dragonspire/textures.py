@@ -528,6 +528,153 @@ def _stone_door(s, rng):
     return img
 
 
+# ---- indoors ---------------------------------------------------------------
+
+def _plaster(s, rng):
+    """Whitewashed wall over a wainscot of upright boards (2.8 m tall)."""
+    u, v = _grid(s)
+    img = _mix(_fbm(s, 8, 8, 3, rng), (198, 184, 156), (226, 214, 188))
+    img = _speckle(img, rng, 0.03, 0.93)
+    boards = _wood_grain(s, rng, (126, 86, 52), (88, 58, 36), cu=20, cv=2)
+    low = v > s * 0.66
+    img[low] = boards[low]
+    img[low & ((u % 8) < 1.0)] *= 0.55
+    img[(v > s * 0.64) & (v < s * 0.69)] = (74, 48, 30)
+    img[v > s - 2.5] = (62, 42, 28)
+    img[v < 3] = (84, 58, 36)
+    return img
+
+
+def _floorboards(s, rng):
+    u, v = _grid(s)
+    w = s / 4
+    row = np.floor(v / w).astype(int)
+    tone = rng.normal(0, 9, (5, 1)).astype(np.float32)
+    img = _wood_grain(s, rng, (138, 94, 58), (100, 66, 40), cu=2, cv=22) + tone[row]
+    img[(v % w) < 1.0] = (54, 36, 24)
+    joint = np.abs(u - (row * 23 + 9) % s) < 0.8
+    img[joint] = (60, 40, 26)
+    return img
+
+
+def _ceiling(s, rng):
+    u, v = _grid(s)
+    img = _wood_grain(s, rng, (128, 92, 60), (94, 64, 42), cu=2, cv=20)
+    img[(v % (s / 4)) < 1.2] *= 0.55
+    beam = (u < 11)
+    dark = _wood_grain(s, rng, (84, 56, 34), (56, 36, 22), cu=20, cv=2)
+    img[beam] = dark[beam]
+    img[(u >= 11) & (u < 14)] *= 0.6             # shade beside the beam
+    return img
+
+
+def _flagstone(s, rng):
+    return _bricks(s, 2, 2, (138, 130, 118), 9, (78, 72, 66), rng, mortar_px=1.5)
+
+
+def _hearth(s, rng):
+    u, v = _grid(s)
+    img = _bricks(s, 9, 3, (122, 112, 102), 9, (70, 64, 58), rng)
+    img[(v > 26) & (v < 32)] = _wood_grain(s, rng, (104, 70, 42), (70, 46, 28))[(v > 26) & (v < 32)]
+    hole = (np.abs(u - 32) < 20) & (v > 36) | (((u - 32) / 20) ** 2 + ((v - 40) / 6) ** 2 < 1)
+    img[hole] = (22, 14, 12)
+    n = _fbm(s, 10, 6, 3, rng)
+    height = np.clip((v - 40) / 22.0, 0, 1)
+    flame = hole & (n * 0.9 + height * 0.75 - np.abs(u - 32) / 34.0 > 0.62)
+    img[flame] = _mix(np.clip(height * 1.3 - 0.2, 0, 1), (236, 96, 24), (255, 226, 120))[flame]
+    logs = hole & (v > 57) & (((u + v * 0.6) % 13) < 9)
+    img[logs] = (74, 40, 24)
+    return img
+
+
+def _shelves(s, rng, items):
+    u, v = _grid(s)
+    wood = _wood_grain(s, rng, (112, 74, 44), (78, 50, 30), cu=2, cv=16)
+    img = wood * 0.42
+    items(img, u, v)
+    frame = (u < 3) | (u > s - 3) | (v < 3) | ((v % 16) < 2.2) | (v > s - 3)
+    img[frame] = wood[frame]
+    return img
+
+
+def _bookshelf(s, rng):
+    colors = [(128, 40, 36), (44, 66, 110), (56, 96, 54), (150, 110, 48), (92, 58, 100), (110, 82, 60)]
+
+    def books(img, u, v):
+        for row in range(4):
+            x = 3
+            base = (row + 1) * 16
+            while x < s - 4:
+                w = int(rng.integers(3, 6))
+                if rng.random() < 0.88:
+                    h = int(rng.integers(9, 13))
+                    c = np.asarray(colors[int(rng.integers(len(colors)))], np.float32)
+                    _rect(img, x, base - h, min(x + w, s - 3), base, c * rng.uniform(0.8, 1.15))
+                    _rect(img, x, base - h, x + 1, base, c * 0.55)
+                    _rect(img, x, base - h + 2, min(x + w, s - 3), base - h + 3, (214, 184, 100))
+                x += w
+    return _shelves(s, rng, books)
+
+
+def _cupboard(s, rng):
+    def jars(img, u, v):
+        for row in range(4):
+            x = 6
+            base = (row + 1) * 16
+            while x < s - 9:
+                r = int(rng.integers(3, 5))
+                c = [(180, 120, 76), (150, 160, 170), (206, 196, 172), (112, 134, 92)][int(rng.integers(4))]
+                pot = ((u - x - r) / r) ** 2 + ((v - base + 4.5) / 4.8) ** 2 < 1
+                img[pot] = np.asarray(c, np.float32) * 0.95
+                img[pot & (u < x + r - 1)] *= 1.12
+                x += 2 * r + int(rng.integers(2, 5))
+    return _shelves(s, rng, jars)
+
+
+def _rug(s, rng):
+    u, v = _grid(s)
+    n = _fbm(s, 24, 24, 2, rng)
+    img = _mix(n, (126, 30, 34), (156, 44, 44))
+    d = np.abs((u % 32) - 16) + np.abs((v % 32) - 16)
+    img[(d > 9) & (d < 12)] = (206, 170, 90)
+    img[d < 4] = (52, 66, 110)
+    return img * (0.9 + 0.1 * ((v.astype(int) % 2) == 0))[..., None]
+
+
+def _blanket(s, rng):
+    u, v = _grid(s)
+    img = _mix(_fbm(s, 6, 6, 3, rng), (72, 92, 140), (96, 116, 164))
+    patch = ((np.floor(u / 16) + np.floor(v / 16)) % 2) == 0
+    img[patch] = _mix(_fbm(s, 6, 6, 3, rng), (168, 70, 60), (190, 92, 78))[patch]
+    img[((u % 16) < 1.2) | ((v % 16) < 1.2)] = (214, 200, 170)
+    return img
+
+
+def _tabletop(s, rng):
+    u, v = _grid(s)
+    img = _wood_grain(s, rng, (160, 110, 66), (118, 78, 46), cu=2, cv=22)
+    img[((v % 16) < 1.0)] *= 0.6
+    edge = (u < 2) | (u > s - 2) | (v < 2) | (v > s - 2)
+    img[edge] *= 0.6
+    plate = np.hypot(u - 20, v - 22)
+    img[plate < 8] = (196, 192, 182)
+    img[plate < 5.5] = (170, 120, 70)
+    mug = np.hypot(u - 46, v - 42)
+    img[mug < 5] = (120, 88, 56)
+    img[mug < 3.4] = (232, 214, 160)
+    return img
+
+
+def _carved_stone(s, rng):
+    u, v = _grid(s)
+    img = _bricks(s, 6, 2, (166, 158, 144), 6, (118, 110, 98), rng, grime=0.1)
+    img[(v > 50) & (v < 53)] = (196, 186, 166)
+    pillar = (u < 6) | (u > s - 6)
+    img[pillar] = _mix(_fbm(s, 4, 8, 3, rng), (182, 174, 158), (208, 200, 182))[pillar]
+    img[(np.abs(u - 6) < 0.8) | (np.abs(u - s + 6) < 0.8)] = (112, 104, 92)
+    return img
+
+
 _RECIPES = {
     M.GRASS: _grass,
     M.DIRT: _dirt,
@@ -563,6 +710,17 @@ _RECIPES = {
     M.CASTLE_WINDOW: _castle_window,
     M.BARK: _bark,
     M.STONE_DOOR: _stone_door,
+    M.PLASTER: _plaster,
+    M.FLOORBOARDS: _floorboards,
+    M.CEILING: _ceiling,
+    M.FLAGSTONE: _flagstone,
+    M.HEARTH: _hearth,
+    M.BOOKSHELF: _bookshelf,
+    M.CUPBOARD: _cupboard,
+    M.RUG: _rug,
+    M.BLANKET: _blanket,
+    M.TABLETOP: _tabletop,
+    M.CARVED_STONE: _carved_stone,
 }
 
 

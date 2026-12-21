@@ -42,6 +42,7 @@ SWIM_SPEED = 2.2
 JUMP_VELOCITY = 7.6
 PLAYER_RADIUS = 0.28
 EYE_HEIGHT = 1.62
+BODY_HEIGHT = 1.78       # headroom needed to stand under a ceiling
 CROUCH_EYE = 0.95
 STEP_HEIGHT = 0.45
 MANTLE_REACH = 2.05      # highest ledge (above feet) you can grab

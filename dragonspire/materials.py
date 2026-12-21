@@ -38,6 +38,17 @@ class M(IntEnum):
     CASTLE_WINDOW = 31   # stone wall with an arrow slit
     BARK = 32
     STONE_DOOR = 33      # big studded door in a stone arch
+    PLASTER = 34         # indoor wall: whitewash above wooden wainscot
+    FLOORBOARDS = 35
+    CEILING = 36         # boards under dark beams
+    FLAGSTONE = 37       # indoor stone floor
+    HEARTH = 38          # fireplace with a burning log fire
+    BOOKSHELF = 39
+    CUPBOARD = 40        # shelves with crockery
+    RUG = 41
+    BLANKET = 42         # made bed: pillow end and quilt
+    TABLETOP = 43
+    CARVED_STONE = 44    # indoor wall of halls and the chapel
 
 
 # How many world units one vertical repeat of a material's wall texture spans.
@@ -51,6 +62,11 @@ _VSCALE = {
     M.CASTLE_WINDOW: 2.0,
     M.STONE_DOOR: 3.0,
     M.BARK: 2.0,
+    M.PLASTER: 2.8,
+    M.HEARTH: 2.8,
+    M.BOOKSHELF: 2.2,
+    M.CUPBOARD: 2.2,
+    M.CARVED_STONE: 3.0,
 }
 VSCALE = [float(_VSCALE.get(m, 1.0)) for m in M]
 

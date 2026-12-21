@@ -77,3 +77,52 @@ def test_move_and_remove_collider():
     w.remove_collider(c)
     assert w.max_height_in_circle(9.5, 9.5, 0.2) == 0.0
     assert c not in w.colliders
+
+
+# ---------------------------------------------------------------- hollow cells (house interiors)
+def hut():
+    w = World(16, 16)
+    w.set_rect(4, 4, 10, 10, 4.0)
+    w.carve(5, 5, 9, 9, 0.0, 2.6)
+    w.carve(6, 9, 7, 10, 0.0, 2.2)          # doorway in the south wall
+    return w
+
+
+def test_hollow_cells_keep_their_roof_height():
+    w = hut()
+    assert w.height_at(7.5, 7.5) == 4.0             # the rooftop is still there
+    assert w.surface_at(7.5, 7.5, 0.0) == 0.0       # ... with a floor underneath
+    assert w.surface_at(7.5, 7.5, 4.0) == 4.0
+
+
+def test_obstacle_height_depends_on_where_the_body_is():
+    w = hut()
+    assert w.max_height_in_circle(7.5, 7.5, 0.28) == 4.0              # no z given: the roof
+    assert w.max_height_in_circle(7.5, 7.5, 0.28, z=0.0) == 0.0       # indoors
+    assert w.max_height_in_circle(7.5, 7.5, 0.28, z=4.0) == 4.0       # up on the roof
+    assert w.max_height_in_circle(6.5, 9.5, 0.28, z=0.0) == 0.0       # standing in the doorway
+    assert w.max_height_in_circle(6.5, 9.5, 0.28, z=0.8) == 4.0       # too high to fit under the lintel
+    assert w.max_height_in_circle(5.1, 7.5, 0.28, z=0.0) == 4.0       # touching the wall
+
+
+def test_ceiling_in_circle():
+    w = hut()
+    assert w.ceiling_in_circle(7.5, 7.5, 0.28, 0.0) == 2.6 or \
+        abs(w.ceiling_in_circle(7.5, 7.5, 0.28, 0.0) - 2.6) < 1e-6
+    assert w.ceiling_in_circle(7.5, 7.5, 0.28, 4.0) == math.inf
+    assert w.ceiling_in_circle(2.0, 2.0, 0.28, 0.0) == math.inf
+    assert abs(w.ceiling_in_circle(6.5, 8.9, 0.28, 0.0) - 2.2) < 1e-6
+
+
+def test_line_of_sight_passes_through_doors_not_walls():
+    w = hut()
+    assert w.line_of_sight(6.5, 13.0, 1.5, 6.5, 7.0, 1.5)             # through the doorway
+    assert not w.line_of_sight(8.5, 13.0, 1.5, 8.5, 7.0, 1.5)         # through the wall
+    assert not w.line_of_sight(7.5, 7.5, 1.5, 7.5, 7.5, 6.0)          # through the roof
+
+
+def test_building_over_a_hollow_cell_makes_it_solid():
+    w = hut()
+    w.set_cell(6, 6, 1.0)
+    assert w.max_height_in_circle(6.5, 6.5, 0.2, z=0.0) == 1.0
+    assert w.ceiling_in_circle(6.5, 6.5, 0.2, 0.0) == math.inf
