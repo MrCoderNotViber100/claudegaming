@@ -19,7 +19,8 @@ from .config import (DEFAULT_QUALITY, MAX_DIST, QUALITY_PRESETS, TARGET_FPS, TEX
                      TITLE, WINDOW_SIZE)
 from .dialogue import DialogueRunner  # noqa: E402
 from .dragon import Dragon  # noqa: E402
-from .dragon_art import billboard_point, build_dragon_sprites, view_index  # noqa: E402
+from .dragon_anim import DragonAnimator  # noqa: E402
+from .dragon_art import paint_dragon  # noqa: E402
 from .fx_art import build_fx_images  # noqa: E402
 from .items import item_name  # noqa: E402
 from .npc import NPC  # noqa: E402
@@ -103,7 +104,7 @@ class Game:
         self.amb_timer = 3.0
         self.bell_cooldown = 0.0
         self.dragon: Dragon | None = None
-        self.dragon_sprites = None
+        self.dragon_anim = DragonAnimator()
         self.ballistae: list = []
         self.projectiles: list = []
         self.fire_patches: list = []
@@ -248,6 +249,7 @@ class Game:
         px, py = town.poi["dragon_perch"]
         cx, cy = town.poi["arena_center"]
         self.dragon = Dragon(px, py, self.world.height_at(px, py), arena=(cx, cy, ARENA_FLOOR, ARENA_R), seed=7)
+        self.dragon_anim = DragonAnimator()
         self.ballistae = [Ballista(x, y, z) for (x, y, z) in town.tower_tops]
         self.projectiles = []
         self.fire_patches = []
@@ -258,11 +260,6 @@ class Game:
             d.hp = 0.0
             d.state = "dead"
             d.death_reported = True
-
-    def dragon_art(self) -> dict:
-        if self.dragon_sprites is None:
-            self.dragon_sprites = build_dragon_sprites()
-        return self.dragon_sprites
 
     def in_arena(self) -> bool:
         p = self.player
@@ -337,6 +334,7 @@ class Game:
         d.fire_resist = self.fire_resist()
         for e in d.update(dt, self.world, p):
             self._dragon_event(e)
+        self.dragon_anim.update(dt, d, p)
         for b in self.ballistae:
             b.update(dt)
         for e in update_projectiles(self.projectiles, dt, self.world, p, d, self.fire_resist()):
@@ -461,9 +459,8 @@ class Game:
             else:
                 gx, gy = hx + fx * 6.0, hy + fy * 6.0
                 aim = (fx * 6.0, fy * 6.0, self.world.height_at(gx, gy) - hz)
-            # start from the mouth as drawn on the billboard, not the true (deeper) head point
-            cam = p.camera()
-            mx, my, mz = billboard_point(d.x, d.y, (hx + fx * 0.5, hy + fy * 0.5, hz - 0.15), cam.x, cam.y)
+            # start from the jaws as they are drawn
+            mx, my, mz = self.dragon_anim.head_world(d, ahead=0.75, up=-0.2)
             aim = (aim[0] + hx - mx, aim[1] + hy - my, aim[2] + hz - mz)
             reach = math.sqrt(aim[0] ** 2 + aim[1] ** 2 + aim[2] ** 2)
             pt.emit(mx, my, mz, 16, (255, 220, 120), color_end=(150, 30, 10), speed=max(13.0, reach * 2.4),
@@ -749,10 +746,11 @@ class Game:
         if d is not None:
             dx, dy = d.x - cam.x, d.y - cam.y
             if dx * dx + dy * dy <= (MAX_DIST + 12) ** 2 and dx * fx + dy * fy >= -9.0:
-                art = self.dragon_art()
-                ds = art[(d.frame_name, view_index(d.yaw, d.x, d.y, cam.x, cam.y))]
-                out.append(SpriteInstance(d.x, d.y, d.z + ds.z_bottom, ds.height, ds.image, width=ds.width,
-                                          flash=d.hit_flash * 0.55, tag=d))
+                if self.dragon_anim.pose is None:
+                    self.dragon_anim.update(0.0, d, self.player)
+                picture = paint_dragon(self.dragon_anim, d, self.renderer, cam)
+                if picture is not None:
+                    out.append(picture)
         for b in self.ballistae:
             if visible(b.x, b.y) and math.hypot(b.x - cam.x, b.y - cam.y) > 2.5:
                 out.append(SpriteInstance(b.x, b.y, b.z, 1.4, fx_img["ballista"]))

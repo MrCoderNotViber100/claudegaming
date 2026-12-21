@@ -1,366 +1,289 @@
-"""Vyrmathax's sprites, rendered from a tiny 3D model.
+"""Painting Vyrmathax: a small 3D model drawn straight into the camera's view.
 
-The dragon is described as body-frame primitives (x forward, y to its right, z up,
-metres): a spine of overlapping spheres, legs, horned head, and membrane wings.
-Each pose is projected orthographically from 5 view angles (front ... back) and
-painted back-to-front into a billboard; the left-side views are mirror images.
+The pose from :mod:`dragon_anim` becomes spheres, membranes, bones and horns.  They
+are projected with the real camera, painted far to near, and handed to the renderer
+as a screen-space picture with its own depth map, so walls, pillars and the ground
+hide exactly the parts they should.
 """
 
 from __future__ import annotations
 
 import math
 
+import numpy as np
 import pygame
 
-from .renderer import SpriteImage
+from .dragon_anim import tilt
+from .renderer import ScreenSprite
 
-PX_PER_M = 22          # final sprite resolution
-SS = 2                 # supersampling while drawing
-
-BODY = (112, 26, 22)
-BODY_HI = (176, 56, 38)
-BODY_DK = (64, 14, 12)
-BELLY = (214, 132, 62)
-MEMBRANE = (128, 36, 30)
-BONE = (58, 14, 12)
+BODY = (124, 30, 24)
+BODY_HI = (190, 66, 42)
+BELLY = (214, 138, 70)
+JAW = (88, 22, 18)
+SPIKE = (70, 16, 14)
+MEMBRANE = (150, 44, 34)
+BONE = (72, 18, 15)
 HORN = (226, 206, 168)
 EYE = (255, 214, 70)
 MOUTH = (255, 150, 40)
 
-VIEW_ANGLES = [0, 45, 90, 135, 180]       # degrees: camera direction in the dragon's frame
-FRAMES = ["stand", "roar", "breath", "fly_up", "fly_mid", "fly_down", "stunned", "dead"]
-
-
-def _lerp(a, b, t):
-    return a + (b - a) * t
+NEAR = 0.35                                   # nothing closer than this is drawn
+LIGHT = np.array([-0.45, -0.35, 0.82])        # towards the sun, world axes
+DEPTH_UNIT = 200.0                            # depth map steps per metre
 
 
 def _mix(c0, c1, t):
-    return tuple(int(_lerp(a, b, t)) for a, b in zip(c0, c1))
+    return tuple(int(a + (b - a) * t) for a, b in zip(c0, c1))
 
 
 def _shade(c, k):
     return tuple(max(0, min(255, int(v * k))) for v in c)
 
 
-# ------------------------------------------------------------------ the model
-def _catmull(points, step=0.14):
-    """Densify (x, z, r) control points along a Catmull-Rom spline."""
-    out = []
-    pts = [points[0]] + list(points) + [points[-1]]
-    for i in range(1, len(pts) - 2):
-        p0, p1, p2, p3 = pts[i - 1], pts[i], pts[i + 1], pts[i + 2]
-        seg = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
-        n = max(1, int(seg / step))
-        for k in range(n):
-            t = k / n
-            t2, t3 = t * t, t * t * t
-            v = []
-            for j in range(3):
-                v.append(0.5 * (2 * p1[j] + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2
-                                + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3))
-            out.append(tuple(v))
-    out.append(points[-1])
-    return out
+def _spline(points: np.ndarray, per: int) -> np.ndarray:
+    """Catmull-Rom through the rows of ``points`` with ``per`` samples a segment."""
+    p = np.concatenate([points[:1], points, points[-1:]])
+    t = (np.arange(per) / per)[None, :, None]
+    p0, p1, p2, p3 = (p[i:len(p) - 3 + i, None, :] for i in range(4))
+    out = 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t
+                 + (3 * p1 - p0 - 3 * p2 + p3) * t ** 3)
+    return np.concatenate([out.reshape(-1, points.shape[1]), points[-1:]])
 
 
-def _pose(name: str) -> dict:
-    """Control points for a pose."""
-    lift = {"fly_up": 1.5, "fly_mid": 0.1, "fly_down": -1.3}.get(name, 0.0)
-    flying = name.startswith("fly")
-    lying = name in ("stunned", "dead")
-    jaw = 0.0
-    if flying:
-        spine = [(-6.9, 2.0, 0.12), (-5.8, 2.05, 0.22), (-4.7, 2.1, 0.32), (-3.6, 2.15, 0.45), (-2.5, 2.2, 0.65),
-                 (-1.5, 2.2, 0.95), (-0.5, 2.25, 1.15), (0.5, 2.3, 1.15), (1.3, 2.45, 0.95), (2.0, 2.7, 0.7),
-                 (2.6, 2.9, 0.55), (3.1, 3.0, 0.48)]
-        head = (3.55, 3.05, 0.0)
-        legs = {"front": [(0.7, 0.75, 1.8), (0.4, 0.85, 1.3), (0.0, 0.85, 1.15)],
-                "hind": [(-1.5, 0.85, 1.9), (-2.1, 0.95, 1.45), (-2.9, 0.85, 1.35)]}
-        S, T = (0.3, 0.9, 2.9), (-2.0, 1.0, 2.4)
-        E = (-0.4, 3.4, 3.4 + lift * 0.8)
-        W = (-0.9, 5.8, 3.2 + lift * 1.8)
-        F1, F2, F3 = (-1.7, 7.7, 2.6 + lift * 2.3), (-3.0, 6.7, 1.9 + lift * 2.0), (-3.6, 4.6, 1.8 + lift * 1.2)
-        if name == "fly_down":
-            F3 = (-3.4, 4.6, 1.9 + lift * 1.0)
-    elif lying:
-        spine = [(-6.7, 0.25, 0.12), (-5.7, 0.35, 0.22), (-4.6, 0.5, 0.32), (-3.6, 0.7, 0.45), (-2.6, 1.0, 0.65),
-                 (-1.6, 1.25, 0.95), (-0.5, 1.4, 1.1), (0.5, 1.4, 1.1), (1.4, 1.3, 0.9), (2.1, 1.1, 0.65),
-                 (2.7, 0.95, 0.55), (3.2, 0.9, 0.48)]
-        head = (3.65, 0.85, -0.2 if name == "dead" else 0.0)
-        legs = {"front": [(0.7, 0.9, 0.9), (1.2, 1.5, 0.4), (1.7, 1.6, 0.2)],
-                "hind": [(-1.6, 0.95, 0.9), (-1.0, 1.6, 0.45), (-1.5, 1.9, 0.2)]}
-        S, T = (0.3, 0.9, 1.8), (-2.0, 1.0, 1.2)
-        if name == "dead":
-            E, W = (-0.3, 3.0, 1.0), (-0.8, 5.0, 0.35)
-            F1, F2, F3 = (-1.6, 6.9, 0.12), (-3.1, 6.0, 0.1), (-3.6, 4.2, 0.12)
-        else:
-            E, W = (-0.6, 1.7, 2.9), (-1.6, 1.6, 3.2)
-            F1, F2, F3 = (-3.6, 1.8, 2.4), (-3.9, 1.7, 1.4), (-3.2, 1.5, 0.8)
-        jaw = 0.25 if name == "dead" else 0.0
-    else:
-        spine = [(-6.6, 0.55, 0.12), (-5.8, 0.65, 0.22), (-4.9, 0.85, 0.32), (-4.0, 1.15, 0.45), (-3.1, 1.5, 0.62),
-                 (-2.2, 1.85, 0.85), (-1.4, 2.1, 1.05), (-0.5, 2.25, 1.2), (0.4, 2.35, 1.2), (1.2, 2.6, 1.0)]
-        if name == "roar":
-            spine += [(1.7, 3.3, 0.75), (2.0, 4.1, 0.6), (2.3, 4.8, 0.52), (2.6, 5.3, 0.48)]
-            head = (2.95, 5.6, 0.55)
-            jaw = 0.55
-        elif name == "breath":
-            spine += [(1.9, 2.9, 0.75), (2.5, 3.1, 0.6), (3.1, 3.0, 0.52), (3.5, 2.85, 0.48)]
-            head = (3.95, 2.7, -0.25)
-            jaw = 0.5
-        else:
-            spine += [(1.8, 3.1, 0.75), (2.2, 3.6, 0.6), (2.6, 4.1, 0.52), (3.0, 4.35, 0.48)]
-            head = (3.4, 4.45, 0.0)
-        legs = {"front": [(0.7, 0.75, 2.0), (0.9, 0.95, 1.1), (1.15, 0.95, 0.25)],
-                "hind": [(-1.5, 0.85, 1.9), (-0.9, 1.05, 1.0), (-1.4, 1.0, 0.25)]}
-        S, T = (0.4, 0.9, 3.0), (-1.8, 1.0, 2.5)
-        if name == "roar":
-            E, W = (-0.4, 2.6, 4.9), (-1.2, 4.2, 5.6)
-            F1, F2, F3 = (-2.4, 5.4, 4.8), (-3.4, 4.6, 3.4), (-3.4, 3.0, 2.6)
-        else:
-            E, W = (-0.6, 1.6, 4.3), (-1.6, 1.4, 4.9)
-            F1, F2, F3 = (-3.6, 1.5, 4.2), (-3.8, 1.3, 3.2), (-3.2, 1.15, 2.4)
-    return {"spine": spine, "head": head, "legs": legs, "jaw": jaw,
-            "wing": (S, E, W, F1, F2, F3, T), "flying": flying, "lying": lying, "name": name}
+def build_model(pose: dict) -> tuple:
+    """(spheres, polygons, bones) in the body frame.
 
-
-def _primitives(pose: dict) -> list:
-    """Body-frame primitives: ("sphere", (x,y,z), r, kind) and ("poly", [pts], colour, kind)."""
-    prims = []
-    spine = _catmull([(x, z, r) for (x, z, r) in pose["spine"]])
-    for i, (x, z, r) in enumerate(spine):
-        prims.append(("sphere", (x, 0.0, z), r, "body"))
-        # dorsal spikes
-        if i % 4 == 0 and r > 0.2:
-            h = 0.25 + r * 0.45
-            prims.append(("poly", [(x + 0.18, 0.0, z + r * 0.85), (x - 0.22, 0.0, z + r * 0.85),
-                                   (x - 0.32, 0.0, z + r + h)], BODY_DK, "spike"))
+    spheres: list of (x, y, z, r, kind); polygons: (points, colour, kind); bones: (a, b, width).
+    """
+    balls, polys, bones = [], [], []
+    spine = _spline(pose["spine"], 5)
+    n = len(spine)
+    along = np.gradient(spine[:, :3], axis=0)
+    along /= np.linalg.norm(along, axis=1)[:, None] + 1e-9
+    for i in range(n):
+        x, y, z, r = spine[i]
+        balls.append((x, y, z, r, "body"))
+        if i % 3 == 1 and r > 0.14 and i < n - 2:                     # spikes down the back
+            fx, fy, fz = along[i]
+            ux, uy, uz = -fx * fz, -fy * fz, 1.0 - fz * fz            # up, square to the spine
+            ul = math.sqrt(ux * ux + uy * uy + uz * uz) + 1e-9
+            u = np.array([ux, uy, uz]) / ul
+            c, f = np.array([x, y, z]), along[i]
+            h = 0.20 + r * 0.42
+            polys.append(([c + u * r * 0.86 + f * 0.2, c + u * r * 0.86 - f * 0.22, c + u * (r + h) - f * 0.36],
+                          SPIKE, "flat"))
     # tail blade
-    tx, tz, _ = pose["spine"][0]
-    prims.append(("poly", [(tx + 0.5, 0.0, tz + 0.15), (tx - 0.7, 0.0, tz + 0.55), (tx - 0.4, 0.0, tz - 0.35)],
-                  BODY_DK, "spike"))
+    tip, f = spine[0, :3], along[0]
+    side = np.array([-f[1], f[0], 0.0])
+    polys.append(([tip + f * 0.5, tip - f * 0.35 + side * 0.4, tip - f * 1.0, tip - f * 0.35 - side * 0.4],
+                  SPIKE, "flat"))
+    polys.append(([tip + f * 0.4 + (0, 0, 0.1), tip - f * 0.8 + (0, 0, 0.5), tip - f * 0.5 - (0, 0, 0.05)],
+                  SPIKE, "flat"))
+
     # head
-    hx, hz, tilt = pose["head"]
-    ct, st = math.cos(tilt), math.sin(tilt)
+    hx, hy, hz, pitch, yaw = pose["head"]
+    cp, sp, cy, sy = math.cos(pitch), math.sin(pitch), math.cos(yaw), math.sin(yaw)
 
-    def hp(dx, dy, dz):            # head-local -> body (tilt about the y axis)
-        return (hx + dx * ct - dz * st, dy, hz + dx * st + dz * ct)
+    def hp(dx, dy, dz):                       # head frame -> body frame
+        fx, fz = dx * cp - dz * sp, dx * sp + dz * cp
+        return hx + fx * cy - dy * sy, hy + fx * sy + dy * cy, hz + fz
 
-    prims.append(("sphere", hp(-0.05, 0, 0.05), 0.52, "body"))
+    jaw, eyes = pose["face"]
+    balls.append((*hp(-0.05, 0, 0.05), 0.50, "body"))
+    for side_ in (-1, 1):
+        balls.append((*hp(0.12, side_ * 0.2, 0.16), 0.27, "body"))    # brows
     for k in range(6):
         t = k / 5
-        prims.append(("sphere", hp(0.25 + 0.6 * t, 0, 0.02 - 0.1 * t), 0.42 - 0.17 * t, "body"))
-    ja = pose["jaw"]
-    cj, sj = math.cos(-ja), math.sin(-ja)
+        balls.append((*hp(0.25 + 0.72 * t, 0, 0.03 - 0.1 * t), 0.40 - 0.17 * t, "body"))
+    cj, sj = math.cos(-jaw), math.sin(-jaw)
     for k in range(5):
         t = k / 4
-        dx, dz = 0.2 + 0.65 * t, -0.25
-        prims.append(("sphere", hp(-0.1 + dx * cj - dz * sj, 0, -0.05 + dx * sj + dz * cj), 0.3 - 0.12 * t, "jaw"))
-    if ja > 0.2:
-        prims.append(("sphere", hp(0.45, 0, -0.2), 0.22, "mouth"))
-    for side in (-1, 1):
-        prims.append(("poly", [hp(-0.15, side * 0.22, 0.42), hp(0.1, side * 0.28, 0.38),
-                               hp(-0.85, side * 0.45, 0.95)], HORN, "horn"))
-        prims.append(("poly", [hp(-0.3, side * 0.35, 0.2), hp(-0.1, side * 0.4, 0.15),
-                               hp(-0.75, side * 0.62, 0.45)], HORN, "horn"))
-        prims.append(("sphere", hp(0.32, side * 0.27, 0.2), 0.085, "eye"))
+        dx, dz = 0.2 + 0.68 * t, -0.24
+        balls.append((*hp(-0.1 + dx * cj - dz * sj, 0, -0.05 + dx * sj + dz * cj), 0.28 - 0.12 * t, "jaw"))
+    if jaw > 0.15:
+        balls.append((*hp(0.42, 0, -0.18 - 0.08 * jaw), 0.12 + 0.18 * min(jaw, 0.7), "mouth"))
+        for side_ in (-1, 1):                                           # fangs
+            for fx in (0.62, 0.85):
+                polys.append(([hp(fx - 0.05, side_ * 0.15, -0.08), hp(fx + 0.05, side_ * 0.15, -0.08),
+                               hp(fx, side_ * 0.15, -0.30)], HORN, "flat"))
+    for side_ in (-1, 1):
+        polys.append(([hp(-0.12, side_ * 0.2, 0.44), hp(0.12, side_ * 0.28, 0.36), hp(-0.5, side_ * 0.42, 0.80),
+                       hp(-1.05, side_ * 0.46, 0.92), hp(-0.5, side_ * 0.36, 0.62)], HORN, "flat"))
+        polys.append(([hp(-0.3, side_ * 0.35, 0.16), hp(-0.1, side_ * 0.42, 0.10), hp(-0.8, side_ * 0.66, 0.36)],
+                      HORN, "flat"))
+        if eyes > 0.25:
+            balls.append((*hp(0.33, side_ * 0.31, 0.19), 0.085 * min(1.0, 0.4 + eyes * 0.6), "eye"))
+
     # legs
-    for (seg, pts) in pose["legs"].items():
-        for side in (-1, 1):
-            chain = [(x, side * y, z) for (x, y, z) in pts]
-            for i in range(len(chain) - 1):
-                a, b = chain[i], chain[i + 1]
-                ra = (0.5 if seg == "hind" else 0.38) * (1.0 - 0.35 * i)
-                for k in range(5):
-                    t = k / 4
-                    prims.append(("sphere", tuple(_lerp(a[j], b[j], t) for j in range(3)), ra * (1 - 0.25 * t), "body"))
-            fx, fy, fz = chain[-1]
-            for c in (-0.12, 0.0, 0.12):
-                prims.append(("poly", [(fx + 0.15, fy + c - 0.05, fz), (fx + 0.15, fy + c + 0.05, fz),
-                                       (fx + 0.45, fy + c, fz - 0.12)], HORN, "claw"))
-    # wings
-    S, E, W, F1, F2, F3, T = pose["wing"]
-    for side in (-1, 1):
-        def m(p):
-            return (p[0], side * p[1], p[2])
-        s_, e_, w_, f1, f2, f3, t_ = (m(p) for p in (S, E, W, F1, F2, F3, T))
-        prims.append(("poly", [s_, e_, w_, f3, t_], MEMBRANE, "membrane"))
-        prims.append(("poly", [w_, f1, f2], MEMBRANE, "membrane"))
-        prims.append(("poly", [w_, f2, f3], MEMBRANE, "membrane"))
-        for a, b, wdt in ((s_, e_, 0.2), (e_, w_, 0.16), (w_, f1, 0.08), (w_, f2, 0.07), (w_, f3, 0.07)):
-            prims.append(("bone", a, b, wdt))
-        prims.append(("poly", [(w_[0] + 0.1, w_[1], w_[2] + 0.1), (w_[0] - 0.1, w_[1], w_[2] + 0.1),
-                               (w_[0] + 0.35, w_[1], w_[2] + 0.45)], HORN, "claw"))
-    return prims
+    for i, chain in enumerate(pose["legs"]):
+        thick = (0.36, 0.25, 0.18, 0.17) if i < 2 else (0.52, 0.36, 0.21, 0.19)
+        for j in range(3):
+            a, b = chain[j], chain[j + 1]
+            m = 4 if j < 2 else 3
+            for k in range(m):
+                t = k / m
+                q = a + (b - a) * t
+                balls.append((q[0], q[1], q[2], thick[j] + (thick[j + 1] - thick[j]) * t, "leg"))
+        fx, fy, fz = chain[3]
+        balls.append((fx, fy, fz, thick[3], "leg"))
+        balls.append((fx + 0.16, fy, fz - 0.02, thick[3] * 0.85, "leg"))
+        for c in (-0.13, 0.0, 0.13):
+            polys.append(([(fx + 0.2, fy + c - 0.05, fz + 0.04), (fx + 0.2, fy + c + 0.05, fz + 0.04),
+                           (fx + 0.52, fy + c * 1.5, fz - 0.12)], HORN, "flat"))
+
+    # wings: scalloped membranes stretched between the fingers
+    for (s, e, w, f1, f2, f3, root) in pose["wings"]:
+        def dip(a, b, k=0.24):
+            return (a + b) / 2 * (1 - k) + w * k
+        polys.append(([s, e, w, root], MEMBRANE, "membrane"))
+        polys.append(([w, f3, (f3 + root) / 2 * 0.86 + e * 0.14, root], MEMBRANE, "membrane"))
+        polys.append(([w, f1, dip(f1, f2), f2], MEMBRANE, "membrane"))
+        polys.append(([w, f2, dip(f2, f3), f3], MEMBRANE, "membrane"))
+        for a, b, wide in ((s, e, 0.30), (e, w, 0.22), (w, f1, 0.11), (w, f2, 0.09), (w, f3, 0.09)):
+            bones.append((a, b, wide))
+        polys.append(([w + (0.1, 0, 0.08), w + (-0.1, 0, 0.08), w + (0.4, 0, 0.42)], HORN, "flat"))
+    return balls, polys, bones
 
 
-# ------------------------------------------------------------------ drawing
-LIGHT = (0.35, -0.45, 0.82)
+def paint_dragon(anim, d, renderer, cam):
+    """The dragon as the camera sees it: a :class:`ScreenSprite`, or None when out of view."""
+    balls, polys, bones = build_model(anim.pose)
+    W, H = renderer.w, renderer.h
+    f = renderer.focal(cam)
 
+    # every point of the model in one array: body -> world -> camera
+    pts = [b[:3] for b in balls]
+    for (q, _, _) in polys:
+        pts.extend(q)
+    for (a, b, _) in bones:
+        pts += [a, b]
+    P = np.array(pts, float)
+    bx, by, bz = tilt(P[:, 0], P[:, 1], P[:, 2], d.pitch, d.roll)
+    c, s = math.cos(d.yaw), math.sin(d.yaw)
+    rx, ry, rz = d.x + bx * c - by * s - cam.x, d.y + bx * s + by * c - cam.y, d.z + bz - cam.z
+    cy, sy = math.cos(cam.yaw), math.sin(cam.yaw)
+    cp, sp = math.cos(cam.pitch), math.sin(cam.pitch)
+    ahead = rx * cy + ry * sy
+    depth = ahead * cp + rz * sp
+    if depth.max() < NEAR or depth.min() > renderer.max_dist:
+        return None
+    k = f / np.maximum(depth, NEAR)
+    sx = W / 2 + (-rx * sy + ry * cy) * k
+    sy_ = H / 2 - (rz * cp - ahead * sp) * k
+    seen = depth > NEAR
 
-def _render(pose_name: str, view_deg: float):
-    """Paint one pose from one direction. Returns (surface, z_bottom, z_top, half_width) in metres."""
-    pose = _pose(pose_name)
-    prims = _primitives(pose)
-    phi = math.radians(view_deg)
-    cx_, cy_ = math.cos(phi), math.sin(phi)
-    right = (cy_, -cx_)
+    # the part of the screen it covers
+    nb = len(balls)
+    rad = np.array([b[3] for b in balls])
+    pad = np.zeros(len(P))
+    pad[:nb] = rad * k[:nb] * 1.1
+    pad[nb:] = 0.12 * k[nb:]
+    x0 = max(0, int(math.floor((sx - pad)[seen].min())) - 1)
+    x1 = min(W, int(math.ceil((sx + pad)[seen].max())) + 2)
+    y0 = max(0, int(math.floor((sy_ - pad)[seen].min())) - 1)
+    y1 = min(H, int(math.ceil((sy_ + pad)[seen].max())) + 2)
+    if x0 >= x1 or y0 >= y1:
+        return None
+    w, h = x1 - x0, y1 - y0
+    ss = 2 if w * h < 0.55 * W * H else 1               # smooth edges, except when it fills the view
+    colour = pygame.Surface((w * ss, h * ss), pygame.SRCALPHA, 32)
+    zmap = pygame.Surface((w, h), 0, 32)
+    X, Y = (sx - x0) * ss, (sy_ - y0) * ss
+    Zx, Zy = sx - x0, sy_ - y0
 
-    def proj(p):
-        return p[0] * right[0] + p[1] * right[1], p[2], p[0] * cx_ + p[1] * cy_   # sx, up, nearness
+    # sunlight and "down" as directions on the screen
+    lx = -LIGHT[0] * sy + LIGHT[1] * cy
+    la = LIGHT[0] * cy + LIGHT[1] * sy
+    ly = -(LIGHT[2] * cp - la * sp)
+    ll = math.hypot(lx, ly) + 1e-9
+    lx, ly = lx / ll, ly / ll
+    world_light = LIGHT / np.linalg.norm(LIGHT)
 
-    # bounds
-    xs, zs = [], []
-    for pr in prims:
-        if pr[0] == "sphere":
-            sx, up, _ = proj(pr[1])
-            xs += [abs(sx) + pr[2]]
-            zs += [up - pr[2], up + pr[2]]
-        elif pr[0] == "poly":
-            for p in pr[1]:
-                sx, up, _ = proj(p)
-                xs.append(abs(sx))
-                zs.append(up)
-        else:
-            for p in (pr[1], pr[2]):
-                sx, up, _ = proj(p)
-                xs.append(abs(sx) + 0.1)
-                zs.append(up)
-    half = max(xs) + 0.15
-    zb, zt = min(zs) - 0.1, max(zs) + 0.15
-    k = PX_PER_M * SS
-    W, H = int(math.ceil(half * 2 * k)), int(math.ceil((zt - zb) * k))
-    surf = pygame.Surface((W, H), pygame.SRCALPHA)
+    # painter's order
+    items = [(depth[i], 0, i, i) for i in range(nb) if seen[i]]
+    j = nb
+    for i, (q, _, _) in enumerate(polys):
+        m = len(q)
+        if seen[j:j + m].all():
+            items.append((float(depth[j:j + m].mean()), 1, i, j))
+        j += m
+    for i in range(len(bones)):
+        if seen[j:j + 2].all():
+            items.append((float(depth[j:j + 2].mean()) - 0.03, 2, i, j))
+        j += 2
+    items.sort(key=lambda it: -it[0])
 
-    def to_px(p):
-        sx, up, _ = proj(p)
-        return (W / 2 + sx * k, H - (up - zb) * k)
-
-    items = []
-    for pr in prims:
-        if pr[0] == "sphere":
-            items.append((proj(pr[1])[2], pr))
-        elif pr[0] == "poly":
-            items.append((sum(proj(p)[2] for p in pr[1]) / len(pr[1]), pr))
-        else:
-            items.append(((proj(pr[1])[2] + proj(pr[2])[2]) / 2 + 0.02, pr))
-    items.sort(key=lambda it: it[0])            # far (small nearness) first
-
-    lx, ly = -0.55, -0.75                       # screen-space highlight direction
-    for _, pr in items:
-        if pr[0] == "sphere":
-            _, c, r, kind = pr
-            px, py = to_px(c)
-            rr = max(1.0, r * k)
+    circle, polygon = pygame.draw.circle, pygame.draw.polygon
+    glow = 0.5 + 0.5 * math.sin(anim.t * 5.0)
+    for z, what, i, j in items:
+        zi = max(1, int(z * DEPTH_UNIT))
+        if what == 0:
+            kind = balls[i][4]
+            px, py = X[j], Y[j]
+            r = max(1.0, rad[i] * k[j] * ss)
+            rz_ = max(1.0, rad[i] * k[j])
+            if r > 4000 or z < 0.7 + rad[i] * 0.5:
+                continue                        # inside the camera
+            circle(zmap, max(1, int((z - rad[i] * 0.5) * DEPTH_UNIT)), (Zx[j], Zy[j]), rz_)
             if kind == "eye":
-                pygame.draw.circle(surf, (255, 120, 30), (px, py), rr * 1.6)
-                pygame.draw.circle(surf, EYE, (px, py), rr)
+                circle(colour, (255, 120, 30), (px, py), r * 1.55)
+                circle(colour, EYE, (px, py), r)
                 continue
             if kind == "mouth":
-                pygame.draw.circle(surf, MOUTH, (px, py), rr)
-                pygame.draw.circle(surf, (255, 230, 150), (px, py), rr * 0.5)
+                circle(colour, MOUTH, (px, py), r)
+                circle(colour, _mix((255, 210, 120), (255, 245, 190), glow), (px, py), r * 0.55)
                 continue
-            base = BODY_DK if kind == "jaw" else BODY
-            pygame.draw.circle(surf, _shade(base, 0.8), (px, py), rr)
-            if kind == "body" and r > 0.3:
-                pygame.draw.circle(surf, _mix(BELLY, base, 0.25), (px - lx * rr * 0.2, py + rr * 0.42), rr * 0.55)
-            pygame.draw.circle(surf, base, (px + lx * rr * 0.12, py + ly * rr * 0.12), rr * 0.82)
-            pygame.draw.circle(surf, BODY_HI, (px + lx * rr * 0.35, py + ly * rr * 0.35), rr * 0.42)
-        elif pr[0] == "poly":
-            _, pts, col, kind = pr
+            base = JAW if kind == "jaw" else (_mix(BODY, SPIKE, 0.25) if kind == "leg" else BODY)
+            circle(colour, _shade(base, 0.76), (px, py), r)
+            circle(colour, base, (px + lx * r * 0.14, py + ly * r * 0.14), r * 0.84)
+            if kind == "body" and rad[i] > 0.22 and i < nb:
+                circle(colour, _mix(BELLY, base, 0.35), (px, py + r * 0.6), r * 0.36)
+            circle(colour, _mix(base, BODY_HI, 0.75), (px + lx * r * 0.4, py + ly * r * 0.4), r * 0.42)
+        elif what == 1:
+            q, col, kind = polys[i]
+            m = len(q)
+            shape = list(zip(X[j:j + m], Y[j:j + m]))
+            if max(max(abs(a), abs(b)) for a, b in shape) > 12000:
+                continue
             if kind == "membrane":
-                a, b, c = pts[0], pts[1], pts[2]
-                u = [b[i] - a[i] for i in range(3)]
-                v = [c[i] - a[i] for i in range(3)]
-                n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
-                nl = math.sqrt(sum(q * q for q in n)) or 1.0
-                lit = abs(sum(n[i] * LIGHT[i] for i in range(3))) / nl
-                facing = abs(n[0] * cx_ + n[1] * cy_) / nl
-                col = _shade(col, 0.55 + 0.45 * lit)
-                col = _mix(col, (70, 18, 16), 0.35 * (1 - facing))
-            ppx = [to_px(p) for p in pts]
-            pygame.draw.polygon(surf, col, ppx)
+                u, v = P[j + 1] - P[j], P[j + 2] - P[j]
+                nrm = np.cross(u, v)
+                nrm = nrm / (np.linalg.norm(nrm) + 1e-9)
+                nw = np.array([nrm[0] * c - nrm[1] * s, nrm[0] * s + nrm[1] * c, nrm[2]])
+                lit = abs(float(nw @ world_light))
+                col = _shade(col, 0.52 + 0.62 * lit)
+            polygon(colour, col, shape)
             if kind == "membrane":
-                pygame.draw.polygon(surf, _shade(col, 0.7), ppx, max(1, SS))
+                polygon(colour, _shade(col, 0.72), shape, max(1, ss))
+            polygon(zmap, zi, list(zip(Zx[j:j + m], Zy[j:j + m])))
         else:
-            _, a, b, wdt = pr
-            pygame.draw.line(surf, BONE, to_px(a), to_px(b), max(2, int(wdt * k)))
-    small = pygame.transform.smoothscale(surf, (max(1, W // SS), max(1, H // SS)))
-    return small, zb, zt, half
-
-
-class DragonSprite:
-    """One rendered frame: the image plus its placement relative to the dragon's feet."""
-
-    def __init__(self, image: SpriteImage, z_bottom: float, height: float, width: float):
-        self.image = image
-        self.z_bottom = z_bottom
-        self.height = height
-        self.width = width
-
-
-def build_dragon_sprites(frames=FRAMES) -> dict:
-    """{(frame, view_index 0..7): DragonSprite}; views 5..7 mirror 3..1."""
-    out = {}
-    for fr in frames:
-        for vi, deg in enumerate(VIEW_ANGLES):
-            surf, zb, zt, half = _render(fr, deg)
-            img = SpriteImage.from_surface(surf)
-            ds = DragonSprite(img, zb, zt - zb, half * 2)
-            out[(fr, vi)] = ds
-            if 0 < vi < 4:
-                out[(fr, 8 - vi)] = DragonSprite(img.flipped(), zb, zt - zb, half * 2)
-    return out
-
-
-def view_index(dragon_yaw: float, dragon_x: float, dragon_y: float, cam_x: float, cam_y: float) -> int:
-    """Which of the 8 views the camera sees (0 = facing the camera, 4 = from behind)."""
-    vx, vy = cam_x - dragon_x, cam_y - dragon_y
-    f = (math.cos(dragon_yaw), math.sin(dragon_yaw))
-    r = (-f[1], f[0])
-    phi = math.atan2(vx * r[0] + vy * r[1], vx * f[0] + vy * f[1])
-    return int(round(phi / (math.pi / 4))) % 8
-
-
-def billboard_point(origin_x: float, origin_y: float, point, cam_x: float, cam_y: float):
-    """Where a 3D point of the model appears on the dragon's billboard.
-
-    The sprites are orthographic renders placed on a plane through the dragon's origin and
-    facing the camera, so a point's depth along the view direction is flattened onto that
-    plane while its sideways offset and height are kept.  Effects that must line up with
-    the drawing (fire leaving the drawn mouth) start from here.
-    """
-    px, py, pz = point
-    vx, vy = origin_x - cam_x, origin_y - cam_y
-    n = math.hypot(vx, vy)
-    if n < 1e-6:
-        return px, py, pz
-    vx, vy = vx / n, vy / n
-    ox, oy = px - origin_x, py - origin_y
-    along = ox * vx + oy * vy
-    return origin_x + ox - along * vx, origin_y + oy - along * vy, pz
-
-
-def _to_surface(img: SpriteImage) -> pygame.Surface:
-    s = pygame.Surface((img.w, img.h), pygame.SRCALPHA)
-    rgb = pygame.surfarray.pixels3d(s)
-    rgb[:] = img.rgb
-    del rgb
-    a = pygame.surfarray.pixels_alpha(s)
-    a[:] = img.mask * 255
-    del a
-    return s
-
-
-def contact_sheet(sprites: dict, frames=FRAMES) -> pygame.Surface:
-    """All frames x 8 views on one sheet (for checking the art)."""
-    cell_w = max(s.image.w for s in sprites.values()) + 8
-    cell_h = max(s.image.h for s in sprites.values()) + 8
-    sheet = pygame.Surface((cell_w * 8, cell_h * len(frames)))
-    sheet.fill((96, 120, 150))
-    for row, fr in enumerate(frames):
-        for vi in range(8):
-            s = sprites[(fr, vi)]
-            sheet.blit(_to_surface(s.image), (vi * cell_w + 4, row * cell_h + cell_h - 4 - s.image.h))
-    return sheet
+            wide = bones[i][2]
+            for a, b in ((j, j + 1),):
+                ra = max(1.0, wide * 0.5 * float(k[a]))
+                rb = max(1.0, wide * 0.38 * float(k[b]))
+                ax, ay, bx_, by_ = X[a], Y[a], X[b], Y[b]
+                if max(abs(ax), abs(ay), abs(bx_), abs(by_)) > 12000:
+                    continue
+                dx, dy = bx_ - ax, by_ - ay
+                ln = math.hypot(dx, dy) + 1e-6
+                nx, ny = -dy / ln, dx / ln
+                quad = [(ax + nx * ra * ss, ay + ny * ra * ss), (bx_ + nx * rb * ss, by_ + ny * rb * ss),
+                        (bx_ - nx * rb * ss, by_ - ny * rb * ss), (ax - nx * ra * ss, ay - ny * ra * ss)]
+                polygon(colour, BONE, quad)
+                circle(colour, BONE, (ax, ay), ra * ss)
+                circle(colour, BONE, (bx_, by_), rb * ss)
+                hi = _mix(BONE, BODY_HI, 0.45)
+                pygame.draw.line(colour, hi, (ax + lx * ra * ss * 0.4, ay + ly * ra * ss * 0.4),
+                                 (bx_ + lx * rb * ss * 0.4, by_ + ly * rb * ss * 0.4), max(1, int(rb * ss * 0.6)))
+                polygon(zmap, zi, [(u / ss, v / ss) for u, v in quad])
+    if ss > 1:
+        # pre-fill the transparent parts so that the edges do not fade to black
+        colour = pygame.transform.smoothscale(colour, (w, h))
+    alpha = pygame.surfarray.array_alpha(colour)
+    rgb = pygame.surfarray.array3d(colour)
+    dep = pygame.surfarray.array2d(zmap).astype(np.float32) / DEPTH_UNIT
+    mask = (alpha > 110) & (dep > 0)
+    if ss > 1:
+        edge = mask & (alpha < 250)
+        rgb[edge] = np.minimum(255, rgb[edge].astype(np.float32) * (255.0 / alpha[edge])[:, None]).astype(np.uint8)
+    return ScreenSprite(d.x, d.y, d.z + 2.0, x0, y0, rgb, mask, dep, flash=d.hit_flash * 0.55, tag=d)

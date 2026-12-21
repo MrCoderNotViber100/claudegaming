@@ -130,7 +130,7 @@ def boss(out):
     d.force_stun(cx, cy - 1.0, g.world)
     d.stun_time = 0.0
     for _ in range(30 * 8):
-        p.x, p.y = cx + 0.5, cy + 6.0
+        p.x, p.y = cx + 0.5, cy + 8.5
         p.yaw = math.atan2(d.y - p.y, d.x - p.x)
         g.step(DT, InputState())
         if 0 < d.breathing < 1.2:
@@ -141,10 +141,26 @@ def boss(out):
     save(g, out, "07_dragon_breath")
 
 
+def indoors(out):
+    g = fresh()
+    place(g, 76.3, 71.4, -1.55, -0.04, 0.0)
+    for _ in range(3):
+        g.step(DT, InputState())
+    g.player.pitch = -0.04
+    save(g, out, "08_tavern")
+
+
+def new_quarter(out):
+    g = fresh()
+    place(g, 122.5, 76.5, 3.45, 0.06)
+    g.step(DT, InputState())
+    save(g, out, "09_new_quarter")
+
+
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "docs", "screenshots")
     os.makedirs(out, exist_ok=True)
-    for shot in (title, rooftops, dialogue, town_map, rooftop_run, boss):
+    for shot in (title, rooftops, dialogue, town_map, rooftop_run, boss, indoors, new_quarter):
         shot(out)
 
 

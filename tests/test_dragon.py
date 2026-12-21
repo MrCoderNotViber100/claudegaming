@@ -194,38 +194,6 @@ def test_grounded_dragon_cannot_bite_a_player_high_on_a_tower():
     assert p.health == hp
 
 
-def test_breathing_head_matches_the_breath_sprite():
-    """Flames leave the mouth the player sees: the hit-sphere head follows the lowered breath pose."""
-    from dragonspire.dragon_art import _pose
-
-    world = flat_world()
-    p = god_player(40.0, 47.0)
-    d = Dragon(40.0, 22.0, 0.0, arena=ARENA, seed=3)
-    d.force_stun(40.0, 40.0, world)
-    d.stun_time = 0.0
-    for _ in range(30 * 12):
-        d.update(DT, world, p)
-        if d.breathing > 0:
-            break
-    assert d.breathing > 0 and d.frame_name == "breath"
-    fw, up, _tilt = _pose("breath")["head"]
-    hx, hy, hz = d.head_pos()
-    assert abs((hz - d.z) - up) < 0.5
-    assert abs(math.hypot(hx - d.x, hy - d.y) - fw) < 0.5
-
-
-def test_billboard_point_flattens_depth_but_keeps_lateral_offsets():
-    from dragonspire.dragon_art import billboard_point
-
-    # camera straight ahead of the dragon (dragon faces +x, camera on its +x axis):
-    # a head 4 m in front collapses onto the sprite plane through the dragon's origin
-    x, y, z = billboard_point(10.0, 10.0, (14.0, 10.0, 2.7), cam_x=30.0, cam_y=10.0)
-    assert (round(x, 6), round(y, 6), z) == (10.0, 10.0, 2.7)
-    # camera off to the side: the same head is a sideways offset and stays where it is
-    x, y, z = billboard_point(10.0, 10.0, (14.0, 10.0, 2.7), cam_x=10.0, cam_y=30.0)
-    assert (round(x, 6), round(y, 6), z) == (14.0, 10.0, 2.7)
-
-
 def test_heavy_blows_shake_off_the_stun():
     """A stun window is worth a limited amount of damage, then the dragon throws the player off."""
     w = flat_world()
@@ -264,3 +232,15 @@ def test_grounded_dragon_spits_fire_at_a_player_out_of_reach_on_a_tower():
         if shots:
             break
     assert shots and shots[0].kind == "fireball"
+
+
+def test_grounded_dragon_bites_a_player_standing_before_its_jaws():
+    w = flat_world()
+    d = Dragon(40.0, 40.0, 0.0, arena=ARENA)
+    d.force_stun(40.0, 40.0, w)
+    d.stun_time = 0.0
+    p = god_player(40.0, 45.0)
+    d.yaw = math.pi / 2
+    d.breath_cd = 99.0
+    hits = [e for _ in range(120) for e in d.update(DT, w, p) if e[0] == "bite"]
+    assert hits and hits[0][1]

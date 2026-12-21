@@ -82,6 +82,21 @@ class SpriteInstance:
 
 
 @dataclass
+class ScreenSprite:
+    """A picture already drawn for this camera, with a depth for every pixel."""
+    x: float                  # world position (for sorting, shade and fog)
+    y: float
+    z: float
+    x0: int                   # where it goes on the screen
+    y0: int
+    rgb: np.ndarray           # (w, h, 3) uint8
+    mask: np.ndarray          # (w, h) bool
+    depth: np.ndarray         # (w, h) distance along the camera axis
+    flash: float = 0.0
+    tag: object = None
+
+
+@dataclass
 class Decal:
     """A flat circle painted on top surfaces (shadows, fire, markers)."""
     x: float
@@ -613,6 +628,9 @@ class Renderer:
         for s in sprites:
             rx, ry = s.x - cam.x, s.y - cam.y
             dist = rx * dirx + ry * diry
+            if isinstance(s, ScreenSprite):
+                items.append((dist, 0.0, s))
+                continue
             if dist < 0.2 or dist > self.max_dist:
                 continue
             lateral = -rx * diry + ry * dirx
@@ -621,6 +639,9 @@ class Renderer:
             items.append((dist, lateral, s))
         items.sort(key=lambda it: -it[0])             # far to near
         for dist, lateral, s in items:
+            if isinstance(s, ScreenSprite):
+                self._draw_picture(out, cam, s)
+                continue
             img = s.image
             width = s.width if s.width is not None else s.height * img.aspect
             z0 = s.z - cam.z
@@ -645,6 +666,9 @@ class Renderer:
             x1 = min(W, int(math.ceil(right - 0.5)))
             if x0 >= x1:
                 continue
+            zbuf = self.depth[x0:x1, y0:y1]
+            if near >= float(zbuf.max()):
+                continue                                 # completely behind walls
             ty = ((z1 - rise_px[y0:y1] * depth) / s.height * img.h).astype(np.int32)
             np.clip(ty, 0, img.h - 1, out=ty)
             lat = lat_px[x0:x1]
@@ -660,7 +684,6 @@ class Renderer:
                 np.clip(tx, 0, img.w - 1, out=tx)
                 pick = (tx, np.broadcast_to(ty[None, :], tx.shape))
                 mask = img.mask[pick] & on
-            zbuf = self.depth[x0:x1, y0:y1]
             depth2 = np.broadcast_to(depth[None, :], zbuf.shape)
             mask = mask & (depth2 < zbuf)
             if not mask.any():
@@ -692,6 +715,23 @@ class Renderer:
                 c = c * (1 - fog) + self.haze_px[x0:x1, y0:y1][mask] * fog
             region[mask] = c
             zbuf[mask] = depth2[mask]
+
+    def _draw_picture(self, out, cam: Camera, s: ScreenSprite) -> None:
+        area = np.s_[s.x0:s.x0 + s.mask.shape[0], s.y0:s.y0 + s.mask.shape[1]]
+        zbuf = self.depth[area]
+        mask = s.mask & (s.depth < zbuf + 0.25)          # feet and bellies may sink into the ground a little
+        if not mask.any():
+            return
+        c = s.rgb[mask].astype(np.float32)
+        if self.world.shadow is not None and s.z < self.world.shadow_height(s.x, s.y):
+            c *= SHADOW_DARKEN + 0.1
+        if s.flash > 0:
+            c = c * (1 - s.flash) + 255.0 * s.flash
+        depth = s.depth[mask]
+        fog = np.clip((depth - self.fog_start) / (self.max_dist - self.fog_start), 0.0, 1.0)
+        fog = (fog * fog * (3 - 2 * fog))[:, None]
+        out[area][mask] = c * (1 - fog) + self.haze_px[area][mask] * fog
+        zbuf[mask] = np.minimum(zbuf[mask], depth)
 
     # ------------------------------------------------------------- particles
     def draw_particles(self, frame: np.ndarray, cam: Camera, pts: np.ndarray,

@@ -11,6 +11,7 @@ import math
 import random
 
 from .combat import Projectile
+from .dragon_anim import tilt
 
 MAX_HP = 1000.0
 ENRAGE_AT = 0.35
@@ -25,7 +26,7 @@ SPIT_RANGE = 30.0
 POSE_SPHERES = {
     "stand": [(0.0, 0, 2.2, 1.6, "body"), (-1.6, 0, 2.0, 1.3, "body"), (1.0, 0, 2.4, 1.4, "body"),
               (2.1, 0, 3.5, 0.8, "neck"), (3.3, 0, 4.4, 0.9, "head"), (-3.6, 0, 1.2, 0.8, "tail")],
-    # head thrust forward and down to breathe (matches dragon_art's "breath" frame)
+    # head thrust forward and down to breathe (matches the "breath" key pose in dragon_anim)
     "breath": [(0.0, 0, 2.2, 1.6, "body"), (-1.6, 0, 2.0, 1.3, "body"), (1.0, 0, 2.4, 1.4, "body"),
                (2.5, 0, 2.9, 0.8, "neck"), (3.95, 0, 2.7, 0.9, "head"), (-3.6, 0, 1.2, 0.8, "tail")],
     "fly": [(0.0, 0, 2.2, 2.0, "body"), (1.4, 0, 2.5, 1.5, "body"), (3.8, 0, 2.9, 0.9, "head"),
@@ -91,6 +92,10 @@ class Dragon:
         self.stun_damage = 0.0
         self.spit_cd = 2.0
         self.flap = 0.0
+        self.pitch = 0.0                 # nose up (+) or down, radians
+        self.roll = 0.0                  # banking, right wing down (+)
+        self.spat = 0.0                  # jaws open for a moment after a fireball
+        self._seen_yaw = self.yaw
         self.hit_flash = 0.0
         self.away = 0.0
         self.death_reported = False
@@ -139,26 +144,6 @@ class Dragon:
             return "breath" if self.breathing > 0 else "stand"
         return "fly"
 
-    @property
-    def frame_name(self) -> str:
-        pose = self.pose
-        if pose == "lying":
-            return "dead" if self.state in ("dying", "dead") else "stunned"
-        if pose == "breath":
-            return "breath"
-        if pose == "stand":
-            if self.state == "intro" and 0.25 < self.timer < 2.3:
-                return "roar"
-            if self.breathing > 0:
-                return "breath"
-            if self.action is not None:
-                return "roar"
-            return "stand"
-        ph = math.sin(self.flap)
-        if self.state == "fall":
-            return "fly_up"
-        return "fly_up" if ph > 0.35 else ("fly_down" if ph < -0.35 else "fly_mid")
-
     def _basis(self):
         f = (math.cos(self.yaw), math.sin(self.yaw))
         r = (-f[1], f[0])
@@ -168,6 +153,8 @@ class Dragon:
         f, r = self._basis()
         out = []
         for fw, sd, up, rad, part in POSE_SPHERES[self.pose]:
+            if self.pitch or self.roll:
+                fw, sd, up = tilt(fw, sd, up, self.pitch, self.roll)
             out.append((self.x + f[0] * fw + r[0] * sd, self.y + f[1] * fw + r[1] * sd, self.z + up, rad, part))
         return out
 
@@ -234,6 +221,8 @@ class Dragon:
     def _set(self, state: str) -> None:
         self.state = state
         self.timer = 0.0
+        if state == "takeoff":
+            self.flap = 1.5 * math.pi        # wings raised, ready for the first down-beat
 
     def update(self, dt: float, world, player) -> list:
         ev, self._pending = self._pending, []
@@ -244,7 +233,7 @@ class Dragon:
         self._ensure_colliders(world)
         if self.airborne and self.state != "intro":
             before = math.sin(self.flap)
-            self.flap += dt * (9.0 if self.state == "takeoff" else 6.0)
+            self.flap += dt * (7.5 if self.state == "takeoff" else 6.0)
             if before < 0 <= math.sin(self.flap):
                 ev.append(("flap",))
         st = self.state
@@ -291,8 +280,28 @@ class Dragon:
             if self.away > 5.0:
                 self.reset_to_perch()
                 ev.append(("leave",))
+        self._attitude(dt)
+        self.spat = 0.35 if any(e[0] == "fireball" for e in ev) else max(0.0, self.spat - dt)
         self._sync_colliders(world)
         return ev
+
+    def _attitude(self, dt: float) -> None:
+        """Lean into turns and follow the flight path with the nose."""
+        turn = _angle_diff(self.yaw, self._seen_yaw) / dt if dt > 0 else 0.0
+        self._seen_yaw = self.yaw
+        pitch = roll = 0.0
+        if self.fall is not None:
+            pitch, roll = -0.3, 0.45 * math.sin(self.fall["t"] * 8.0)
+        elif self.state in ("fly", "dive"):
+            pitch = max(-0.5, min(0.4, 0.8 * math.atan2(self.vz, max(3.0, math.hypot(self.vx, self.vy)))))
+            roll = max(-0.6, min(0.6, turn * 0.42))
+        elif self.state == "takeoff":
+            pitch = 0.3 * min(1.0, self.timer * 2.0)
+        k = 1.0 - math.exp(-(5.0 if self.airborne else 9.0) * dt)
+        self.pitch += (pitch - self.pitch) * k
+        self.roll += (roll - self.roll) * k
+        if not self.airborne and abs(self.pitch) + abs(self.roll) < 1e-3:
+            self.pitch = self.roll = 0.0
 
     # ---------------------------------------------------------- behaviours
     def _seek(self, tx: float, ty: float, tz: float, speed: float, dt: float, turn: float = 2.6) -> None:
@@ -523,7 +532,7 @@ class Dragon:
         high = player.z > self.z + 3.5                       # up on a tower, out of jaw and breath reach
         hx, hy, hz = self.head_pos()
         dhead = math.hypot(player.x - hx, player.y - hy)
-        jaw_reach = abs(player.z + 0.9 - hz) < 2.2          # a player high on a tower is out of reach
+        jaw_reach = -4.4 < player.z + 0.9 - hz < 2.2 and not high     # the neck lunges down, not up a tower
         tail_reach = player.z < self.z + 2.5
         if self.breathing > 0:
             self.breathing -= dt
@@ -544,8 +553,8 @@ class Dragon:
                 if name == "bite":
                     hit = alive and dhead < 3.4 and abs(ang) < 1.0 and jaw_reach
                     if hit:
-                        pev = player.damage(24.0)
-                        ev.append(("player_hit", 24.0, pev))
+                        pev = player.damage(18.0)
+                        ev.append(("player_hit", 18.0, pev))
                     ev.append(("bite", hit))
                 elif name == "tail":
                     hit = alive and dist < 6.8 and abs(ang) > 1.9 and tail_reach

@@ -40,9 +40,10 @@ named by `$DRAGONSPIRE_HOME`).
 
 ## What's in it
 
-**A 3D world from a heightmap.** Every cell of the 128 × 128 m map has a height, a wall
-material and a roof material. From that the raycaster draws streets, houses, tall towers,
-city walls and the mountains behind them. It adds sun shadows, fog, a sky with clouds,
+**A 3D world from a heightmap.** Every cell of the 176 × 128 m map has a height, a wall
+material and a roof material, and cells can be hollow, with a floor and a ceiling. From that
+the raycaster draws streets, houses you can walk into, tall towers, city walls and the
+mountains behind them, in true perspective however far you look up or down. It adds sun shadows, fog, a sky with clouds,
 billboard sprites with depth testing, decals and particles. Pick Low, Medium, High or Ultra
 quality in Settings.
 
@@ -51,7 +52,13 @@ quality in Settings.
 **Parkour.** Sprint, jump, climb ledges, vault low walls, wall-run, wall-jump and
 wall-kick, slide and roll. Stamina limits sprinting, and long falls hurt unless you roll.
 
-**People to talk to.** Seventeen townsfolk walk their routes and stop to talk. They have
+**Open doors.** Every building in town can be entered: about forty houses with hearths, beds
+and tables, the keep's great hall, the chapel, the tavern, the forge, the library, the inn and
+the bakery. There are coins to find indoors too.
+
+![Inside the tavern](docs/screenshots/08_tavern.png)
+
+**People to talk to.** More than twenty townsfolk walk their routes and stop to talk. They have
 branching dialogue with portraits and they remember what you did. Mirela the travelling
 merchant runs a shop. Lord Aldric, Bram the smith, Sister Maeve, Captain Hilde, Greta at
 the tavern, Finn the bard, Pip and the rest all have something to say.
@@ -64,15 +71,17 @@ and a shop. The HUD shows health, stamina, coins, a compass with objective marke
 minimap, toasts and parkour call-outs.
 
 ![Map](docs/screenshots/04_map.png)
+![The new quarter](docs/screenshots/09_new_quarter.png)
 
-**Eldmoor, a medieval town.** The town has a keep, a market, a chapel with a bell tower,
+**Eldmoor, a medieval town.** Two walled quarters are joined by arches through the old east
+wall. The town has a keep, a fountain court, a library, a market, a chapel with a bell tower,
 a forge, a tavern, a guild yard, a river, a windmill, farms, a stone circle and
 watchtowers. It has five quest lines:
 
 - **The Ash-Wing** (main quest): prove yourself on the rooftops and find three dragon
   scales on the town's high places. Bram forges *Dragonbane* from them, and then you
   face the dragon.
-- **Haunted Towers**: touch the tops of the four corner towers of the town wall.
+- **Haunted Towers**: touch the tops of the four corner towers of the old town's wall.
 - **The Silent Bell**: climb the bell tower and ring the bell.
 - **The Scholar's Pages**: recover Old Tomas's five pages from the rooftops.
 - **Pip's Kite**: fetch the kite from the tavern roof.
@@ -83,7 +92,9 @@ footsteps, wind that rises with your height, birdsong and bells.
 
 ![Rooftop Run](docs/screenshots/05_rooftop_run.png)
 
-**The dragon.** Vyrmathax sleeps on its spire above a ruined arena until you walk in.
+**The dragon.** Vyrmathax is a small 3D model, posed and drawn afresh for every frame: it
+breathes in its sleep, beats its wings, banks into turns, rears back before it bites and
+collapses when it is shot down. It sleeps on its spire above a ruined arena until you walk in.
 Then it takes to the air and circles the arena, hurling fireballs and diving to breathe
 fire. Man the **ballistae** on the four towers to shoot it down. While it lies stunned,
 run in and strike its **head** with your sword (double damage). Hit it hard enough and it
@@ -108,6 +119,7 @@ wounds.
 | `dragonspire/npc.py`, `dialogue.py`, `story.py` | townsfolk, the dialogue engine and all the dialogue |
 | `dragonspire/state.py`, `quests.py`, `challenges.py` | game state, quests, collectibles, the Rooftop Run |
 | `dragonspire/dragon.py`, `combat.py` | the dragon's behaviour, projectiles, ballistae, sword |
+| `dragonspire/dragon_anim.py` | how the dragon moves: key poses and procedural motion |
 | `dragonspire/textures.py`, `npc_art.py`, `dragon_art.py`, `fx_art.py` | procedural art |
 | `dragonspire/audio.py` | procedural sound effects and music |
 | `dragonspire/ui/` | scenes, HUD, dialogue box, menus, weapon view |
