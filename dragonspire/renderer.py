@@ -165,8 +165,8 @@ class Renderer:
         self._any_hollow = bool(wm.hollow.any())
         self._hol = np.pad(wm.hollow, P).ravel()
         self._flo, self._cei = np.pad(wm.floor, P).ravel(), np.pad(wm.ceil, P).ravel()
-        self._flm, self._cem, self._inn = (np.pad(a.astype(np.int32), P).ravel()
-                                           for a in (wm.floor_mat, wm.ceil_mat, wm.inner))
+        self._flm, self._cem, self._inn, self._shut = (
+            np.pad(a.astype(np.int32), P).ravel() for a in (wm.floor_mat, wm.ceil_mat, wm.inner, wm.shut))
         self._pad_key = key
 
     def _shadow_lookup(self, x, y):
@@ -382,7 +382,10 @@ class Renderer:
         if lit.any():
             shadow[lit] = self._shadow_lookup((hitx - np.where(side, sgnx, 0.0))[lit],
                                               (hity - np.where(side, 0.0, sgny))[lit])
+        closed = face & ~inside & self._hol[nxt]             # an opening too far away to look into
         return table, dict(
+            gap_lo=np.where(closed, self._flo[nxt], 1.0).astype(np.float32),
+            gap_hi=np.where(closed, self._cei[nxt], 0.0).astype(np.float32), shut=self._shut[nxt],
             kind=kind.astype(np.int8), mat=mat.astype(np.int32), d=d,
             h=np.where(face, np.minimum(n_f, cur_c), np.where(top, cur_f, np.where(ceil | lintel, cur_c, 0.0))).astype(np.float32),
             base=np.where(lintel, n_c, cur_f).astype(np.float32),
@@ -490,6 +493,12 @@ class Renderer:
         p_base = pick("base")
         z = np.float32(eye) + rise[None, :] * safe
         z = np.where(is_face, np.minimum(np.maximum(z, p_base), p_h - np.float32(1e-3)), p_h)
+        if self._any_hollow:
+            gap_hi = pick("gap_hi")
+            if gap_hi.any():
+                p_mat = np.where(is_face & (z < gap_hi) & (z > pick("gap_lo")), pick("shut"), p_mat)
+            # chimney breasts: the fire burns at the foot of the wall only
+            p_mat = np.where((p_mat == int(M.HEARTH)) & (z > 2.8), int(M.STONE_BRICK), p_mat)
         along = np.where(face_x, wy, wx) - pick("cell")
         fu = (np.clip(along, 0.0, 0.999) * T).astype(np.int32)
         fv = (((-z / self.vscale[p_mat]) % 1.0) * T).astype(np.int32) & tmask

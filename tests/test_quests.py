@@ -27,6 +27,8 @@ def test_quest_pickups_are_reachable_from_spawn(town):
     assert kinds.count("kite") == 1
     assert kinds.count("coin") >= 15
     for p in pickups:
+        if p.id.startswith("house_"):
+            continue                       # indoors: see test_house_coins_can_be_picked_up_indoors
         assert reach[int(p.x), int(p.y)], f"{p.id} at ({p.x}, {p.y}, {p.z}) unreachable"
         assert p.z >= 2.5 or p.kind == "coin", f"{p.id} should be up high"
 
@@ -114,3 +116,16 @@ def test_every_ballista_tower_can_be_climbed_from_the_arena(town):
     reach = reachable(town.world, (ex, ey))
     for (x, y, z) in town.tower_tops:
         assert reach[int(x), int(y)], f"ballista tower at ({x}, {y}, {z}) cannot be reached"
+
+
+def test_house_coins_can_be_picked_up_indoors(town):
+    """Every coin in a house lies within arm's reach of floor you can walk on."""
+    from test_worldgen import walkable
+    seen = walkable(town.world, town.spawn)
+    coins = [p for p in place_pickups(town) if p.id.startswith("house_")]
+    assert len(coins) >= 35
+    assert len({p.id for p in coins}) == len(coins)
+    for p in coins:
+        assert town.world.indoors(p.x, p.y, p.z), p.id
+        near = [(x, y) for (x, y) in seen if abs(x + 0.5 - p.x) < 1.6 and abs(y + 0.5 - p.y) < 1.6]
+        assert near, p.id

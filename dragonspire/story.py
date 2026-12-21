@@ -85,6 +85,18 @@ STYLES = {
     "townsman": dict(skin="brown", hair=(30, 24, 20), hair_style="short", hat="cap", hat_color=(150, 40, 40),
                      tunic=(90, 110, 140), legs=(70, 60, 50), beard="goatee", height=1.78,
                      backdrop=(80, 100, 120)),
+    "odile": dict(skin="brown", hair=(60, 56, 60), hair_style="bun", outfit="robe", tunic=(54, 84, 88),
+                  trim=(210, 180, 90), prop="book", height=1.68, backdrop=(90, 66, 44)),
+    "bertram": dict(skin="rosy", hair=(150, 80, 40), hair_style="bald", beard="full", beard_color=(150, 80, 40),
+                    tunic=(120, 50, 40), apron=(222, 214, 196), prop="mug", build=1.3, height=1.8,
+                    backdrop=(120, 84, 50)),
+    "nell": dict(skin="fair", hair=(200, 120, 60), hair_style="bun", hat="kerchief", hat_color=(236, 230, 214),
+                 outfit="dress", tunic=(180, 140, 90), apron=(240, 236, 224), prop="basket", blush=True, height=1.62,
+                 backdrop=(140, 100, 60)),
+    "rosalind": dict(skin="tan", hair=(50, 30, 24), hair_style="braid", outfit="dress", tunic=(60, 90, 150),
+                     trim=(220, 200, 150), height=1.69, backdrop=(70, 90, 120)),
+    "tobin": dict(skin="fair", hair=(170, 120, 60), hair_style="messy", tunic=(130, 120, 100),
+                  legs=(80, 70, 60), build=0.9, height=1.6, blush=True, backdrop=(110, 110, 100)),
     "miller": dict(skin="fair", hair=(230, 226, 214), hair_style="short", tunic=(226, 220, 200),
                    apron=(200, 196, 180), legs=(120, 110, 90), build=1.2, height=1.74,
                    backdrop=(130, 120, 90)),
@@ -95,7 +107,7 @@ STYLES = {
 CAST = [
     ("hilde", "Captain Hilde", "Captain of the Gate", (67.5, 94.2), 1.2, "hilde", "hilde",
      ("Eyes open, runner.", "The walls won't walk themselves.", "Lord Aldric awaits you at the keep.")),
-    ("aldric", "Lord Aldric", "Lord of Eldmoor", (64.0, 58.2), 1.0, "aldric", "aldric",
+    ("aldric", "Lord Aldric", "Lord of Eldmoor", (64.0, 49.9), 0.9, "aldric", "aldric",
      ("Eldmoor endures.", "That wyrm grows bolder by the day.")),
     ("wren", "Master Wren", "Guildmaster of Freerunners", (85.5, 66.0), 1.8, "wren", "wren",
      ("Light feet, quick mind.", "Sprint, jump, then trust the wall.", "Never look down. Look *forward*.")),
@@ -103,7 +115,7 @@ CAST = [
      ("*clang* *clang*", "Good steel takes patience.", "Mind the sparks!")),
     ("maeve", "Sister Maeve", "Keeper of the Chapel", (40.5, 82.2), 1.4, "maeve", "maeve",
      ("Blessings upon you, child.", "The old bell has been silent too long.")),
-    ("greta", "Greta", "Tavern Keeper", (72.9, 69.6), 1.0, "greta", "greta",
+    ("greta", "Greta", "Tavern Keeper", (76.7, 66.1), 0.35, "greta", "greta",
      ("Ale's fresh today!", "Wipe your boots, love.", "Heard the dragon took another sheep...")),
     ("mirela", "Mirela", "Travelling Merchant", (60.6, 66.7), 1.0, "mirela", "mirela",
      ("Wares from three kingdoms!", "Tonics! Bread! Salves!", "Everything has a price, friend.")),
@@ -122,13 +134,32 @@ CAST = [
      ("Blasted dragon...", "The wheat's coming in nice.")),
     ("woman", "Elsbeth", "Townswoman", (58.5, 73.0), 2.6, "woman", "villager",
      ("Fresh eggs! Who wants eggs?", "Lovely morning, isn't it?")),
-    ("monk", "Brother Anselm", "Monk", (47.0, 84.2), 1.6, "monk", "monk",
+    ("monk", "Brother Anselm", "Monk", (41.0, 68.4), 0.6, "monk", "monk",
      ("Pax vobiscum.", "...and on the third day...")),
     ("townsman", "Osric", "Cooper", (53.0, 85.5), 3.0, "townsman", "villager",
      ("Barrels! Best in the shire!", "Mind your step on those roofs.")),
     ("miller", "Miller Ada", "Miller", (22.5, 103.5), 2.0, "miller", "miller",
      ("The sails turn, the grain flows.", "Dust everywhere, always dust.")),
+    # the new quarter
+    ("odile", "Odile", "Librarian", (100.6, 71.2), 0.6, "odile", "odile",
+     ("Shh.", "Mind the candles near the scrolls.")),
+    ("bertram", "Bertram", "Innkeeper", (133.5, 78.0), 0.3, "bertram", "bertram",
+     ("Beds aired, stew's hot!", "The Weary Runner welcomes you!")),
+    ("nell", "Nell", "Baker", (129.4, 68.3), 0.4, "nell", "nell",
+     ("Fresh loaves!", "Second batch is in the oven.")),
+    ("guard_e", "Town Guard", "Guard", (134.4, 73.8), 0.0, "guard", "guard",
+     ("East road's clear.", "Mind the meadow after dark.")),
+    ("rosalind", "Rosalind", "Weaver", (110.5, 75.5), 2.4, "rosalind", "newfolk",
+     ("The fountain's lovely today.", "Red cloth, blue cloth...")),
+    ("tobin", "Tobin", "Mason's Apprentice", (119.0, 70.5), 2.4, "tobin", "newfolk",
+     ("New roofs everywhere!", "My uncle built that arch.")),
 ]
+
+# People who live indoors: id -> (floor height, facing).
+INDOORS = {
+    "aldric": (0.3, 1.57), "greta": (0.0, 1.57), "monk": (0.0, 1.57), "odile": (0.0, 0.8),
+    "bertram": (0.0, 3.14), "nell": (0.0, 1.57),
+}
 
 # ------------------------------------------------------------------ dialogues
 DIALOGUES: dict[str, dict] = {}
@@ -137,8 +168,8 @@ DIALOGUES["hilde"] = {
     "entry": [("quest:walls=2", "walls_done"), ("flag:met_hilde", "hub"), (None, "intro")],
     "nodes": {
         "intro": N("Halt! Ah - you're the freerunner the guild keeps boasting about. Welcome to Eldmoor. "
-                   "Lord Aldric has been asking for someone with quick feet. Find him at the keep, at the "
-                   "north end of the main street.",
+                   "Lord Aldric has been asking for someone with quick feet. Find him in the keep's great hall, "
+                   "at the north end of the main street.",
                    [O("What does Lord Aldric want?", "why"), O("I'll head there now.", None)],
                    do=["set:met_hilde"]),
         "why": N("The dragon, Vyrmathax. The Ash-Wing roosts on the Dragonspire crags to the north-east. "
@@ -160,10 +191,11 @@ DIALOGUES["hilde"] = {
                         [O("Thanks.", "hub")]),
         "town": N("The keep's to the north, the chapel and its bell tower to the west, the market square in "
                   "the middle - Greta's tavern and Bram's forge sit right by it. The freerunners' guild "
-                  "trains in the yard to the east. Press M if you ever lose your bearings.",
+                  "trains in the yard to the east. Beyond the arches in the old wall lies the new quarter, with the "
+                  "library and the inn. Doors are open all over town. Press M if you ever lose your bearings.",
                   [O("Thanks.", "hub")]),
         "walls_offer": N("As it happens, yes. My guards swear the corner towers are haunted and won't patrol "
-                         "them. Walk the walls and touch all four corner tower tops. Prove there's nothing "
+                         "them. Walk the old town's walls and touch all four corner tower tops. Prove there's nothing "
                          "up there but pigeons.",
                          [O("Consider it done.", None, do=["quest:walls:stage=1"]),
                           O("Maybe later.", "hub")]),
@@ -502,6 +534,53 @@ DIALOGUES["miller"] = {
                     (None, "The dragon burned my barn to cinders. Still, the mill turns. Climb the sails if "
                            "you like - everyone else's children do.")],
                    [BYE]),
+    },
+}
+
+
+DIALOGUES["odile"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N([("quest:main>=8", "The Dragonslayer, in my library! I'm already binding a volume about you."),
+                    (None, "Welcome to the library of Eldmoor. Quiet feet, please - even yours, runner.")],
+                   [O("What do you have on dragons?", "dragons"), O("Tell me about the new quarter.", "quarter"), BYE]),
+        "dragons": N("One line, underlined twice: 'A bolt to a flying wyrm brings it down; a bolt to a grounded wyrm "
+                     "merely annoys it.' Shoot while it flies.", [O("Useful. Thank you.", "start")]),
+        "quarter": N("It grew up outside the old east wall when the wool trade came. The arches were cut so nobody "
+                     "had to walk around. Every door is open here - Eldmoor folk have nothing to hide.",
+                     [O("Good to know.", "start")]),
+    },
+}
+
+DIALOGUES["bertram"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N("The Weary Runner, finest inn east of the old wall! Greta will tell you otherwise. Greta is wrong.",
+                   [O("Could I rest by the fire?", "rest"), O("Any gossip?", "gossip"), BYE]),
+        "rest": N("Sit, sit. Nobody chases dragons on tired legs.", [O("Much better.", None)], do=["heal:100"]),
+        "gossip": N("Folk drop coins all over their houses, then blame the cat. Nobody would mind if a runner tidied "
+                    "up a little.", [O("Interesting...", "start")]),
+    },
+}
+
+DIALOGUES["nell"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N([("quest:main>=8", "For you? Bread's free for life!"),
+                    (None, "Careful, that hearth is hot! Loaves go to Mirela's stall in the old market, if you're "
+                           "hungry.")],
+                   [O("It smells wonderful.", None)]),
+    },
+}
+
+DIALOGUES["newfolk"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N([("quest:main>=8", "It's you! The one who felled the Ash-Wing!"),
+                    (None, "Morning! New to this side of the wall? The library's across the court, the inn and the "
+                           "bakery are by the east gate.")],
+                   [O("Can I look inside the houses?", "houses"), BYE]),
+        "houses": N("Of course. Doors stand open all over town. Wipe your boots.", [O("I will.", None)]),
     },
 }
 

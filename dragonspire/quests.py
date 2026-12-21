@@ -71,12 +71,12 @@ class Pickup:
     taken: bool = False
 
 
-SCALE_SPOTS = [(39.5, 60.5), (64.0, 49.0), (109.5, 66.5)]        # bell tower, donjon, watchtower
+SCALE_SPOTS = [(39.5, 60.5), (64.0, 49.0), (153.5, 66.5)]        # bell tower, donjon, watchtower
 PAGE_SPOTS = [(51.5, 68.0), (69.0, 61.0), (57.5, 81.5), (68.5, 81.5), (51.0, 75.0)]
 KITE_SPOT = (76.5, 71.5)
 EXTRA_COIN_SPOTS = [
     (41.0, 72.0), (60.0, 97.6), (68.0, 97.6), (89.5, 64.5), (83.5, 72.5), (70.0, 53.5), (57.5, 53.5),
-    (35.0, 40.5), (92.0, 41.5), (35.5, 97.5), (92.0, 97.5), (55.5, 43.5), (75.5, 43.5), (108.0, 71.5),
+    (35.0, 40.5), (92.0, 41.5), (35.5, 97.5), (92.0, 97.5), (55.5, 43.5), (75.5, 43.5), (152.0, 71.5),
     (92.5, 76.0), (36.5, 70.0),
 ]
 
@@ -109,6 +109,12 @@ def place_pickups(town) -> list:
         if 0 <= int(x) < w.w and 0 <= int(y) < w.h and reach[int(x), int(y)] and w.liquid_at(x, y) is None:
             add("coin", n, x, y)
             n += 1
+    # a coin or two left lying about in every house
+    for r in town.rooms:
+        for k, (x, y) in enumerate(r["treasure"]):
+            rx, ry = r["rect"][:2]
+            z = w.surface_at(x, y, r["floor"] + 0.05)
+            out.append(Pickup(f"house_{rx}_{ry}_{k}", "coin", x, y, z))
     return out
 
 

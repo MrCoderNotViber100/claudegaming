@@ -329,7 +329,8 @@ MAP_LABELS = [
     ("Tavern", "tavern", 0), ("Forge", "forge", 0), ("Guild Yard", "guild_yard", 0),
     ("South Gate", "south_gate", 2.5), ("North Gate", "north_gate", -2.5), ("Windmill", "windmill", 4),
     ("Watchtower", "watchtower", 5), ("Dragonspire", "arena_center", 0), ("Stone Circle", "stone_circle", 4),
-    ("Pond", "pond", 4),
+    ("Pond", "pond", 4), ("Fountain Court", "fountain_court", 0), ("Library", "library", -4), ("Inn", "inn", 7),
+    ("East Gate", "east_gate", -5.5),
 ]
 
 
@@ -341,17 +342,24 @@ class MapScene(Scene):
         elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 3:
             self.close()
 
+    def map_box(self, surf) -> pygame.Rect:
+        """Where the map goes: as large as fits beside the legend, in the world's proportions."""
+        W, H = surf.get_size()
+        world = self.game.world
+        k = min((W - 370) / world.w, min(H - 90, 620) / world.h)
+        w, h = round(world.w * k), round(world.h * k)
+        return pygame.Rect(38, (H - h) // 2, w, h)
+
     def draw(self, surf) -> None:
         W, H = surf.get_size()
         g = self.game
         _dim(surf, 170)
-        size = min(H - 90, 620)
-        box = pygame.Rect(W // 2 - size // 2 - 150, (H - size) // 2, size, size)
+        box = self.map_box(surf)
         draw_panel(surf, box.inflate(36, 36))
-        img = pygame.transform.scale(g.map_surface(), (size, size))
+        img = pygame.transform.scale(g.map_surface(), box.size)
         surf.blit(img, box.topleft)
         pygame.draw.rect(surf, (60, 40, 20), box, 3)
-        k = size / g.world.w
+        k = box.w / g.world.w
 
         def P(x, y):
             return int(box.x + x * k), int(box.y + y * k)

@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from .config import (COYOTE_TIME, CROUCH_EYE, CROUCH_SPEED, EYE_HEIGHT, FALL_DAMAGE_PER_MS,
+from .config import (BODY_HEIGHT, COYOTE_TIME, CROUCH_EYE, CROUCH_SPEED, EYE_HEIGHT, FALL_DAMAGE_PER_MS,
                      GRAVITY, JUMP_BUFFER, JUMP_VELOCITY, MANTLE_REACH, MANTLE_TIME,
                      PLANE_LEN, PLAYER_RADIUS, ROLL_WINDOW, SAFE_FALL_SPEED, SPRINT_DRAIN,
                      SPRINT_JUMP_COST, SPRINT_SPEED,
@@ -163,7 +163,7 @@ class Player:
             wx, wy = wx / wl, wy / wl
 
         liquid = world.liquid_at(self.x, self.y)
-        floor_here = world.max_height_in_circle(self.x, self.y, self.radius)
+        floor_here = world.max_height_in_circle(self.x, self.y, self.radius, self.z)
         in_liquid = liquid is not None and self.z <= world.height_at(self.x, self.y) + 0.05 \
             and self.z <= floor_here + 0.05
         self.swimming = in_liquid and liquid == M.WATER
@@ -271,7 +271,7 @@ class Player:
 
     # ---------------------------------------------------------- movement
     def _blocked(self, world, x, y, limit) -> bool:
-        return world.max_height_in_circle(x, y, self.radius) > limit
+        return world.max_height_in_circle(x, y, self.radius, self.z) > limit
 
     def _move_horizontal(self, dt, world) -> None:
         allowance = STEP_HEIGHT if self.on_ground else 0.12
@@ -309,7 +309,7 @@ class Player:
                 self.contact = (0.0, -1.0 if v > 0 else 1.0)
 
     def _move_vertical(self, dt, inp, world, ev) -> None:
-        floor = world.max_height_in_circle(self.x, self.y, self.radius)
+        floor = world.max_height_in_circle(self.x, self.y, self.radius, self.z, headroom=0.05)
         if self.on_ground:
             if floor > self.z:
                 self.eye_offset -= floor - self.z
@@ -327,6 +327,12 @@ class Player:
                     self.coyote = COYOTE_TIME
                     self.vz = 0.0
             return
+        if self.vz > 0:
+            # bump your head on ceilings and lintels
+            limit = world.ceiling_in_circle(self.x, self.y, self.radius, self.z) - BODY_HEIGHT
+            if self.z + self.vz * dt > limit:
+                self.z = max(self.z, limit)
+                self.vz = 0.0
         self.z += self.vz * dt
         if self.z <= floor:
             self._land(floor, world, ev)
@@ -381,14 +387,16 @@ class Player:
     def _ledge_target(self, world, nx, ny):
         """Where a mantle onto the wall with outward normal (nx, ny) would end."""
         r = self.radius
-        hl = world.height_at(self.x - nx * (r + 0.1), self.y - ny * (r + 0.1))
+        hl = world.surface_at(self.x - nx * (r + 0.1), self.y - ny * (r + 0.1), self.z + 0.5)
         if hl <= self.z + 0.05:
             return None
         tx = self.x - nx * (2 * r + 0.15)
         ty = self.y - ny * (2 * r + 0.15)
-        tz = world.max_height_in_circle(tx, ty, r)
+        tz = world.max_height_in_circle(tx, ty, r, hl)
         if tz > hl + 0.05:
             return None
+        if tz + BODY_HEIGHT > world.ceiling_in_circle(self.x, self.y, r, self.z) + 0.02:
+            return None                  # there is a ceiling in the way
         return tx, ty, tz
 
     def _start_mantle(self, tx, ty, tz, ev, kind) -> None:
@@ -466,7 +474,7 @@ class Player:
             for side in (-1, 1):
                 dx, dy = -fy * side, fx * side           # side=+1 -> right, -1 -> left
                 hwall = world.max_height_in_circle(self.x + dx * (r + 0.25),
-                                                   self.y + dy * (r + 0.25), 0.05)
+                                                   self.y + dy * (r + 0.25), 0.05, self.z)
                 if hwall <= self.z + 1.0:
                     continue
                 n = (-dx, -dy)
@@ -515,7 +523,7 @@ class Player:
             self.step_dist = 0.0
             ev.append("wallstep")
         r = self.radius
-        hwall = world.max_height_in_circle(self.x - nx * (r + 0.25), self.y - ny * (r + 0.25), 0.05)
+        hwall = world.max_height_in_circle(self.x - nx * (r + 0.25), self.y - ny * (r + 0.25), 0.05, self.z)
         if (self.wallrun_time <= 0 or hwall < self.z + 0.6 or inp.forward <= 0.3
                 or not inp.sprint or self.stamina <= 0):
             self.state = "air"

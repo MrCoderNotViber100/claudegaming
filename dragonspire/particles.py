@@ -77,7 +77,8 @@ class Particles:
             # settle on the ground instead of falling through it
             xi = np.clip(self.pos[:, 0].astype(np.int32), 0, world.w - 1)
             yi = np.clip(self.pos[:, 1].astype(np.int32), 0, world.h - 1)
-            floor = world.heights[xi, yi]
+            indoors = world.hollow[xi, yi] & (self.pos[:, 2] < world.ceil[xi, yi])
+            floor = np.where(indoors, world.floor[xi, yi], world.heights[xi, yi])
             low = self.pos[:, 2] < floor
             if low.any():
                 self.pos[low, 2] = floor[low]

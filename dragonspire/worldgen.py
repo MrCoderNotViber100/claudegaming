@@ -1,14 +1,17 @@
 """Builds the walled town of Eldmoor, its countryside and the Dragonspire crags.
 
-Map overview (128 x 128 cells, x = east, y = south)::
+Map overview (176 x 128 cells, x = east, y = south)::
 
       mountains all around the edge
-      NW pine forest            NE: Dragonspire crags + the dragon's arena (110, 16)
-      west forest  | TOWN WALLS x34..94, y40..100 |  east meadow + ruined watchtower
-                   |  keep (north), chapel (west), |
-                   |  market square (centre),      |
-                   |  freerunner guild (east)      |
-      farms + windmill (south-west), river with two bridges (south)
+      NW pine forest            the Dragonspire crags + the dragon's arena (110, 16)
+      west     | OLD TOWN x34..94, y40..100  | NEW QUARTER x94..138       | east meadow +
+      forest   |  keep (north), chapel (west)|  fountain court (centre)   | ruined watchtower
+               |  market square (centre)     |  library, inn, bakery      | (outside the
+               |  freerunner guild (east)    |  rows of town houses       |  east gate)
+      farms + windmill (south-west), river with bridges (south)
+
+The old east wall still stands between the two halves of the town; arches lead through
+it.  Every house is hollow: a doorway, windows, furniture and a fire inside.
 
 The stairs to the dragon's lair start outside the north gate, which stays shut
 (an iron portcullis) until Lord Aldric orders it opened.
@@ -25,7 +28,9 @@ import numpy as np
 from .materials import M
 from .world import World
 
-MAP_W = MAP_H = 128
+MAP_W, MAP_H = 176, 128
+TOWN = (34, 40, 138, 100)      # outer walls: x0, y0, x1, y1
+OLD_EAST = 94                 # the old town's east wall ends here
 ARENA = (110.5, 16.5)
 ARENA_FLOOR = 8.0
 ARENA_R = 11.0
@@ -54,6 +59,8 @@ class Town:
     tower_tops: list = field(default_factory=list)   # arena ballista spots (x, y, z)
     corner_towers: list = field(default_factory=list)  # town wall corner tower tops (x, y, z)
     gate_open: bool = False
+    rooms: list = field(default_factory=list)        # interiors: dicts with kind, rect, door, out, treasure
+    bounds: tuple = TOWN
 
     def open_north_gate(self) -> None:
         if self.gate_open:
@@ -109,6 +116,8 @@ class _Builder:
         self.houses: list = []
         self.reserved = np.zeros((MAP_W, MAP_H), bool)   # no props here
         self.paths: dict = {}
+        self.rooms: list = []
+        self.door_fronts: set = set()     # keep these cells clear
 
     # ---------------------------------------------------------------- terrain
     def terrain(self):
@@ -118,8 +127,9 @@ class _Builder:
         n = _smooth_noise(MAP_W, MAP_H, 8, 11)
         hills = np.round(np.clip((n - 0.45) * 4.0, 0, 1.5) / 0.25) * 0.25
         xx, yy = np.meshgrid(np.arange(MAP_W), np.arange(MAP_H), indexing="ij")
-        town = (xx >= 30) & (xx < 98) & (yy >= 36) & (yy < 104)
+        town = (xx >= 30) & (xx < TOWN[2] + 4) & (yy >= 36) & (yy < 104)
         hills[town] = 0.0
+        hills[14:35, 87:101] = 0.0               # level ground for the mill and farmhouse
         # limit neighbour differences to 0.25 so everything stays walkable
         for _ in range(6):
             lo = np.minimum.reduce([np.roll(hills, s, a) for s in (-1, 1) for a in (0, 1)])
@@ -146,6 +156,7 @@ class _Builder:
         r = np.hypot(xx - cx, yy - cy)
         noise = _smooth_noise(MAP_W, MAP_H, 20, 9)
         rim = ARENA_FLOOR + (r - ARENA_R) * 1.9 + (noise - 0.5) * 3.0
+        rim = np.minimum(rim, (37.7 - yy) * 6.0)             # sheer cliffs end short of the town wall
         rim = np.round(rim / 0.5) * 0.5
         zone = (r >= ARENA_R) & (r < 24)
         sel = zone & (rim > w.heights)
@@ -215,7 +226,7 @@ class _Builder:
                 elif d < 2.6:
                     w.set_cell(x, y, 0.0, M.DIRT, M.SAND)
         # bridges (south road and east road)
-        for bx in (62, 100):
+        for bx in (62, 100, 150):
             for y in range(102, 116):
                 if w.top[bx + 1, y] in (M.WATER, M.SAND):
                     w.set_rect(bx, y, bx + 4, y + 1, 0.2, M.PLANKS, M.PLANKS)
@@ -236,19 +247,18 @@ class _Builder:
                 w.set_cell(x, y, 0.0, M.DIRT, M.DIRT)
         self.reserved[83:88, 29:40] = True
         # east road to the meadow
-        for x in range(94, 118):
+        for x in range(TOWN[2], 163):
             for y in range(70, 73):
                 if w.heights[x, y] < 3:
                     w.set_cell(x, y, 0.0, M.DIRT, M.DIRT)
 
     # ---------------------------------------------------------------- town
-    def walls(self):
+    def _wall_ring(self, x0, y0, x1, y1):
+        """A rectangle of 2-cell thick walls with corner towers around bare ground."""
         w = self.w
-        x0, y0, x1, y1 = 34, 40, 94, 100
-        w.set_rect(x0 - 2, y0 - 2, x1 + 2, y1 + 2, 0.0, M.DIRT, M.GRASS)
         w.set_rect(x0, y0, x1, y1, 0.0, M.DIRT, M.GRASS)
         w.set_rect(x0 + 2, y0 + 2, x1 - 2, y1 - 2, 0.0, M.DIRT, M.DIRT)
-        # 2-cell thick walls: inner row is the walk, outer row is crenellated
+        # the inner row is the wall-walk, the outer row is crenellated
         for (ax0, ay0, ax1, ay1) in ((x0, y0, x1, y0 + 2), (x0, y1 - 2, x1, y1),
                                      (x0, y0, x0 + 2, y1), (x1 - 2, y0, x1, y1)):
             w.set_rect(ax0, ay0, ax1, ay1, WALL_H, M.STONE_BRICK, M.STONE_BRICK)
@@ -260,12 +270,28 @@ class _Builder:
             if y % 2 == 0:
                 w.set_cell(x0, y, WALL_H + 0.8, M.STONE_BRICK, M.STONE_BRICK)
                 w.set_cell(x1 - 1, y, WALL_H + 0.8, M.STONE_BRICK, M.STONE_BRICK)
-        # corner towers
         for (tx, ty) in ((x0 - 1, y0 - 1), (x1 - 5, y0 - 1), (x0 - 1, y1 - 5), (x1 - 5, y1 - 5)):
             w.set_rect(tx, ty, tx + 6, ty + 6, 10.0, M.CASTLE_WINDOW, M.STONE_BRICK)
             _crenellate(w, tx, ty, tx + 6, ty + 6, 10.0)
+
+    def walls(self):
+        w = self.w
+        tx0, y0, tx1, y1 = TOWN
+        w.set_rect(tx0 - 2, y0 - 2, tx1 + 2, y1 + 2, 0.0, M.DIRT, M.GRASS)
+        self._wall_ring(OLD_EAST - 2, y0, tx1, y1)
+        # the old town last, so that its corner towers stand proud of the newer walls
+        self._wall_ring(tx0, y0, OLD_EAST, y1)
+        x1 = OLD_EAST
+        # arches through the old wall
+        for ay in (56, 84):
+            w.carve(x1 - 2, ay, x1, ay + 3, 0.0, 4.2, M.COBBLE, M.STONE_BRICK)
+            w.inner[x1 - 2:x1, ay - 1:ay + 4] = M.STONE_BRICK
+            w.shut[x1 - 2:x1, ay:ay + 3] = M.DARK_STONE
         # south gate with gatehouse towers
-        w.set_rect(62, y1 - 2, 66, y1, 0.0, M.STONE_BRICK, M.COBBLE)
+        w.set_rect(62, y1 - 2, 66, y1, WALL_H, M.STONE_BRICK, M.STONE_BRICK)
+        w.carve(62, y1 - 2, 66, y1, 0.0, 4.4, M.COBBLE, M.STONE_BRICK)
+        w.inner[61:67, y1 - 2:y1] = M.STONE_BRICK
+        w.shut[62:66, y1 - 2:y1] = M.DARK_STONE
         for gx in (58, 66):
             w.set_rect(gx, y1 - 3, gx + 4, y1 + 1, 9.0, M.CASTLE_WINDOW, M.STONE_BRICK)
             _crenellate(w, gx, y1 - 3, gx + 4, y1 + 1, 9.0)
@@ -276,6 +302,14 @@ class _Builder:
         for gx in (81, 87):
             w.set_rect(gx, y0 - 1, gx + 3, y0 + 3, 8.5, M.CASTLE_WINDOW, M.STONE_BRICK)
             _crenellate(w, gx, y0 - 1, gx + 3, y0 + 3, 8.5)
+        # east gate, out of the new quarter
+        w.carve(tx1 - 2, 70, tx1, 73, 0.0, 4.2, M.COBBLE, M.STONE_BRICK)
+        w.inner[tx1 - 2:tx1, 69:74] = M.STONE_BRICK
+        w.shut[tx1 - 2:tx1, 70:73] = M.DARK_STONE
+        for gy in (67, 73):
+            w.set_rect(tx1 - 3, gy, tx1 + 1, gy + 3, 9.0, M.CASTLE_WINDOW, M.STONE_BRICK)
+            _crenellate(w, tx1 - 3, gy, tx1 + 1, gy + 3, 9.0)
+        self.poi["east_gate"] = (float(tx1 - 1), 71.5)
         self.poi["south_gate"] = (64.0, 99.0)
         self.poi["north_gate"] = (85.5, 41.0)
         # stairs up to the wall walk (inside, west of the south gate and east of it)
@@ -283,7 +317,9 @@ class _Builder:
             h = round(min(WALL_H, 0.43 * (i + 1)), 2)
             w.set_rect(57 - i, 96, 58 - i, 98, h, M.STONE_BRICK, M.STONE_BRICK)
             w.set_rect(70 + i, 96, 71 + i, 98, h, M.STONE_BRICK, M.STONE_BRICK)
+            w.set_rect(117 + i, 96, 118 + i, 98, h, M.STONE_BRICK, M.STONE_BRICK)
         self.reserved[40:95, 95:100] = True
+        self.reserved[116:136, 95:100] = True
         self.poi["wall_stairs"] = (57.5, 97.0)
 
     def streets(self):
@@ -302,6 +338,33 @@ class _Builder:
                                  (54, 64, 74, 78)):
             self.reserved[x0:x1, y0:y1] = True
         self.poi["market_square"] = (64.0, 74.5)
+        # the new quarter: two streets from the arches, an avenue and the fountain court
+        for (x0, y0, x1, y1) in ((94, 56, 136, 59), (94, 84, 136, 87), (112, 42, 116, 66), (112, 78, 116, 98),
+                                 (104, 66, 125, 79), (125, 70, 136, 73)):
+            cob(x0, y0, x1, y1)
+            self.reserved[x0:x1, y0:y1] = True
+        self.poi["fountain_court"] = (114.5, 72.5)
+
+    def room(self, kind, rect, inner, doors, out, ceil=2.8, floor=0.0, door_h=2.25, stone=False,
+             floor_mat=None, ceil_mat=None, wall_mat=None):
+        """Hollow out ``inner`` within the building ``rect`` and open its door cells.
+
+        ``out`` is the direction from the doors to the street.
+        """
+        w = self.w
+        floor_mat = floor_mat if floor_mat is not None else (M.FLAGSTONE if stone else M.FLOORBOARDS)
+        x0, y0, x1, y1 = rect
+        w.inner[x0:x1, y0:y1] = wall_mat if wall_mat is not None else M.PLASTER
+        w.carve(*inner, floor, ceil, floor_mat, ceil_mat if ceil_mat is not None else M.CEILING)
+        for (dx, dy) in doors:
+            w.carve(dx, dy, dx + 1, dy + 1, floor, door_h, floor_mat, M.PLANKS)
+            w.shut[dx, dy] = M.STONE_DOOR if stone else M.TIMBER_DOOR
+            for k in (1, 2):
+                self.door_fronts.add((dx + out[0] * k, dy + out[1] * k))
+        r = dict(kind=kind, rect=tuple(rect), inner=tuple(inner), door=doors[len(doors) // 2], doors=list(doors),
+                 out=out, ceil=ceil, floor=floor, stone=stone, lights=[], treasure=[])
+        self.rooms.append(r)
+        return r
 
     def house(self, x0, y0, x1, y1, h, style=None, door_side="s"):
         w = self.w
@@ -320,34 +383,41 @@ class _Builder:
                 else:
                     mat = M.CASTLE_WINDOW if rng.random() < 0.4 else M.STONE_BRICK
                 w.face[x, y] = mat
-        # a door on the street side
-        if door_side == "s":
-            dx, dy = (x0 + x1) // 2, y1 - 1
-        elif door_side == "n":
-            dx, dy = (x0 + x1) // 2, y0
-        elif door_side == "e":
-            dx, dy = x1 - 1, (y0 + y1) // 2
-        else:
-            dx, dy = x0, (y0 + y1) // 2
-        w.face[dx, dy] = M.TIMBER_DOOR if style == "timber" else M.STONE_DOOR
+        # a doorway on the street side, and a room behind it
+        cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
+        door, out = {"s": ((cx, y1 - 1), (0, 1)), "n": ((cx, y0), (0, -1)),
+                     "e": ((x1 - 1, cy), (1, 0)), "w": ((x0, cy), (-1, 0))}[door_side]
+        ceil = round(min(2.8, h - 0.7), 2)
+        self.room("house", (x0, y0, x1, y1), (x0 + 1, y0 + 1, x1 - 1, y1 - 1), [door], out, ceil=ceil,
+                  door_h=2.25, stone=style != "timber")
+        w.face[door] = M.TIMBER if style == "timber" else M.STONE_BRICK
         # chimney
         if rng.random() < 0.6 and x1 - x0 >= 3 and y1 - y0 >= 3:
             cx = rng.randrange(x0 + 1, x1 - 1)
             cy = rng.randrange(y0 + 1, y1 - 1)
-            w.set_cell(cx, cy, h + 1.3, M.STONE_BRICK, M.STONE_BRICK)
+            self.stack(cx, cy, h + 1.3)
         self.houses.append((x0, y0, x1, y1, h))
         self.reserved[x0:x1, y0:y1] = True
 
-    def row_of_houses(self, x0, y0, x1, y1, axis, door_side, hmin=3.0, hmax=6.0):
+    def stack(self, x, y, top):
+        """Raise a chimney on a roof, leaving any room below it alone."""
+        w = self.w
+        w.heights[x, y] = top
+        w.face[x, y] = w.top[x, y] = M.STONE_BRICK
+        w.version += 1
+
+    def row_of_houses(self, x0, y0, x1, y1, axis, door_side, hmin=3.5, hmax=6.0, lo=5, hi=7):
         """Fill a strip with houses separated by 1-2 cell alleys."""
         rng = self.rng
         pos = x0 if axis == "x" else y0
         end = x1 if axis == "x" else y1
-        while pos < end - 2:
-            size = rng.randint(3, 6)
-            size = min(size, end - pos)
-            if size < 3:
-                break
+        while end - pos >= lo:
+            left = end - pos
+            size = rng.randint(lo, hi)
+            if left <= hi + 2 or left < 2 * lo + 1:
+                size = left                          # the last house takes what remains
+            else:
+                size = min(size, left - lo - 1)
             h = round(rng.uniform(hmin, hmax) * 2) / 2
             if axis == "x":
                 self.house(pos, y0, pos + size, y1, h, door_side=door_side)
@@ -365,8 +435,29 @@ class _Builder:
         for (tx, ty) in ((50, 42), (74, 42), (50, 51), (74, 51)):
             w.set_rect(tx, ty, tx + 4, ty + 4, 12.0, M.CASTLE_WINDOW, M.STONE_BRICK)
             _crenellate(w, tx, ty, tx + 4, ty + 4, 12.0)
-        for x in range(62, 66):
-            w.face[x, 54] = M.STONE_DOOR
+        # the great hall: open doors, a carpet to the throne, pillars and banners
+        hall = self.room("keep", (50, 42, 78, 55), (55, 46, 73, 54), [(x, 54) for x in range(62, 66)], (0, 1),
+                         ceil=5.6, floor=0.3, door_h=3.6, stone=True, floor_mat=M.FLAGSTONE,
+                         ceil_mat=M.CEILING, wall_mat=M.CARVED_STONE)
+        for px in (59, 68):
+            for py in (48, 51):
+                w.set_cell(px, py, w.heights[px, py])        # solid again: a pillar
+        w.carve(62, 46, 66, 48, 0.6, 5.6, M.MARBLE)          # the dais
+        w.floor_mat[63:65, 48:55] = M.RUG
+        w.floor_mat[63:65, 46:48] = M.RUG
+        for bx in (57, 60, 67, 70):
+            w.inner[bx, 45] = M.CLOTH_RED
+        w.inner[54, 49:51] = M.HEARTH
+        w.inner[73, 49:51] = M.HEARTH
+        hall["lights"] += [(55.3, 50.0, 3.0, 0.7), (72.7, 50.0, 3.0, 0.7), (64.0, 54.0, 3.5, 0.9), (64.0, 47.5, 3.0, 0.5)]
+        self.props.append(Prop("throne", 64.0, 46.5, 0.6, 1.9, 0.35))
+        for (cx, cy) in ((61.5, 46.6), (66.5, 46.6)):
+            self.props.append(Prop("candle", cx, cy, float(w.floor[int(cx), int(cy)]), 0.9, 0.0))
+        for tx in (56, 70):
+            w.carve(tx, 52, tx + 2, 53, 1.1, 5.6, M.TABLETOP)
+            w.inner[tx:tx + 2, 52] = M.PLANKS
+        hall["treasure"] += [(56.5, 47.0), (71.5, 47.0), (57.0, 52.5)]
+        hall["done"] = True
         # banners / steps in front of the keep door
         w.set_rect(61, 55, 67, 56, 0.3, M.STONE_BRICK, M.MARBLE)
         self.reserved[50:78, 42:56] = True
@@ -378,8 +469,27 @@ class _Builder:
         for y in range(65, 79, 2):
             w.face[37, y] = M.STAINED_GLASS
             w.face[44, y] = M.STAINED_GLASS
-        w.face[41, 79] = M.STONE_DOOR
-        w.face[40, 79] = M.STONE_DOOR
+        nave = self.room("chapel", (37, 64, 45, 80), (38, 65, 44, 79), [(40, 79), (41, 79)], (0, 1), ceil=6.0,
+                         door_h=3.0, stone=True, wall_mat=M.CARVED_STONE)
+        for y in range(65, 79, 2):
+            for wx in (37, 44):
+                w.inner[wx, y] = M.STAINED_GLASS
+                nave["lights"].append((wx + 0.5, y + 0.5, 1.6, 0.28))
+        w.floor_mat[40:42, 67:80] = M.RUG
+        w.carve(38, 65, 44, 67, 0.3, 6.0, M.MARBLE)                       # chancel step and altar
+        w.carve(40, 65, 42, 66, 1.2, 6.0, M.CLOTH_BLUE)
+        w.inner[40:42, 65] = M.MARBLE
+        for py in range(69, 77, 2):                                       # pews
+            for (ax, bx) in ((38, 40), (42, 44)):
+                w.carve(ax, py, bx, py + 1, 0.5, 6.0, M.PLANKS)
+                w.inner[ax:bx, py] = M.PLANKS
+        for cx in (40.4, 41.6):
+            self.props.append(Prop("candle", cx, 65.5, 1.2, 0.5, 0.0))
+        for (cx, cy) in ((38.5, 66.5), (43.5, 66.5)):
+            self.props.append(Prop("candle", cx, cy, 0.3, 1.0, 0.0))
+        nave["lights"] += [(41.0, 65.8, 2.5, 0.7), (41.0, 79.0, 2.5, 0.8)]
+        nave["treasure"] += [(38.5, 77.5), (43.5, 77.5)]
+        nave["done"] = True
         w.set_rect(38, 59, 43, 64, 18.0, M.CHAPEL_STONE, M.ROOF_SLATE)
         _crenellate(w, 38, 59, 43, 64, 18.0, 0.8, M.CHAPEL_STONE)
         w.set_cell(40, 61, 18.0, M.CHAPEL_STONE, M.GOLD)          # the bell platform
@@ -402,8 +512,10 @@ class _Builder:
 
         # ---- forge (west of the square)
         w.set_rect(49, 65, 54, 71, 3.6, M.STONE_BRICK, M.ROOF_SLATE)
-        w.face[53, 67] = M.STONE_DOOR
-        w.set_rect(50, 66, 51, 67, 7.0, M.STONE_BRICK, M.SCORCHED)   # chimney
+        self.room("forge", (49, 65, 54, 71), (50, 66, 53, 70), [(53, 69)], (1, 0), ceil=2.8, stone=True,
+                  wall_mat=M.STONE_BRICK)
+        w.set_rect(50, 66, 51, 67, 7.0, M.STONE_BRICK, M.SCORCHED)   # chimney above the furnace
+        w.inner[50, 66] = M.HEARTH
         w.set_rect(54, 66, 55, 69, 1.0, M.STONE_BRICK, M.SCORCHED)   # anvil bench
         self.houses.append((49, 65, 54, 71, 3.6))
         self.reserved[49:55, 65:71] = True
@@ -413,27 +525,43 @@ class _Builder:
         w.set_rect(74, 64, 79, 74, 5.5, M.TIMBER, M.ROOF_RED)
         for y in range(64, 74):
             w.face[74, y] = M.TIMBER_WINDOW
-        w.face[74, 68] = M.TIMBER_DOOR
-        w.face[74, 69] = M.TIMBER_DOOR
-        w.set_cell(77, 66, 6.8, M.STONE_BRICK, M.STONE_BRICK)
+        w.face[74, 68:70] = M.TIMBER
+        bar = self.room("tavern", (74, 64, 79, 74), (75, 65, 78, 73), [(74, 68), (74, 69)], (-1, 0), ceil=3.0,
+                        door_h=2.4)
+        w.carve(76, 67, 78, 68, 1.0, 3.0, M.TABLETOP)                    # Greta's bar
+        w.inner[76:78, 67] = M.CRATE
+        w.inner[78, 65:67] = M.CUPBOARD
+        w.inner[76:78, 64] = M.CUPBOARD
+        w.inner[78, 70] = M.HEARTH
+        for (tx, ty) in ((75, 71), (77, 72)):
+            w.carve(tx, ty, tx + 1, ty + 1, 0.8, 3.0, M.TABLETOP)
+            w.inner[tx, ty] = M.PLANKS
+            self.props.append(Prop("candle", tx + 0.7, ty + 0.3, 0.8, 0.35, 0.0))
+        self.props.append(Prop("stool", 76.4, 71.6, 0.0, 0.5, 0.0))
+        self.props.append(Prop("stool", 76.5, 72.6, 0.0, 0.5, 0.0))
+        self.props.append(Prop("barrel", 75.35, 65.4, 0.0, 1.0, 0.3))
+        bar["lights"] += [(77.7, 70.5, 2.6, 0.8), (74.5, 69.0, 2.5, 0.8), (76.5, 66.5, 1.8, 0.45)]
+        bar["treasure"] += [(77.5, 72.5)]
+        bar["done"] = True
+        self.stack(77, 66, 6.8)
         self.houses.append((74, 64, 79, 74, 5.5))
         self.reserved[74:79, 64:74] = True
         self.poi["tavern"] = (73.4, 68.5)
 
         # ---- houses
-        self.row_of_houses(49, 59, 62, 63, "x", "s", 3.0, 5.5)
-        self.row_of_houses(66, 59, 79, 63, "x", "s", 3.0, 5.5)
-        self.row_of_houses(49, 72, 53, 84, "y", "e", 3.0, 5.0)
-        self.row_of_houses(75, 75, 79, 84, "y", "w", 3.0, 5.5)
-        self.row_of_houses(55, 79, 62, 84, "x", "n", 3.0, 4.5)
-        self.row_of_houses(66, 79, 74, 84, "x", "n", 3.0, 4.5)
-        self.row_of_houses(36, 87, 46, 91, "x", "n", 3.0, 5.0)
+        self.row_of_houses(49, 59, 62, 63, "x", "s", 3.5, 5.5)
+        self.row_of_houses(66, 59, 79, 63, "x", "s", 3.5, 5.5)
+        self.row_of_houses(49, 72, 53, 84, "y", "e", 3.5, 5.0)
+        self.row_of_houses(75, 75, 79, 84, "y", "w", 3.5, 5.5)
+        self.row_of_houses(55, 79, 62, 84, "x", "n", 3.5, 4.5)
+        self.row_of_houses(66, 79, 74, 84, "x", "n", 3.5, 4.5)
+        self.row_of_houses(36, 87, 46, 91, "x", "n", 3.5, 5.0)
         self.row_of_houses(49, 87, 62, 91, "x", "n", 3.5, 6.0)
         self.row_of_houses(66, 87, 79, 91, "x", "n", 3.5, 6.0)
-        self.row_of_houses(82, 87, 92, 91, "x", "n", 3.0, 5.0)
-        self.row_of_houses(36, 42, 49, 47, "x", "s", 3.0, 5.0)
+        self.row_of_houses(82, 87, 92, 91, "x", "n", 3.5, 5.0)
+        self.row_of_houses(36, 42, 49, 47, "x", "s", 3.5, 5.0)
         self.row_of_houses(36, 49, 49, 55, "x", "s", 3.5, 6.5)
-        self.row_of_houses(87, 42, 92, 55, "y", "w", 3.0, 5.0)
+        self.row_of_houses(87, 42, 92, 55, "y", "w", 3.5, 5.0)
 
         # ---- freerunner guild yard (east): wooden training structures
         x0, y0 = 82, 59
@@ -459,10 +587,228 @@ class _Builder:
         # crates and barrels around for climbing
         for (bx, by, hh) in ((61, 63, 1.0), (54, 63, 1.2), (66, 63, 1.0), (73, 79, 1.2),
                              (54, 79, 1.0), (62, 91, 1.2), (75, 91, 1.0), (45, 85, 1.1)):
-            w.set_cell(bx, by, hh, M.CRATE, M.CRATE)
+            if (bx, by) not in self.door_fronts:
+                w.set_cell(bx, by, hh, M.CRATE, M.CRATE)
         for (bx, by) in ((57, 63.5), (58, 63.5), (70.5, 63.6), (71.5, 63.6), (54.6, 77.4)):
-            if w.height_at(bx, by) == 0.0 and w.top_at(bx, by) == M.COBBLE:
+            if (w.height_at(bx, by) == 0.0 and w.top_at(bx, by) == M.COBBLE
+                    and (int(bx), int(by)) not in self.door_fronts):
                 self.props.append(Prop("barrel", bx, by, 0.0, 1.0, 0.33))
+
+    def new_quarter(self):
+        """The newer half of town, east of the old wall."""
+        w = self.w
+        # ---- fountain court
+        w.set_rect(112, 70, 117, 75, 0.6, M.MARBLE, M.MARBLE)
+        w.set_rect(113, 71, 116, 74, 0.45, M.MARBLE, M.WATER)
+        w.set_cell(114, 72, 2.2, M.MARBLE, M.GOLD)
+        for (px, py) in ((105.5, 67.5), (105.5, 77.5), (123.5, 67.5), (123.5, 77.5)):      # tree boxes
+            w.set_rect(int(px), int(py), int(px) + 1, int(py) + 1, 0.4, M.MOSSY_STONE, M.GRASS)
+            self.props.append(Prop("oak", px, py, 0.4, 4.4, 0.3))
+        for (bx, by) in ((109, 68), (118, 68), (109, 77), (118, 77)):                      # benches
+            w.set_rect(bx, by, bx + 2, by + 1, 0.5, M.PLANKS, M.PLANKS)
+        for (sx, sy, cloth) in ((106, 71, M.CLOTH_GREEN), (106, 74, M.CLOTH_RED), (121, 68, M.CLOTH_BLUE)):
+            w.set_rect(sx, sy, sx + 1, sy + 2, 1.3, cloth, cloth)
+
+        # ---- the library
+        w.set_rect(96, 67, 103, 78, 7.0, M.STONE_BRICK, M.ROOF_SLATE)
+        for y in range(67, 78):
+            w.face[102, y] = w.face[96, y] = M.CASTLE_WINDOW if y % 2 else M.STONE_BRICK
+        lib = self.room("library", (96, 67, 103, 78), (97, 68, 102, 77), [(102, 72), (102, 73)], (1, 0), ceil=4.4,
+                        door_h=3.0, stone=True, floor_mat=M.FLOORBOARDS)
+        w.face[102, 72:74] = M.STONE_BRICK
+        w.inner[96, 68:77] = M.BOOKSHELF
+        w.inner[97:102, 67] = M.BOOKSHELF
+        w.inner[97:102, 77] = M.BOOKSHELF
+        w.inner[96, 72:74] = M.HEARTH
+        for sy in (69, 75):                                              # free-standing shelves
+            w.carve(98, sy, 101, sy + 1, 2.2, 4.4, M.PLANKS)
+            w.inner[98:101, sy] = M.BOOKSHELF
+        w.carve(99, 72, 100, 74, 0.8, 4.4, M.TABLETOP)
+        w.inner[99, 72:74] = M.PLANKS
+        w.floor_mat[100:102, 72:74] = M.RUG
+        self.props += [Prop("candle", 99.5, 72.5, 0.8, 0.4, 0.0), Prop("stool", 98.5, 73.5, 0.0, 0.5, 0.0)]
+        lib["lights"] += [(97.3, 73.0, 3.0, 0.8), (102.0, 73.0, 3.0, 0.8), (99.5, 72.5, 2.0, 0.4)]
+        lib["treasure"] += [(97.5, 68.5), (101.5, 76.5)]
+        lib["done"] = True
+        self.houses.append((96, 67, 103, 78, 7.0))
+        self.reserved[96:103, 67:78] = True
+        self.poi["library"] = (104.5, 73.0)
+
+        # ---- the inn
+        w.set_rect(126, 74, 135, 83, 6.0, M.TIMBER, M.THATCH)
+        for x in range(126, 135):
+            for y in range(74, 83):
+                w.face[x, y] = M.TIMBER_WINDOW if (x + y) % 2 else M.TIMBER
+        inn = self.room("inn", (126, 74, 135, 83), (127, 75, 134, 82), [(129, 74), (130, 74)], (0, -1), ceil=3.2,
+                        door_h=2.4)
+        w.face[129:131, 74] = M.TIMBER
+        for (tx, ty) in ((127, 77), (129, 78), (127, 80), (130, 80)):
+            w.carve(tx, ty, tx + 1, ty + 1, 0.8, 3.2, M.TABLETOP)
+            w.inner[tx, ty] = M.PLANKS
+            self.props.append(Prop("candle", tx + 0.3, ty + 0.3, 0.8, 0.35, 0.0))
+            self.props.append(Prop("stool", tx + 1.4, ty + 0.5, 0.0, 0.5, 0.0))
+        w.carve(132, 76, 133, 80, 1.0, 3.2, M.TABLETOP)                  # the bar
+        w.inner[132, 76:80] = M.CRATE
+        w.inner[134, 75:82] = M.CUPBOARD
+        w.inner[126, 78:80] = M.HEARTH
+        w.floor_mat[128:131, 75:77] = M.RUG
+        inn["lights"] += [(127.3, 79.0, 3.0, 0.8), (130.0, 74.8, 2.5, 0.8), (132.5, 78.0, 2.5, 0.45),
+                          (130.0, 81.0, 2.0, 0.35)]
+        inn["treasure"] += [(133.5, 81.5), (127.5, 81.5)]
+        inn["done"] = True
+        self.houses.append((126, 74, 135, 83, 6.0))
+        self.reserved[126:135, 74:83] = True
+        self.poi["inn"] = (130.0, 72.0)
+
+        # ---- the bakery
+        self.house(126, 66, 134, 70, 4.0, "timber", "s")
+        self.rooms[-1]["kind"] = "bakery"
+        self.poi["bakery"] = (130.5, 71.0)
+
+        # ---- town houses
+        self.row_of_houses(96, 48, 111, 55, "x", "s", 4.0, 6.5, 6, 8)
+        self.row_of_houses(117, 48, 134, 55, "x", "s", 4.0, 6.5, 6, 8)
+        self.row_of_houses(96, 60, 111, 65, "x", "n", 4.0, 6.0, 6, 8)
+        self.row_of_houses(117, 60, 134, 65, "x", "n", 4.0, 6.0, 6, 8)
+        self.row_of_houses(96, 79, 111, 84, "x", "s", 4.0, 6.0, 6, 8)
+        self.row_of_houses(117, 79, 125, 84, "x", "s", 4.0, 5.0, 6, 8)
+        self.row_of_houses(96, 88, 111, 94, "x", "n", 4.0, 6.5, 6, 8)
+        self.row_of_houses(117, 88, 134, 94, "x", "n", 4.0, 6.5, 6, 8)
+        # gardens behind the outer rows
+        for (gx0, gy0, gx1, gy1) in ((96, 42, 111, 47), (117, 42, 133, 47), (96, 95, 111, 98)):
+            w.set_rect(gx0, gy0, gx1, gy1, 0.0, M.DIRT, M.GRASS)
+            for x in range(gx0 + 1, gx1 - 1, 5):
+                w.set_cell(x, gy0 + 1, 0.9, M.HEDGE, M.HEDGE)
+        for (x, y) in ((99.5, 44.8), (106.5, 45.2), (121.5, 45.0), (129.0, 45.2), (103.5, 96.8), (109.0, 96.6)):
+            self.props.append(Prop("oak", x, y, 0.0, 4.6, 0.35))
+        for (bx, by, hh) in ((125, 77, 1.1), (125, 78, 2.4), (111, 86, 1.0), (104, 79, 1.2), (118, 87, 1.1)):
+            if (bx, by) not in self.door_fronts and w.heights[bx, by] < 0.3:
+                w.set_cell(bx, by, hh, M.CRATE, M.CRATE)
+
+    # ---------------------------------------------------------------- interiors
+    def furnish_rooms(self):
+        """Windows, fireplaces, furniture and light for every room."""
+        w = self.w
+        for r in self.rooms:
+            if not r.get("done"):
+                self._windows(r)
+                self._furnish(r)
+            if not r["lights"]:
+                r["lights"].append((r["door"][0] + 0.5, r["door"][1] + 0.5, 2.0, 0.8))
+        w.light_rooms([(*r["rect"], r["lights"]) for r in self.rooms])
+        w.version += 1
+
+    def _windows(self, r):
+        w, rng = self.w, self.rng
+        x0, y0, x1, y1 = r["rect"]
+        spots = [((x, y), n) for x in range(x0 + 1, x1 - 1) for (y, n) in ((y0, (0, -1)), (y1 - 1, (0, 1)))]
+        spots += [((x, y), n) for y in range(y0 + 1, y1 - 1) for (x, n) in ((x0, (-1, 0)), (x1 - 1, (1, 0)))]
+        rng.shuffle(spots)
+        chosen = []
+        want = 2 if (x1 - x0) * (y1 - y0) < 36 else 4
+        r["windows"] = chosen
+        for (c, n) in spots:
+            if len(chosen) >= want:
+                break
+            if c in r["doors"] or any(abs(c[0] - ox) + abs(c[1] - oy) <= 1 for ox, oy in chosen + r["doors"]):
+                continue
+            ox, oy = c[0] + n[0], c[1] + n[1]
+            if w.heights[ox, oy] > 0.5 or w.heights[ox + n[0], oy + n[1]] > 1.4:
+                continue                                    # nothing to look out at
+            w.carve(c[0], c[1], c[0] + 1, c[1] + 1, 1.05, 2.05, M.PLANKS, M.PLANKS)
+            w.shut[c] = M.CASTLE_WINDOW if r["stone"] else M.TIMBER_WINDOW
+            w.face[c] = M.STONE_BRICK if r["stone"] else M.TIMBER
+            chosen.append(c)
+            r["lights"].append((c[0] + 0.5, c[1] + 0.5, 1.5, 0.5))
+
+    def _furnish(self, r):
+        w, rng = self.w, self.rng
+        x0, y0, x1, y1 = r["inner"]
+        ceil = r["ceil"]
+        ox, oy = r["out"]
+        door = r["door"]
+        r["lights"].append((door[0] + 0.5, door[1] + 0.5, 1.9, 0.75))
+        entry = {(dx - ox, dy - oy) for dx, dy in r["doors"]}
+        cells = {(x, y) for x in range(x0, x1) for y in range(y0, y1) if w.hollow[x, y]}
+        free = set(cells)
+
+        def connected(left):
+            start = next(iter(entry))
+            seen, todo = {start}, [start]
+            while todo:
+                x, y = todo.pop()
+                for c in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                    if c in left and c not in seen:
+                        seen.add(c)
+                        todo.append(c)
+            return seen == left
+
+        def place(group, height, top, side):
+            """Turn cells into a piece of furniture if everyone can still get around."""
+            group = set(group)
+            if not group <= free or group & entry or not connected(free - group):
+                return False
+            for (x, y) in group:
+                w.carve(x, y, x + 1, y + 1, height, ceil, top)
+                w.inner[x, y] = side
+            free.difference_update(group)
+            return True
+
+        # wall cells around the room, with the floor cell in front of each
+        walls = [((x, y0 - 1), (x, y0)) for x in range(x0, x1)] + [((x, y1), (x, y1 - 1)) for x in range(x0, x1)]
+        walls += [((x0 - 1, y), (x0, y)) for y in range(y0, y1)] + [((x1, y), (x1 - 1, y)) for y in range(y0, y1)]
+        walls = [(c, f) for c, f in walls if not w.hollow[c] and f in cells]
+        # a hearth, opposite the door when possible
+        far = sorted(walls, key=lambda q: -abs((q[0][0] - door[0]) * ox + (q[0][1] - door[1]) * oy)
+                     + 0.3 * abs((q[0][0] - door[0]) * oy) + 0.3 * abs((q[0][1] - door[1]) * ox))
+        if r["kind"] != "forge" and far:
+            c, f = far[0]
+            w.inner[c] = M.HEARTH
+            r["lights"].append((f[0] + 0.5, f[1] + 0.5, 1.8, 0.75))
+            walls.remove(far[0])
+            w.floor_mat[f] = M.FLAGSTONE
+            keep_clear = {f}
+        else:
+            r["lights"].append((x0 + 0.6, y0 + 0.6, 2.0, 0.8))
+            keep_clear = set()
+        for (c, f) in walls:
+            if rng.random() < 0.34:
+                w.inner[c] = rng.choice([M.CUPBOARD, M.BOOKSHELF, M.CUPBOARD])
+        side_mat = M.PLANKS
+        area = len(cells)
+        # a bed in a corner
+        corners = [(x, y) for x in (x0, x1 - 1) for y in (y0, y1 - 1) if (x, y) in free - keep_clear - entry]
+        rng.shuffle(corners)
+        if r["kind"] == "house" and area >= 6:
+            for (bx, by) in corners:
+                step = (1 if bx == x0 else -1, 0) if x1 - x0 >= y1 - y0 else (0, 1 if by == y0 else -1)
+                bed = [(bx, by), (bx + step[0], by + step[1])]
+                if not set(bed) & keep_clear and place(bed, 0.5, M.BLANKET, side_mat):
+                    break
+        # tables with a candle
+        spots = sorted(free - keep_clear - entry, key=lambda c: rng.random())
+        wanted = 1 if area < 14 else 2
+        for c in spots:
+            if wanted == 0:
+                break
+            if place([c], 0.8, M.TABLETOP, side_mat):
+                wanted -= 1
+                self.props.append(Prop("candle", c[0] + 0.7, c[1] + 0.3, 0.8, 0.35, 0.0))
+                r["lights"].append((c[0] + 0.5, c[1] + 0.5, 1.4, 0.3))
+                r["treasure"].append((c[0] + 0.4, c[1] + 0.6))
+        # odds and ends that never block the way
+        for c in sorted(free - keep_clear - entry, key=lambda c: rng.random())[:1 + area // 10]:
+            kind = "sacks" if r["kind"] == "bakery" else rng.choice(["stool", "sacks", "stool"])
+            self.props.append(Prop(kind, c[0] + rng.uniform(0.3, 0.7), c[1] + rng.uniform(0.3, 0.7), r["floor"],
+                                   0.5 if kind == "stool" else 0.55, 0.0))
+        rugs = [c for c in free - keep_clear if c not in entry]
+        if rugs and rng.random() < 0.7:
+            mid = min(rugs, key=lambda c: abs(c[0] + 0.5 - (x0 + x1) / 2) + abs(c[1] + 0.5 - (y0 + y1) / 2))
+            w.floor_mat[mid] = M.RUG
+        if not r["treasure"]:
+            spare = sorted(free - entry) or sorted(free)
+            c = spare[rng.randrange(len(spare))]
+            r["treasure"].append((c[0] + 0.5, c[1] + 0.5))
 
     # ---------------------------------------------------------------- countryside
     def countryside(self):
@@ -482,27 +828,30 @@ class _Builder:
             for y in range(92, 100):
                 if (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 < 9.5:
                     w.set_cell(x, y, 9.5, M.TIMBER, M.THATCH)
-        w.face[20, 98] = M.TIMBER_DOOR
+        mill = self.room("windmill", (17, 92, 25, 100), (19, 94, 22, 98), [(20, 98)], (0, 1), ceil=3.0)
+        mill["kind"] = "windmill"
+        w.face[20, 98] = M.TIMBER
         self.poi["windmill"] = (20.5, 99.5)
         self.reserved[16:26, 91:100] = True
         # farmhouse
         self.house(27, 90, 32, 96, 3.5, "timber", "s")
         # ruined watchtower in the east meadow
-        ring = [(x, 71) for x in range(105, 111)] + [(110, y) for y in range(70, 65, -1)] + \
-               [(x, 66) for x in range(109, 104, -1)] + [(105, y) for y in range(67, 71)]
+        ex = 149
+        ring = [(x, 71) for x in range(ex, ex + 6)] + [(ex + 5, y) for y in range(70, 65, -1)] + \
+               [(x, 66) for x in range(ex + 4, ex - 1, -1)] + [(ex, y) for y in range(67, 71)]
         profile = [1.2, 2.4, 3.6, 2.2, 4.4, 5.6, 6.8, 5.4, 7.0, 8.2, 9.4, 10.2, 8.6, 7.0, 5.0, 3.0,
                    4.2, 1.5, 0.0, 2.6]
         for (x, y), h in zip(ring, profile):
             w.set_cell(x, y, h, M.MOSSY_STONE, M.MOSSY_STONE)
-        w.set_rect(107, 68, 109, 70, 0.0, M.DIRT, M.DIRT)
-        self.reserved[104:112, 65:73] = True
-        self.poi["watchtower"] = (108.0, 69.0)
+        w.set_rect(ex + 2, 68, ex + 4, 70, 0.0, M.DIRT, M.DIRT)
+        self.reserved[ex - 1:ex + 7, 65:73] = True
+        self.poi["watchtower"] = (ex + 3.0, 69.0)
         # a pond in the meadow
-        for x in range(98, 104):
-            for y in range(84, 89):
-                if (x - 100.5) ** 2 / 9 + (y - 86.5) ** 2 / 4 < 1:
+        for x in range(142, 151):
+            for y in range(83, 91):
+                if (x - 146.0) ** 2 / 16 + (y - 86.5) ** 2 / 9 < 1:
                     w.set_cell(x, y, -0.5, M.DIRT, M.WATER)
-        self.poi["pond"] = (100.5, 86.5)
+        self.poi["pond"] = (146.0, 86.5)
         # stone circle north-west (old ruins)
         for k in range(8):
             a = k / 8 * 2 * math.pi
@@ -523,7 +872,7 @@ class _Builder:
                     continue
                 if abs(w.height_at(px, py)) > 0.2 or w.liquid_at(px, py) is not None:
                     continue
-                if w.max_height_in_circle(px, py, 0.2) > 0.2:
+                if w.max_height_in_circle(px, py, 0.2) > 0.2 or (int(px), int(py)) in self.door_fronts:
                     continue
                 best = (d, px, py)
         if best is not None:
@@ -568,20 +917,20 @@ class _Builder:
             place(kind, x, y, 6.5 if kind == "pine" else 5.2 * rng.uniform(0.85, 1.15), 0.35, 2.4)
         # north woods between town and mountains
         for _ in range(400):
-            x, y = rng.uniform(12, 80), rng.uniform(12, 37)
+            x, y = rng.uniform(12, 80) if rng.random() < 0.7 else rng.uniform(134, 166), rng.uniform(12, 37)
             place("pine", x, y, 6.5 * rng.uniform(0.8, 1.2), 0.35, 2.6)
         # east meadow scattered oaks + bushes
         for _ in range(200):
-            x, y = rng.uniform(97, 118), rng.uniform(42, 104)
+            x, y = rng.uniform(141, 166), rng.uniform(20, 104)
             place("oak", x, y, 5.0 * rng.uniform(0.8, 1.2), 0.35, 4.5)
-        for _ in range(300):
-            x, y = rng.uniform(8, 120), rng.uniform(8, 120)
+        for _ in range(420):
+            x, y = rng.uniform(8, MAP_W - 8), rng.uniform(8, 120)
             place("bush", x, y, 1.0, 0.0, 1.5)
         for _ in range(140):
-            x, y = rng.uniform(8, 120), rng.uniform(8, 120)
+            x, y = rng.uniform(8, MAP_W - 8), rng.uniform(8, 120)
             place("rock", x, y, 0.8, 0.45, 3.0)
         for _ in range(160):
-            x, y = rng.uniform(8, 120), rng.uniform(8, 120)
+            x, y = rng.uniform(8, MAP_W - 8), rng.uniform(8, 120)
             place("flowers", x, y, 0.45, 0.0, 1.2)
         # a few trees in town gardens
         for (x, y) in ((47.5, 49.5), (79.5, 47.5), (35.6, 60.5), (35.6, 75.5), (91.2, 86.0)):
@@ -589,7 +938,10 @@ class _Builder:
                 self.props.append(Prop("oak", x, y, w.height_at(x, y), 4.6, 0.35))
         # lamp posts along streets
         for (x, y) in ((61.4, 60.5), (66.6, 60.5), (61.4, 80.5), (66.6, 80.5), (61.4, 90.5),
-                       (66.6, 90.5), (49.6, 85.5), (78.4, 85.5), (53.6, 70.0), (74.4, 77.5)):
+                       (66.6, 90.5), (49.6, 85.5), (78.4, 85.5), (53.6, 70.0), (74.4, 77.5),
+                       (104.5, 58.6), (124.5, 58.6), (111.4, 52.0), (116.6, 62.5), (108.0, 66.6), (121.0, 66.6),
+                       (108.0, 78.4), (121.0, 78.4), (104.5, 84.6), (124.5, 86.4), (111.4, 91.0), (116.6, 92.0),
+                       (134.5, 69.4), (133.0, 73.5)):
             self.lamp(x, y)
         # scarecrows in the fields, signposts
         self.props.append(Prop("scarecrow", 18.5, 103.0, w.height_at(18.5, 103.0), 2.1, 0.2))
@@ -603,7 +955,7 @@ class _Builder:
         from .reach import reachable
         w = self.w
         # stone steps from the wall-walk up onto each corner tower
-        for (x, y) in ((39, 41), (88, 41), (39, 98), (88, 98)):
+        for (x, y) in ((39, 41), (88, 41), (39, 98), (88, 98), (132, 41), (132, 98)):
             w.set_cell(x, y, 8.3, M.STONE_BRICK, M.STONE_BRICK)
         self.corner_towers = [(35.0, 40.5, 10.0), (92.0, 41.5, 10.0), (35.5, 97.5, 10.0), (92.0, 97.5, 10.0)]
         # buttresses up the keep's donjon
@@ -619,7 +971,7 @@ class _Builder:
 
         def free(x, y):
             return (0 <= x < w.w and 0 <= y < w.h and w.heights[x, y] < 0.3 and int(w.top[x, y]) in ground
-                    and (x, y) not in prop_cells)
+                    and (x, y) not in prop_cells and (x, y) not in self.door_fronts)
 
         for (x0, y0, x1, y1, h) in self.houses:
             cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
@@ -657,7 +1009,7 @@ class _Builder:
         return Town(world=w, spawn=spawn, poi=self.poi, props=self.props, paths=self.paths,
                     houses=self.houses, gate_cells=self.gate_cells,
                     tower_tops=getattr(self, "tower_tops", []),
-                    corner_towers=getattr(self, "corner_towers", []))
+                    corner_towers=getattr(self, "corner_towers", []), rooms=self.rooms)
 
 
 def build_eldmoor(seed: int = 1234) -> Town:
@@ -666,10 +1018,12 @@ def build_eldmoor(seed: int = 1234) -> Town:
     b.walls()
     b.streets()
     b.buildings()
+    b.new_quarter()
     b.roads_outside()
     b.crags()
     b.river()
     b.countryside()
     b.vegetation()
     b.parkour_aids()
+    b.furnish_rooms()
     return b.finish()

@@ -48,7 +48,7 @@ def test_npcs_spawn_on_open_ground_and_render():
     assert len(g.npcs) >= 10
     for npc in g.npcs:
         npc.collider.active = False
-        assert g.world.max_height_in_circle(npc.x, npc.y, 0.3) <= npc.z + 0.05, npc.id
+        assert g.world.max_height_in_circle(npc.x, npc.y, 0.3, npc.z) <= npc.z + 0.05, npc.id
         npc.collider.active = True
     cam = g.player.camera()
     assert any(s.tag is not None for s in g.dynamic_sprites(cam))

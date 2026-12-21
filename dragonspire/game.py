@@ -58,7 +58,7 @@ PICKUP_SPARK = {"coin": (235, 235, 245), "dragon_scale": (255, 130, 50), "page":
                 "kite": (250, 210, 70)}
 FIGHT_CHECKPOINT = (108.5, 31.5, ARENA_FLOOR, -math.pi / 2)
 SWORD_DAMAGE, DRAGONBANE_DAMAGE = 25.0, 50.0
-CELEBRATION_BARKS = ["Hail the Dragonslayer!", "Free ale at the Gilded Goose tonight!", "You did it!",
+CELEBRATION_BARKS = ["Hail the Dragonslayer!", "Free ale at the Swan & Lantern tonight!", "You did it!",
                      "The Ash-Wing is dead!", "Three cheers for the hero of Eldmoor!", "Finn's writing you a song!"]
 BELL_SHOUTS = ["The bell!", "Who's up the bell tower?", "Hark - the bell!", "Saints preserve us!",
                "Is it the dragon?!", "Ring it again!"]
@@ -223,7 +223,8 @@ class Game:
             self.trial = None
             p = self.player
             p.max_health = float(pd.get("max_health", 100.0))
-            z = max(float(pd.get("z", 0.0)), self.world.max_height_in_circle(x, y, p.radius))
+            z = float(pd.get("z", 0.0))
+            z = max(z, self.world.max_height_in_circle(x, y, p.radius, z))
             p.respawn(x, y, z, float(pd.get("yaw", 0.0)))
             p.health = max(1.0, min(p.max_health, float(pd.get("health", p.max_health))))
             p.stats.update({k: v for k, v in dict(pd.get("stats", {})).items() if k in p.stats})
@@ -560,12 +561,23 @@ class Game:
             return x, y
         return best[1], best[2]
 
+    def find_room_spot(self, x: float, y: float, z: float):
+        """Nearest clear bit of floor to (x, y) inside the same building."""
+        w = self.world
+        spots = [(i * i + j * j, x + i * 0.2, y + j * 0.2) for i in range(-12, 13) for j in range(-12, 13)]
+        for _, cx, cy in sorted(spots):
+            if w.indoors(cx, cy, z + 0.1) and w.max_height_in_circle(cx, cy, 0.4, z) <= z + 0.02:
+                return cx, cy
+        return x, y
+
     def _spawn_npcs(self) -> None:
         self.npcs = []
         for (nid, name, title, (x, y), wander, style_key, dlg, barks) in story.CAST:
-            sx, sy = self.find_spot(x, y)
+            indoors = story.INDOORS.get(nid)
+            sx, sy = self.find_spot(x, y) if indoors is None else self.find_room_spot(x, y, indoors[0])
             npc = NPC(nid, name, sx, sy, story.STYLES[style_key], dlg, wander=wander, title=title,
-                      barks=barks, facing=self.rng.uniform(-math.pi, math.pi))
+                      barks=barks, facing=self.rng.uniform(-math.pi, math.pi) if indoors is None else indoors[1],
+                      z=None if indoors is None else indoors[0])
             npc.style_key = style_key
             if style_key not in self.npc_sprites:
                 self.npc_sprites[style_key] = build_npc_sprites(story.STYLES[style_key])
@@ -779,6 +791,8 @@ class Game:
                 continue
             if d > 0.05 and (dx * fx + dy * fy) / d < 0.5:
                 continue
+            if not self.world.line_of_sight(p.x, p.y, p.z + 1.6, npc.x, npc.y, npc.z + npc.height * 0.9, 0.1):
+                continue                       # no chatting through walls
             best, bd = npc, d
         if best is not None:
             return best
@@ -902,13 +916,14 @@ class Game:
 
     def _ambience(self, dt: float) -> None:
         p = self.player
-        self.audio.set_ambience(max(0.1, min(1.0, (p.z - 2.0) / 12.0)))
+        inside = self.world.indoors(p.x, p.y, p.z)
+        self.audio.set_ambience(0.0 if inside else max(0.1, min(1.0, (p.z - 2.0) / 12.0)))
         self.amb_timer -= dt
         if self.amb_timer <= 0:
             self.amb_timer = self.rng.uniform(3.5, 9.0)
             a = self.rng.uniform(0, math.tau)
             d = self.rng.uniform(6, 20)
-            self.sfx_at("bird", p.x + math.cos(a) * d, p.y + math.sin(a) * d, 0.7)
+            self.sfx_at("bird", p.x + math.cos(a) * d, p.y + math.sin(a) * d, 0.2 if inside else 0.7)
         self.audio.update(dt)
 
     def _barks(self, dt: float) -> None:

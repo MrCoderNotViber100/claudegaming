@@ -56,7 +56,7 @@ def _world_hit(world, p0, p1):
         x, y, z = p0[0] + dx * t, p0[1] + dy * t, p0[2] + dz * t
         if not (0.0 <= x < world.w and 0.0 <= y < world.h):
             return t
-        if world.height_at(x, y) > z:
+        if world.solid_at(x, y, z):
             return t
     return None
 

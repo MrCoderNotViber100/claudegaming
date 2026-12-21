@@ -125,6 +125,45 @@ def draw_lamp(lit: bool = True) -> pygame.Surface:
     return s
 
 
+def draw_candle() -> pygame.Surface:
+    s = _surf(14, 22)
+    pygame.draw.circle(s, (255, 190, 90, 255), (7, 5), 4)
+    pygame.draw.polygon(s, (255, 240, 180), [(7, 0), (9, 6), (5, 6)])
+    pygame.draw.rect(s, (238, 230, 206), (5, 8, 4, 10))
+    pygame.draw.rect(s, (196, 160, 80), (2, 18, 10, 3))
+    return s
+
+
+def draw_stool() -> pygame.Surface:
+    s = _surf(24, 24)
+    pygame.draw.rect(s, (150, 104, 62), (2, 4, 20, 5))
+    pygame.draw.rect(s, (182, 132, 84), (2, 4, 20, 2))
+    for x0, x1 in ((5, 3), (18, 20), (11, 11)):
+        pygame.draw.line(s, (104, 70, 42), (x0, 9), (x1, 23), 2)
+    return s
+
+
+def draw_throne() -> pygame.Surface:
+    s = _surf(52, 92)
+    pygame.draw.polygon(s, (196, 156, 62), [(6, 92), (6, 14), (26, 0), (46, 14), (46, 92)])
+    pygame.draw.polygon(s, (134, 26, 36), [(12, 62), (12, 18), (26, 8), (40, 18), (40, 62)])
+    pygame.draw.rect(s, (158, 38, 46), (8, 58, 36, 14))
+    pygame.draw.rect(s, (110, 78, 44), (8, 72, 36, 20))
+    for x in (2, 42):
+        pygame.draw.rect(s, (170, 130, 52), (x, 48, 8, 44))
+        pygame.draw.circle(s, (232, 200, 110), (x + 4, 48), 5)
+    pygame.draw.circle(s, (232, 200, 110), (26, 5), 4)
+    return s
+
+
+def draw_sacks() -> pygame.Surface:
+    s = _surf(40, 26)
+    for (x, y, c) in ((11, 16, (176, 148, 104)), (28, 16, (160, 134, 92)), (20, 9, (190, 162, 116))):
+        pygame.draw.ellipse(s, c, (x - 10, y - 7, 20, 17))
+        pygame.draw.line(s, (120, 96, 62), (x - 3, y - 6), (x + 3, y - 6), 2)
+    return s
+
+
 def draw_grave(seed: int = 0) -> pygame.Surface:
     s = _surf(24, 28)
     col = (128, 126, 120) if seed % 2 else (110, 112, 108)
@@ -181,6 +220,10 @@ def build_prop_images() -> dict:
         "flowers": [SpriteImage.from_surface(draw_flowers(i)) for i in range(3)],
         "barrel": [SpriteImage.from_surface(draw_barrel())],
         "lamp": [SpriteImage.from_surface(draw_lamp())],
+        "candle": [SpriteImage.from_surface(draw_candle())],
+        "stool": [SpriteImage.from_surface(draw_stool())],
+        "throne": [SpriteImage.from_surface(draw_throne())],
+        "sacks": [SpriteImage.from_surface(draw_sacks())],
         "grave": [SpriteImage.from_surface(draw_grave(i)) for i in range(2)],
         "scarecrow": [SpriteImage.from_surface(draw_scarecrow())],
         "sign": [SpriteImage.from_surface(draw_sign())],

@@ -42,6 +42,7 @@ class World:
         self.floor_mat = np.full((w, h), int(M.PLANKS), np.uint8)
         self.ceil_mat = np.full((w, h), int(M.PLANKS), np.uint8)
         self.inner = np.full((w, h), int(M.PLASTER), np.uint8)   # wall faces seen from indoors
+        self.shut = np.full((w, h), int(M.TIMBER_DOOR), np.uint8)  # openings seen from afar
         self.indoor_light = None    # per shadow-map sample brightness of rooms
         self.colliders: list[Collider] = []
         self._col_grid: dict[tuple[int, int], list[Collider]] = {}
@@ -256,6 +257,21 @@ class World:
             sl = padded[pad + sx:pad + sx + W, pad + sy:pad + sy + H]
             np.maximum(shadow, sl - t * tan_e, out=shadow)
         self.shadow = shadow
+
+    def light_rooms(self, rooms, ambient: float = 0.36) -> None:
+        """Bake the brightness of rooms: ``rooms`` is a list of (x0, y0, x1, y1, lights)
+        with lights (x, y, radius, strength), e.g. doors, windows, hearths and candles."""
+        res = self.shadow_res
+        light = np.full((self.w * res, self.h * res), 0.62, np.float32)
+        for (x0, y0, x1, y1, lights) in rooms:
+            xs = (np.arange(x0 * res, x1 * res) + 0.5) / res
+            ys = (np.arange(y0 * res, y1 * res) + 0.5) / res
+            val = np.full((len(xs), len(ys)), ambient, np.float32)
+            for (lx, ly, r, k) in lights:
+                d2 = (xs[:, None] - lx) ** 2 + (ys[None, :] - ly) ** 2
+                val += k / (1.0 + d2 / (r * r))
+            light[x0 * res:x1 * res, y0 * res:y1 * res] = 1.08 * (1.0 - np.exp(-1.35 * val))
+        self.indoor_light = light
 
     def shadow_height(self, x: float, y: float) -> float:
         if self.shadow is None:

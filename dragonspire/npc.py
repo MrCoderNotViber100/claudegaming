@@ -48,7 +48,7 @@ class NPC:
     def _ground(self, world, x, y):
         if self.collider is not None:
             self.collider.active = False
-        g = world.max_height_in_circle(x, y, NPC_RADIUS)
+        g = world.max_height_in_circle(x, y, NPC_RADIUS, self.z)
         if self.collider is not None:
             self.collider.active = True
         return g
