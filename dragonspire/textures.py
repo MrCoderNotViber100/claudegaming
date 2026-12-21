@@ -675,6 +675,94 @@ def _carved_stone(s, rng):
     return img
 
 
+def _nest(s, rng):
+    """Branches and bones woven every which way."""
+    u, v = _grid(s)
+    img = _mix(_fbm(s, 6, 6, 3, rng), (40, 30, 22), (70, 52, 36))
+    for _ in range(46):
+        a = rng.uniform(-0.5, 0.5) + (math.pi / 2 if rng.random() < 0.3 else 0.0)
+        cu, cv, w = rng.random() * s, rng.random() * s, rng.uniform(1.0, 2.6)
+        du = (u - cu + s / 2) % s - s / 2
+        dv = (v - cv + s / 2) % s - s / 2
+        along, across = du * math.cos(a) + dv * math.sin(a), dv * math.cos(a) - du * math.sin(a)
+        on = (np.abs(across) < w) & (np.abs(along) < rng.uniform(12, 26))
+        bone = rng.random() < 0.08
+        tone = np.asarray((206, 196, 170) if bone else (122, 90, 58), np.float32) * rng.uniform(0.6, 1.1)
+        img[on] = tone * (1.0 - 0.45 * np.clip(across[on] / w, -1, 1))[..., None]
+    return img
+
+
+def _stalks(root, mid, ear, ears_at=22.0):
+    """A standing crop from the side: dark at the roots, ears at the top."""
+    def make(s, rng):
+        u, v = _grid(s)
+        k = np.clip(v / s, 0, 1)
+        img = _mix(k ** 1.5, mid, root) * (0.72 + 0.5 * _fbm(s, 32, 2, 2, rng))[..., None]
+        for _ in range(60):
+            cu, top = rng.random() * s, rng.uniform(0, ears_at)
+            du = np.abs((u - cu + s / 2) % s - s / 2)
+            stem = (du < 0.7) & (v > top)
+            img[stem] = _mix(k, mid, root)[stem] * rng.uniform(0.95, 1.3)
+            head = (du < 1.7) & (np.abs(v - top - 5) < 5)
+            img[head] = np.asarray(ear, np.float32) * rng.uniform(0.8, 1.15)
+        return img
+    return make
+
+
+def _field(lo, hi, fleck=None, amount=0.0):
+    """A crop from above: ears in rows, with optional flowers."""
+    def make(s, rng):
+        img = _mix(_fbm(s, 32, 5, 3, rng), lo, hi)
+        img[_fbm(s, 48, 4, 2, rng) > 0.62] *= 1.14
+        img[rng.random((s, s)) < 0.08] *= 0.7
+        if fleck is not None:
+            big = np.repeat(np.repeat(rng.random((s // 2, s // 2)), 2, 0), 2, 1) < amount
+            img[big] = np.asarray(fleck, np.float32) * (0.8 + 0.4 * rng.random((s, s, 1)))[big]
+        return img
+    return make
+
+
+def _cabbage(s, rng):
+    """Two plump heads per metre on dark earth."""
+    u, v = _grid(s)
+    img = _mix(_fbm(s, 8, 8, 3, rng), (70, 50, 32), (104, 78, 50))
+    for cu, cv in ((16, 16), (48, 16), (16, 48), (48, 48)):
+        cu, cv = cu + rng.uniform(-2, 2), cv + rng.uniform(-2, 2)
+        r = np.hypot(u - cu, v - cv)
+        a = np.arctan2(v - cv, u - cu)
+        edge = 12.5 + 1.6 * np.sin(a * 5 + rng.uniform(0, 6))
+        k = np.clip(r / edge, 0, 1)
+        head = r < edge
+        leaf = _mix(k, (176, 206, 130), (62, 112, 60)) * (0.9 + 0.16 * np.sin(a * 9 + r))[..., None]
+        img[head] = leaf[head]
+    return img
+
+
+def _furrow(s, rng):
+    u, v = _grid(s)
+    ridge = 0.5 + 0.5 * np.cos(u / s * 2 * math.pi * 3)
+    img = _mix(0.7 * ridge + 0.3 * _fbm(s, 8, 8, 4, rng), (66, 44, 28), (132, 96, 62))
+    return _speckle(img, rng, 0.1, 0.8)
+
+
+def _stubble(s, rng):
+    img = _mix(_fbm(s, 24, 12, 3, rng), (142, 112, 62), (206, 178, 112))
+    dots = rng.random((s, s)) < 0.12
+    img[dots] = (228, 206, 140)
+    img[rng.random((s, s)) < 0.06] = (96, 74, 44)
+    return img
+
+
+def _charred(s, rng):
+    """A timber wall after a dragon's visit."""
+    img = _timber(s, rng) * 0.3
+    soot = _fbm(s, 4, 6, 4, rng)
+    img = img * (0.5 + 1.1 * soot)[..., None] + np.asarray((12, 10, 9), np.float32)
+    ember = (1 - np.abs(2 * _fbm(s, 5, 7, 4, rng) - 1)) > 0.965
+    img[ember] = (196, 74, 24)
+    return img
+
+
 _RECIPES = {
     M.GRASS: _grass,
     M.DIRT: _dirt,
@@ -721,6 +809,16 @@ _RECIPES = {
     M.BLANKET: _blanket,
     M.TABLETOP: _tabletop,
     M.CARVED_STONE: _carved_stone,
+    M.NEST: _nest,
+    M.WHEAT_SIDE: _stalks((112, 84, 34), (206, 170, 78), (236, 206, 112)),
+    M.CROP_SIDE: _stalks((40, 66, 26), (104, 142, 58), (150, 176, 86)),
+    M.BARLEY: _field((134, 130, 58), (206, 198, 112)),
+    M.GREEN_CORN: _field((56, 98, 38), (112, 156, 64)),
+    M.FLAX: _field((60, 104, 58), (112, 150, 88), (98, 124, 214), 0.34),
+    M.CABBAGE: _cabbage,
+    M.FURROW: _furrow,
+    M.STUBBLE: _stubble,
+    M.CHARRED: _charred,
 }
 
 

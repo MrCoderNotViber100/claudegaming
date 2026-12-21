@@ -25,26 +25,16 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .lair import build_lair
+from .landscape import Prop, crenellate, smooth_noise
 from .materials import M
 from .world import World
 
-MAP_W, MAP_H = 176, 128
+MAP_W, MAP_H = 232, 180
+MAP_VERSION = 2               # 2: the crater moved north-east and the land grew
 TOWN = (34, 40, 138, 100)      # outer walls: x0, y0, x1, y1
 OLD_EAST = 94                 # the old town's east wall ends here
-ARENA = (110.5, 16.5)
-ARENA_FLOOR = 8.0
-ARENA_R = 11.0
 WALL_H = 6.5
-
-
-@dataclass
-class Prop:
-    kind: str
-    x: float
-    y: float
-    z: float
-    height: float
-    radius: float = 0.0          # collider radius (0 = walk-through)
 
 
 @dataclass
@@ -76,35 +66,9 @@ class Town:
         self.gate_open = False
 
 
-# ---------------------------------------------------------------------------
-# helpers
-# ---------------------------------------------------------------------------
-
-def _smooth_noise(w, h, cells, seed):
-    rng = np.random.default_rng(seed)
-    g = rng.random((cells + 1, cells + 1))
-    xs = np.linspace(0, cells, w, endpoint=False)
-    ys = np.linspace(0, cells, h, endpoint=False)
-    xi = xs.astype(int)
-    yi = ys.astype(int)
-    fx = xs - xi
-    fy = ys - yi
-    fx = (fx * fx * (3 - 2 * fx))[:, None]
-    fy = (fy * fy * (3 - 2 * fy))[None, :]
-    a = g[np.ix_(xi, yi)]
-    b = g[np.ix_(xi + 1, yi)]
-    c = g[np.ix_(xi, yi + 1)]
-    d = g[np.ix_(xi + 1, yi + 1)]
-    return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy
-
-
-def _crenellate(w: World, x0, y0, x1, y1, base_h, merlon=0.75, face=M.STONE_BRICK):
-    """Raise alternating rim cells of a rectangle to form battlements."""
-    for x in range(x0, x1):
-        for y in range(y0, y1):
-            rim = x in (x0, x1 - 1) or y in (y0, y1 - 1)
-            if rim and (x + y) % 2 == 0:
-                w.set_cell(x, y, base_h + merlon, face, M.STONE_BRICK)
+def in_old_crags(x: float, y: float) -> bool:
+    """Was this spot part of the crater or its stairs on the first map?  It is rock now."""
+    return 87.0 <= x < 137.0 and y < 37.0
 
 
 class _Builder:
@@ -118,13 +82,15 @@ class _Builder:
         self.paths: dict = {}
         self.rooms: list = []
         self.door_fronts: set = set()     # keep these cells clear
+        self.gate_cells: list = []
+        self.tower_tops: list = []
 
     # ---------------------------------------------------------------- terrain
     def terrain(self):
         w = self.w
         w.set_rect(0, 0, MAP_W, MAP_H, 0.0, M.DIRT, M.GRASS)
         # gentle hills outside the walls (quantised, slopes <= 0.25 per cell)
-        n = _smooth_noise(MAP_W, MAP_H, 8, 11)
+        n = smooth_noise(MAP_W, MAP_H, 8, 11)
         hills = np.round(np.clip((n - 0.45) * 4.0, 0, 1.5) / 0.25) * 0.25
         xx, yy = np.meshgrid(np.arange(MAP_W), np.arange(MAP_H), indexing="ij")
         town = (xx >= 30) & (xx < TOWN[2] + 4) & (yy >= 36) & (yy < 104)
@@ -137,8 +103,8 @@ class _Builder:
         w.heights[:] = hills.astype(np.float32)
         # mountains around the edge
         edge = np.minimum.reduce([xx, yy, MAP_W - 1 - xx, MAP_H - 1 - yy]).astype(float)
-        m = _smooth_noise(MAP_W, MAP_H, 14, 5)
-        peaks = _smooth_noise(MAP_W, MAP_H, 9, 21)
+        m = smooth_noise(MAP_W, MAP_H, 14, 5)
+        peaks = smooth_noise(MAP_W, MAP_H, 9, 21)
         mount = np.clip(10.5 - edge, 0, None) * (1.1 + 1.9 * peaks) + (m - 0.5) * 5.0
         mount = np.where(edge < 10.5, np.maximum(mount, 0), 0)
         mount = np.round(mount / 0.5) * 0.5
@@ -147,71 +113,6 @@ class _Builder:
         w.face[sel] = M.ROCK
         w.top[sel] = np.where(mount[sel] > 15, M.SNOW, np.where(mount[sel] > 7, M.ROCK, M.GRASS))
         w.version += 1
-
-    def crags(self):
-        """The Dragonspire massif and the dragon's arena (north-east)."""
-        w = self.w
-        cx, cy = ARENA
-        xx, yy = np.meshgrid(np.arange(MAP_W) + 0.5, np.arange(MAP_H) + 0.5, indexing="ij")
-        r = np.hypot(xx - cx, yy - cy)
-        noise = _smooth_noise(MAP_W, MAP_H, 20, 9)
-        rim = ARENA_FLOOR + (r - ARENA_R) * 1.9 + (noise - 0.5) * 3.0
-        rim = np.minimum(rim, (37.7 - yy) * 6.0)             # sheer cliffs end short of the town wall
-        rim = np.round(rim / 0.5) * 0.5
-        zone = (r >= ARENA_R) & (r < 24)
-        sel = zone & (rim > w.heights)
-        w.heights[sel] = rim[sel]
-        w.face[sel] = M.ROCK
-        w.top[sel] = np.where(rim[sel] > 15, M.SNOW, M.ROCK)
-        floor = r < ARENA_R
-        w.heights[floor] = ARENA_FLOOR
-        w.face[floor] = M.DARK_STONE
-        w.top[floor] = np.where(noise[floor] > 0.55, M.SCORCHED, M.DARK_STONE)
-        w.version += 1
-        # lava pools
-        for (lx, ly) in ((104, 12), (116, 20), (108, 22), (114, 10)):
-            w.set_rect(lx, ly, lx + 2, ly + 2, ARENA_FLOOR - 0.3, M.DARK_STONE, M.LAVA)
-        # the dragon's perch: a rock spire at the north edge of the arena
-        w.set_rect(109, 4, 112, 7, 19.0, M.ROCK, M.ROCK)
-        # four ruined towers with rubble stairs, ballistae on top
-        tops = []
-        for i, (dx, dy) in enumerate(((-6, -6), (6, -6), (-6, 6), (6, 6))):
-            tx, ty = int(cx + dx) - 1, int(cy + dy) - 1
-            top = ARENA_FLOOR + 6.0
-            w.set_rect(tx, ty, tx + 3, ty + 3, top, M.DARK_STONE, M.STONE_BRICK)
-            _crenellate(w, tx, ty, tx + 3, ty + 3, top, 0.7, M.DARK_STONE)
-            w.set_cell(tx + 1, ty + 1, top, M.DARK_STONE, M.STONE_BRICK)
-            # rubble steps leading up on the side facing the arena centre
-            # rubble climb: 3 blocks stepping toward the tower along x
-            bx = tx + (3 if dx < 0 else -1)
-            for k, hh in enumerate((4.6, 3.2, 1.6)):
-                x = bx + (k if dx < 0 else -k)
-                w.set_rect(x, ty + 1, x + 1, ty + 2, ARENA_FLOOR + hh, M.MOSSY_STONE, M.STONE_BRICK)
-            tops.append((tx + 1.5, ty + 1.5, top))
-        self.tower_tops = tops
-        # stair canyon from outside the north gate up to the arena (19 steps of 0.4 m)
-        path = []
-        n_steps = 19
-        for i in range(n_steps):
-            x = 87 + i
-            h = round(ARENA_FLOOR * (i + 1) / (n_steps + 1), 2)
-            w.set_rect(x, 29, x + 1, 33, h, M.STONE_BRICK, M.COBBLE)
-            w.set_rect(x, 28, x + 1, 29, h + 1.1, M.STONE_BRICK, M.STONE_BRICK)
-            w.set_rect(x, 33, x + 1, 34, h + 1.1, M.STONE_BRICK, M.STONE_BRICK)
-            path.append((x, 31))
-        # level causeway turning north into the arena
-        w.set_rect(106, 24, 111, 33, ARENA_FLOOR, M.DARK_STONE, M.COBBLE)
-        w.set_rect(105, 24, 106, 28, ARENA_FLOOR + 1.1, M.STONE_BRICK, M.STONE_BRICK)
-        w.set_rect(111, 24, 112, 33, ARENA_FLOOR + 1.1, M.STONE_BRICK, M.STONE_BRICK)
-        w.set_rect(106, 33, 112, 34, ARENA_FLOOR + 1.1, M.STONE_BRICK, M.STONE_BRICK)
-        for y in range(32, 24, -1):
-            path.append((108, y))
-        path.append((int(cx), int(cy)))
-        self.paths["dragon_stairs"] = path
-        self.poi["arena_center"] = (cx, cy)
-        self.poi["arena_entrance"] = (108.5, 26.5)
-        self.poi["stairs_base"] = (87.5, 31.0)
-        self.poi["dragon_perch"] = (110.5, 5.5)
 
     def river(self):
         w = self.w
@@ -272,7 +173,7 @@ class _Builder:
                 w.set_cell(x1 - 1, y, WALL_H + 0.8, M.STONE_BRICK, M.STONE_BRICK)
         for (tx, ty) in ((x0 - 1, y0 - 1), (x1 - 5, y0 - 1), (x0 - 1, y1 - 5), (x1 - 5, y1 - 5)):
             w.set_rect(tx, ty, tx + 6, ty + 6, 10.0, M.CASTLE_WINDOW, M.STONE_BRICK)
-            _crenellate(w, tx, ty, tx + 6, ty + 6, 10.0)
+            crenellate(w, tx, ty, tx + 6, ty + 6, 10.0)
 
     def walls(self):
         w = self.w
@@ -294,21 +195,21 @@ class _Builder:
         w.shut[62:66, y1 - 2:y1] = M.DARK_STONE
         for gx in (58, 66):
             w.set_rect(gx, y1 - 3, gx + 4, y1 + 1, 9.0, M.CASTLE_WINDOW, M.STONE_BRICK)
-            _crenellate(w, gx, y1 - 3, gx + 4, y1 + 1, 9.0)
+            crenellate(w, gx, y1 - 3, gx + 4, y1 + 1, 9.0)
         # north gate (portcullis) east of the keep
         self.gate_cells = [(x, y) for x in range(84, 87) for y in range(y0, y0 + 2)]
         for (gx, gy) in self.gate_cells:
             w.set_cell(gx, gy, 6.0, M.IRON_BARS, M.STONE_BRICK)
         for gx in (81, 87):
             w.set_rect(gx, y0 - 1, gx + 3, y0 + 3, 8.5, M.CASTLE_WINDOW, M.STONE_BRICK)
-            _crenellate(w, gx, y0 - 1, gx + 3, y0 + 3, 8.5)
+            crenellate(w, gx, y0 - 1, gx + 3, y0 + 3, 8.5)
         # east gate, out of the new quarter
         w.carve(tx1 - 2, 70, tx1, 73, 0.0, 4.2, M.COBBLE, M.STONE_BRICK)
         w.inner[tx1 - 2:tx1, 69:74] = M.STONE_BRICK
         w.shut[tx1 - 2:tx1, 70:73] = M.DARK_STONE
         for gy in (67, 73):
             w.set_rect(tx1 - 3, gy, tx1 + 1, gy + 3, 9.0, M.CASTLE_WINDOW, M.STONE_BRICK)
-            _crenellate(w, tx1 - 3, gy, tx1 + 1, gy + 3, 9.0)
+            crenellate(w, tx1 - 3, gy, tx1 + 1, gy + 3, 9.0)
         self.poi["east_gate"] = (float(tx1 - 1), 71.5)
         self.poi["south_gate"] = (64.0, 99.0)
         self.poi["north_gate"] = (85.5, 41.0)
@@ -429,12 +330,12 @@ class _Builder:
         w = self.w
         # ---- the keep (north centre)
         w.set_rect(50, 42, 78, 55, 9.0, M.CASTLE_WINDOW, M.STONE_BRICK)
-        _crenellate(w, 50, 42, 78, 55, 9.0, 0.8)
+        crenellate(w, 50, 42, 78, 55, 9.0, 0.8)
         w.set_rect(58, 45, 70, 53, 15.0, M.CASTLE_WINDOW, M.STONE_BRICK)
-        _crenellate(w, 58, 45, 70, 53, 15.0, 0.9)
+        crenellate(w, 58, 45, 70, 53, 15.0, 0.9)
         for (tx, ty) in ((50, 42), (74, 42), (50, 51), (74, 51)):
             w.set_rect(tx, ty, tx + 4, ty + 4, 12.0, M.CASTLE_WINDOW, M.STONE_BRICK)
-            _crenellate(w, tx, ty, tx + 4, ty + 4, 12.0)
+            crenellate(w, tx, ty, tx + 4, ty + 4, 12.0)
         # the great hall: open doors, a carpet to the throne, pillars and banners
         hall = self.room("keep", (50, 42, 78, 55), (55, 46, 73, 54), [(x, 54) for x in range(62, 66)], (0, 1),
                          ceil=5.6, floor=0.3, door_h=3.6, stone=True, floor_mat=M.FLAGSTONE,
@@ -491,7 +392,7 @@ class _Builder:
         nave["treasure"] += [(38.5, 77.5), (43.5, 77.5)]
         nave["done"] = True
         w.set_rect(38, 59, 43, 64, 18.0, M.CHAPEL_STONE, M.ROOF_SLATE)
-        _crenellate(w, 38, 59, 43, 64, 18.0, 0.8, M.CHAPEL_STONE)
+        crenellate(w, 38, 59, 43, 64, 18.0, 0.8, M.CHAPEL_STONE)
         w.set_cell(40, 61, 18.0, M.CHAPEL_STONE, M.GOLD)          # the bell platform
         # buttress ledges spiralling up the bell tower (parkour climb)
         ledges = [(43, 63, 8.6), (43, 62, 10.2), (43, 61, 11.8), (43, 60, 13.4), (43, 59, 15.0),
@@ -1008,7 +909,7 @@ class _Builder:
         spawn = (64.0, 94.5, 0.0, -math.pi / 2)
         return Town(world=w, spawn=spawn, poi=self.poi, props=self.props, paths=self.paths,
                     houses=self.houses, gate_cells=self.gate_cells,
-                    tower_tops=getattr(self, "tower_tops", []),
+                    tower_tops=self.tower_tops,
                     corner_towers=getattr(self, "corner_towers", []), rooms=self.rooms)
 
 
@@ -1020,7 +921,7 @@ def build_eldmoor(seed: int = 1234) -> Town:
     b.buildings()
     b.new_quarter()
     b.roads_outside()
-    b.crags()
+    build_lair(b)
     b.river()
     b.countryside()
     b.vegetation()

@@ -244,3 +244,14 @@ def test_grounded_dragon_bites_a_player_standing_before_its_jaws():
     d.breath_cd = 99.0
     hits = [e for _ in range(120) for e in d.update(DT, w, p) if e[0] == "bite"]
     assert hits and hits[0][1]
+
+
+def test_a_wounded_sleeping_dragon_does_not_fly_into_a_rage():
+    """Loading a save with a badly hurt dragon must not announce the rage across the whole valley."""
+    w = World(80, 80)
+    d = Dragon(40.0, 32.0, 0.0, arena=ARENA)
+    d.hp = 200.0
+    p = Player(5.0, 5.0, 0.0)
+    assert not any(e[0] == "enrage" for _ in range(10) for e in d.update(1 / 30, w, p)) and not d.enraged
+    d.wake()
+    assert any(e[0] == "enrage" for e in d.update(1 / 30, w, p))

@@ -38,7 +38,8 @@ from .settings import Settings  # noqa: E402
 from .ui import hud, screens, weapon  # noqa: E402
 from .ui.dialogue_box import DialogueScene  # noqa: E402
 from .ui.theme import CREAM, GOLD, RED, font  # noqa: E402
-from .worldgen import ARENA_FLOOR, ARENA_R, build_eldmoor  # noqa: E402
+from .lair import ARENA_FLOOR, ARENA_R  # noqa: E402
+from .worldgen import MAP_VERSION, build_eldmoor, in_old_crags  # noqa: E402
 
 MOVE_CALLOUTS = {
     "vault": "VAULT", "mantle": "CLIMB", "wallrun": "WALL RUN", "walljump": "WALL JUMP",
@@ -57,7 +58,6 @@ EVENT_SOUNDS = {
 PICKUP_SIZE = {"coin": 0.42, "dragon_scale": 0.62, "page": 0.5, "kite": 1.0}
 PICKUP_SPARK = {"coin": (235, 235, 245), "dragon_scale": (255, 130, 50), "page": (250, 240, 200),
                 "kite": (250, 210, 70)}
-FIGHT_CHECKPOINT = (108.5, 31.5, ARENA_FLOOR, -math.pi / 2)
 SWORD_DAMAGE, DRAGONBANE_DAMAGE = 25.0, 50.0
 CELEBRATION_BARKS = ["Hail the Dragonslayer!", "Free ale at the Swan & Lantern tonight!", "You did it!",
                      "The Ash-Wing is dead!", "Three cheers for the hero of Eldmoor!", "Finn's writing you a song!"]
@@ -203,6 +203,8 @@ class Game:
                        "max_health": p.max_health, "stats": dict(p.stats)},
             "respawn": list(self.respawn_point),
             "gate_open": bool(self.town.gate_open),
+            "map": MAP_VERSION,
+            "dragon_hp": self.dragon.hp if self.dragon is not None else None,
             "time": self.time,
         }
 
@@ -215,7 +217,11 @@ class Game:
         try:
             st = GameState.from_dict(data.get("state", {}))
             pd = data.get("player", {})
+            old_map = data.get("map") != MAP_VERSION
             x, y = float(pd.get("x", self.player.x)), float(pd.get("y", self.player.y))
+            if old_map and in_old_crags(x, y):
+                x, y = self.town.poi["stairs_base"]
+                pd = {**pd, "z": 0.0}
             if not (0.5 < x < self.world.w - 0.5 and 0.5 < y < self.world.h - 0.5):
                 raise ValueError("player outside the map")
             self.state = st
@@ -232,10 +238,15 @@ class Game:
             rp = data.get("respawn")
             if isinstance(rp, list) and len(rp) == 4:
                 self.respawn_point = tuple(float(v) for v in rp)
+                if old_map and in_old_crags(*self.respawn_point[:2]):
+                    self.respawn_point = (*self.town.poi["stairs_base"], 0.0, 0.0)
             if data.get("gate_open"):
                 self.town.open_north_gate()
             self.time = float(data.get("time", 0.0))
             self.on_load()
+            hp = data.get("dragon_hp")
+            if isinstance(hp, (int, float)) and self.dragon.state != "dead":
+                self.dragon.hp = max(1.0, min(self.dragon.max_hp, float(hp)))
         except (TypeError, ValueError, AttributeError):
             self.add_toast("The save file was damaged - starting fresh.", RED, 5.0)
 
@@ -260,6 +271,12 @@ class Game:
             d.hp = 0.0
             d.state = "dead"
             d.death_reported = True
+
+    def _fight_checkpoint(self) -> tuple:
+        """Where to rise again during the fight: on the pass, just outside the crater."""
+        x, y = self.town.poi["fight_checkpoint"]
+        cx, cy = self.town.poi["arena_center"]
+        return x, y, self.world.height_at(x, y), math.atan2(cy - y, cx - x)
 
     def in_arena(self) -> bool:
         p = self.player
@@ -327,7 +344,7 @@ class Game:
         if (d.state == "dormant" and p.alive and st.quest_stage("main") >= 7 and not st.flag("dragon_slain")
                 and self.in_arena()):
             d.wake()
-            self.respawn_point = FIGHT_CHECKPOINT
+            self.respawn_point = self._fight_checkpoint()
             self.audio.play_music("boss")
             self.add_toast("Vyrmathax, the Ash-Wing!", RED, 4.0)
             self.add_toast("Man the ballistae on the towers to bring it down.", CREAM, 6.0)

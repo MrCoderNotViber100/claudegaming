@@ -49,6 +49,16 @@ class M(IntEnum):
     BLANKET = 42         # made bed: pillow end and quilt
     TABLETOP = 43
     CARVED_STONE = 44    # indoor wall of halls and the chapel
+    NEST = 45            # woven branches of the dragon's nest
+    WHEAT_SIDE = 46      # ripe stalks seen from the side
+    CROP_SIDE = 47       # green stalks seen from the side
+    BARLEY = 48
+    GREEN_CORN = 49      # a young crop
+    FLAX = 50            # blue-flowered field
+    CABBAGE = 51
+    FURROW = 52          # freshly ploughed
+    STUBBLE = 53         # a mown field
+    CHARRED = 54         # burnt timber wall
 
 
 # How many world units one vertical repeat of a material's wall texture spans.
@@ -67,11 +77,13 @@ _VSCALE = {
     M.BOOKSHELF: 2.2,
     M.CUPBOARD: 2.2,
     M.CARVED_STONE: 3.0,
+    M.CHARRED: 2.5,
 }
 VSCALE = [float(_VSCALE.get(m, 1.0)) for m in M]
 
 LIQUIDS = frozenset({M.WATER, M.LAVA})
 
 # Materials whose top surface is walkable "soft" ground (used for footstep sounds).
-SOFT_GROUND = frozenset({M.GRASS, M.DIRT, M.HAY, M.WHEAT, M.SAND, M.HEDGE, M.SNOW, M.THATCH})
+SOFT_GROUND = frozenset({M.GRASS, M.DIRT, M.HAY, M.WHEAT, M.SAND, M.HEDGE, M.SNOW, M.THATCH, M.NEST,
+                         M.BARLEY, M.GREEN_CORN, M.FLAX, M.CABBAGE, M.FURROW, M.STUBBLE})
 WOOD_GROUND = frozenset({M.PLANKS, M.CRATE, M.ROOF_RED, M.ROOF_SLATE, M.BARK})

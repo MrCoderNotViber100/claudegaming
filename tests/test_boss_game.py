@@ -121,3 +121,38 @@ def test_fire_breath_aimed_away_from_the_player_does_not_crash():
     for _ in range(10):
         g.step(1 / 30, InputState())
     assert len(g.particles) > 0
+
+
+def test_saves_from_the_old_crater_wake_up_at_the_foot_of_the_pass():
+    """The nest used to lie elsewhere; those spots are solid mountain now."""
+    g = _arena_game()
+    data = g.save_payload()
+    data.pop("map", None)                                      # what older versions wrote
+    data["player"].update(x=110.5, y=20.0, z=8.0)
+    data["respawn"] = [108.5, 31.5, 8.0, -math.pi / 2]
+    g2 = Game(headless=True, quality="low")
+    g2.start_new_game()
+    g2.apply_save(data)
+    foot = g2.town.poi["stairs_base"]
+    for (x, y, z) in ((g2.player.x, g2.player.y, g2.player.z), g2.respawn_point[:3]):
+        assert math.hypot(x - foot[0], y - foot[1]) < 3.0 and z < 0.6
+    # a new save made in the new crater is left alone
+    cx, cy = g.town.poi["arena_center"]
+    g.player.respawn(cx, cy, g.world.height_at(cx, cy), 0.0)
+    g2.apply_save(g.save_payload())
+    assert math.hypot(g2.player.x - cx, g2.player.y - cy) < 0.5
+
+
+def test_the_dragons_wounds_survive_saving_and_loading():
+    g = _arena_game()
+    cx, cy = g.town.poi["arena_center"]
+    g.player.respawn(cx, cy + 4.0, g.world.height_at(cx, cy + 4.0), -math.pi / 2)
+    g.step(1 / 30, InputState())
+    g.dragon.take_damage(300.0, "bolt")
+    data = g.save_payload()
+    g2 = Game(headless=True, quality="low")
+    g2.start_new_game()
+    g2.apply_save(data)
+    assert g2.dragon.hp == g.dragon.hp == 700.0 and g2.dragon.state == "dormant"
+    g2.apply_save({**data, "dragon_hp": "nonsense"})
+    assert g2.dragon.hp == g2.dragon.max_hp                    # a damaged value never breaks the fight

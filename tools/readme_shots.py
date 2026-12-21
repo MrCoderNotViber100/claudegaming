@@ -17,7 +17,7 @@ import pygame  # noqa: E402
 from dragonspire.game import Game  # noqa: E402
 from dragonspire.player import InputState  # noqa: E402
 from dragonspire.ui import screens  # noqa: E402
-from dragonspire.worldgen import ARENA_FLOOR  # noqa: E402
+from dragonspire.lair import ARENA_FLOOR  # noqa: E402
 
 DT = 1 / 30
 

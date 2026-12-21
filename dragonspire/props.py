@@ -210,6 +210,84 @@ def draw_cart() -> pygame.Surface:
     return s
 
 
+def draw_bones(seed: int = 0) -> pygame.Surface:
+    rng = random.Random(seed)
+    s = _surf(56, 24)
+    pale, dark = (214, 204, 178), (150, 138, 112)
+    if seed == 0:                                    # a rib cage
+        for k in range(6):
+            x = 9 + k * 7
+            pygame.draw.arc(s, dark, (x - 6, 3 + abs(k - 2), 16, 34), 0.4, 2.7, 3)
+            pygame.draw.arc(s, pale, (x - 7, 2 + abs(k - 2), 16, 34), 0.4, 2.7, 2)
+        pygame.draw.line(s, pale, (4, 20), (50, 21), 3)
+    else:
+        for _ in range(7):
+            x, y = rng.randint(6, 34), rng.randint(12, 20)
+            dx, dy = rng.randint(8, 16), rng.randint(-6, 3)
+            pygame.draw.line(s, dark, (x, y + 1), (x + dx, y + dy + 1), 4)
+            pygame.draw.line(s, pale, (x, y), (x + dx, y + dy), 3)
+            for (ex, ey) in ((x, y), (x + dx, y + dy)):
+                pygame.draw.circle(s, pale, (ex, ey - 1), 2)
+                pygame.draw.circle(s, pale, (ex, ey + 2), 2)
+    return s
+
+
+def draw_skull(seed: int = 0) -> pygame.Surface:
+    """An ox skull, horns and all."""
+    s = _surf(44, 34)
+    pale, dark = (222, 212, 188), (92, 80, 64)
+    for side in (-1, 1):
+        pygame.draw.lines(s, (170, 156, 128), False, [(22 + side * 7, 9), (22 + side * 15, 7), (22 + side * 19, 1)], 4)
+    pygame.draw.polygon(s, pale, [(12, 7), (32, 7), (30, 18), (27, 31), (17, 31), (14, 18)])
+    pygame.draw.polygon(s, (240, 232, 212), [(15, 8), (22, 8), (20, 29), (17, 29), (15, 18)])
+    for x in (17, 27):
+        pygame.draw.ellipse(s, dark, (x - 3, 12, 6, 7))
+    pygame.draw.line(s, dark, (20, 27), (20, 30), 2)
+    pygame.draw.line(s, dark, (24, 27), (24, 30), 2)
+    return s
+
+
+def draw_dragon_egg(seed: int = 0) -> pygame.Surface:
+    rng = random.Random(40 + seed)
+    s = _surf(46, 60)
+    base = [(150, 44, 34), (96, 40, 52), (170, 92, 40)][seed % 3]
+    for k in range(18):
+        t = k / 17
+        c = _lerp(tuple(int(v * 0.45) for v in base), tuple(min(255, int(v * 1.35)) for v in base), t)
+        w, h = 44 * (1 - t * 0.8), 58 * (1 - t * 0.8)
+        pygame.draw.ellipse(s, c, (23 - w / 2 - t * 5, 31 - h / 2 - t * 8, w, h))
+    for row in range(9):                             # scales
+        for col in range(7):
+            x = 4 + col * 7 + (row % 2) * 3
+            y = 6 + row * 6
+            if 0 <= x < 46 and s.get_at((min(45, x), y)).a:
+                pygame.draw.arc(s, tuple(int(v * 0.5) for v in base), (x - 4, y - 3, 8, 7), math.pi, 2 * math.pi, 1)
+    for _ in range(5):
+        pygame.draw.circle(s, (255, 190, 110), (rng.randint(12, 26), rng.randint(12, 30)), 1)
+    return s
+
+
+def draw_charred_tree(seed: int = 0) -> pygame.Surface:
+    rng = random.Random(70 + seed)
+    s = _surf(64, 96)
+
+    def limb(x, y, a, n, w):
+        if n < 7 or w < 1:
+            return
+        x2, y2 = x + math.cos(a) * n, y + math.sin(a) * n
+        pygame.draw.line(s, (34, 28, 26), (x, y), (x2, y2), int(w))
+        pygame.draw.line(s, (66, 56, 50), (x - w * 0.2, y), (x2 - w * 0.2, y2), max(1, int(w * 0.35)))
+        for _ in range(2 if w > 3 else 1 + (rng.random() < 0.5)):
+            limb(x2, y2, a + rng.uniform(-0.75, 0.75), n * rng.uniform(0.6, 0.82), w * 0.62)
+
+    limb(32, 96, -math.pi / 2 + rng.uniform(-0.1, 0.1), 32, 8)
+    for _ in range(6):
+        x, y = rng.randint(24, 40), rng.randint(40, 94)
+        if s.get_at((x, y)).a:
+            s.set_at((x, y), (230, 100, 40, 255))
+    return s
+
+
 def build_prop_images() -> dict:
     """kind -> list of SpriteImage variants."""
     out = {
@@ -228,5 +306,9 @@ def build_prop_images() -> dict:
         "scarecrow": [SpriteImage.from_surface(draw_scarecrow())],
         "sign": [SpriteImage.from_surface(draw_sign())],
         "cart": [SpriteImage.from_surface(draw_cart())],
+        "bones": [SpriteImage.from_surface(draw_bones(i)) for i in range(3)],
+        "skull": [SpriteImage.from_surface(draw_skull())],
+        "dragon_egg": [SpriteImage.from_surface(draw_dragon_egg(i)) for i in range(3)],
+        "charred_tree": [SpriteImage.from_surface(draw_charred_tree(i)) for i in range(3)],
     }
     return out

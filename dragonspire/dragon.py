@@ -16,6 +16,7 @@ from .dragon_anim import tilt
 MAX_HP = 1000.0
 ENRAGE_AT = 0.35
 ORBIT_ALT = 12.0              # above the arena floor
+ORBIT_MAX = 15.0              # it circles no wider than this, in reach of the ballistae
 BREATH_RANGE = 11.5
 BREATH_HALF_ANGLE = math.radians(26)
 STUN_BREAK = 200.0        # damage a stun window absorbs before the dragon throws the player off
@@ -54,9 +55,10 @@ def _angle_diff(a: float, b: float) -> float:
 class Dragon:
     title = "Vyrmathax, the Ash-Wing"
 
-    def __init__(self, x: float, y: float, z: float = 0.0, arena=(110.5, 16.5, 8.0, 11.0), seed: int = 0):
+    def __init__(self, x: float, y: float, z: float = 0.0, arena=(170.5, 31.5, 8.0, 19.0), seed: int = 0):
         self.home = (float(x), float(y), float(z))
         self.cx, self.cy, self.floor, self.radius = (float(v) for v in arena)
+        self.orbit_r = min(self.radius + 2.5, ORBIT_MAX)
         self.rng = random.Random(seed)
         self.hp = MAX_HP
         self.max_hp = MAX_HP
@@ -270,7 +272,7 @@ class Dragon:
                 self.death_reported = True
                 self._set("dead")
                 ev.append(("dead",))
-        if not self.enraged and 0 < self.hp <= ENRAGE_AT * self.max_hp:
+        if not self.enraged and self.state != "dormant" and 0 < self.hp <= ENRAGE_AT * self.max_hp:
             self.enraged = True
             ev.append(("enrage",))
         # the fight is called off when the player runs far away
@@ -343,7 +345,7 @@ class Dragon:
 
     def _fly(self, dt: float, world, player, ev: list) -> None:
         spd = self._speed()
-        R = self.radius + 2.5
+        R = self.orbit_r
         self.orbit += spd / R * dt * self.orbit_dir
         tx = self.cx + R * math.cos(self.orbit)
         ty = self.cy + R * math.sin(self.orbit)
@@ -403,7 +405,7 @@ class Dragon:
         ex, ey = ax + ux * 8.0, ay + uy * 8.0
         # keep the climb-out inside the crater so it never flies into the cliffs
         er = math.hypot(ex - self.cx, ey - self.cy)
-        lim = self.radius + 2.0
+        lim = self.orbit_r - 0.5
         if er > lim:
             ex = self.cx + (ex - self.cx) * lim / er
             ey = self.cy + (ey - self.cy) * lim / er
