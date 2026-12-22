@@ -352,6 +352,25 @@ class MapScene(Scene):
         w, h = round(world.w * k), round(world.h * k)
         return pygame.Rect(38, (H - h) // 2, w, h)
 
+    def label_spots(self, surf) -> list:
+        """[(label, rect)]: each beside its place, moved just far enough not to cover another."""
+        g, box, fnt = self.game, self.map_box(surf), font(16, bold=True)
+        k = box.w / g.world.w
+        steps = sorted(((dx, dy) for dx in range(-60, 61, 6) for dy in range(-36, 37, 3)),
+                       key=lambda s: math.hypot(*s))
+        spots: list = []
+        for label, poi, dy in MAP_LABELS:
+            if poi not in g.town.poi:
+                continue
+            x, y = g.town.poi[poi][:2]
+            home = pygame.Rect((0, 0), fnt.size(label))
+            home.center = int(box.x + x * k), int(box.y + (y + dy) * k)
+            home.clamp_ip(box)
+            taken = [r for _, r in spots]
+            free = (r for r in (home.move(s) for s in steps) if box.contains(r) and r.collidelist(taken) < 0)
+            spots.append((label, next(free, home)))
+        return spots
+
     def draw(self, surf) -> None:
         W, H = surf.get_size()
         g = self.game
@@ -366,11 +385,8 @@ class MapScene(Scene):
         def P(x, y):
             return int(box.x + x * k), int(box.y + y * k)
 
-        for label, poi, dy in MAP_LABELS:
-            if poi in g.town.poi:
-                x, y = g.town.poi[poi][:2]
-                text(surf, label, font(16, bold=True), (60, 30, 14), P(x, y + dy), anchor="center",
-                     shadow=(230, 214, 180))
+        for label, r in self.label_spots(surf):
+            text(surf, label, font(16, bold=True), (60, 30, 14), r.topleft, shadow=(230, 214, 180))
         hover = None
         mpos = pygame.mouse.get_pos()
         for npc in g.npcs:

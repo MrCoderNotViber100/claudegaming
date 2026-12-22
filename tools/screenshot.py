@@ -23,8 +23,10 @@ VIEWS = {
     "05_keep": (64.0, 66.0, None, -math.pi / 2, 0.22),
     "06_outside": (64.0, 104.0, None, -math.pi / 2, 0.05),
     "07_forest": (34.0, 70.0, None, math.pi, 0.0),
-    "08_arena": (108.5, 27.0, 9.6, -math.pi / 2, 0.05),
+    "08_arena": (170.5, 44.5, 14.0, -math.pi / 2, -0.12),
     "09_wall_walk": (40.0, 97.0, 6.5, -0.6, -0.1),
+    "10_village": (87.0, 136.0, None, 2.6, 0.04),
+    "11_farmland": (36.0, 150.5, 4.5, -2.3, -0.05),
 }
 
 
@@ -34,6 +36,7 @@ def main():
     os.makedirs(out, exist_ok=True)
     g = Game(headless=True, quality=quality)
     g.start_new_game()
+    g.scenes = []
     hook = getattr(g, "screenshot_setup", None)
     for name, (x, y, z, yaw, pitch) in VIEWS.items():
         p = g.player

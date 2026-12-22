@@ -139,3 +139,21 @@ def test_victory_record_fits_in_two_short_lines():
                  "Vaults 2", "Rolls 1", "Falls 2"):
         assert part in joined
     assert all(len(line) <= 64 for line in lines)
+
+
+def test_map_labels_never_cover_each_other(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAGONSPIRE_HOME", str(tmp_path))
+    from dragonspire.game import Game
+    from dragonspire.ui import screens
+    g = Game(headless=True, quality="low")
+    g.start_new_game()
+    sc, surf = screens.MapScene(g), pygame.Surface((1280, 720))
+    box, spots = sc.map_box(surf), sc.label_spots(surf)
+    assert len(spots) == len(screens.MAP_LABELS)
+    for i, (label, r) in enumerate(spots):
+        assert box.contains(r), label
+        assert [other for other, q in spots[i + 1:] if r.colliderect(q)] == [], label
+    for (label, r), (_, poi, dy) in zip(spots, screens.MAP_LABELS):
+        x, y = g.town.poi[poi][:2]
+        k = box.w / g.world.w
+        assert math.hypot(r.centerx - box.x - x * k, r.centery - box.y - (y + dy) * k) < 40, label

@@ -2,9 +2,10 @@
 
 A medieval first-person **parkour simulator** written in Python with **pygame**. A custom
 **ray-casting engine** (a numpy-vectorized heightmap raycaster) renders it in 3D.
-Run across the rooftops of a walled medieval town and talk to its people. Climb towers,
-chase collectibles and race Master Wren's time trial. In the end you climb the Dragonspire
-and slay **Vyrmathax, the Ash-Wing**.
+The dragon **Vyrmathax, the Ash-Wing**, burns the village below the walls of Eldmoor, and you
+arrive the morning after. Run across the rooftops of the town and talk to its people. Climb
+towers, chase collectibles and race Master Wren's time trial. In the end you climb the
+Dragonspire and slay the dragon.
 
 Everything you see and hear is generated in code: textures, sprites, the dragon, the
 music and the sound effects. There are no asset files.
@@ -36,11 +37,12 @@ named by `$DRAGONSPIRE_HOME`).
 | Q | drink a restorative |
 | J / M / I (Tab) | quest log / map / inventory |
 | Esc | pause menu (settings, controls, save, quit) |
+| Space / Enter / Esc / click | skip a cutscene |
 | F3 / F11 | FPS counter / fullscreen |
 
 ## What's in it
 
-**A 3D world from a heightmap.** Every cell of the 176 × 128 m map has a height, a wall
+**A 3D world from a heightmap.** Every cell of the 232 × 180 m map has a height, a wall
 material and a roof material, and cells can be hollow, with a floor and a ceiling. From that
 the raycaster draws streets, houses you can walk into, tall towers, city walls and the
 mountains behind them, in true perspective however far you look up or down. It adds sun shadows, fog, a sky with clouds,
@@ -52,14 +54,24 @@ quality in Settings.
 **Parkour.** Sprint, jump, climb ledges, vault low walls, wall-run, wall-jump and
 wall-kick, slide and roll. Stamina limits sprinting, and long falls hurt unless you roll.
 
-**Open doors.** Every building in town can be entered: about forty houses with hearths, beds
-and tables, the keep's great hall, the chapel, the tavern, the forge, the library, the inn and
+**Open doors.** Every house can be entered, in the town and in the village: about seventy, with hearths,
+beds and tables, and also the keep's great hall, the chapel, the tavern, the forge, the library, the inn and
 the bakery. There are coins to find indoors too.
 
 ![Inside the tavern](docs/screenshots/08_tavern.png)
 
-**People to talk to.** More than twenty townsfolk walk their routes and stop to talk. They have
-branching dialogue with portraits and they remember what you did. Mirela the travelling
+**Cutscenes.** A new game opens with the harvest, a maypole dance and then the dragon, which
+sets the village alight and sends everyone running. When you have killed it, you draw
+Dragonbane out of its skull and come home to a village that has turned out to thank you. Both are
+played by the game's own engine, in the same world you walk in, and both can be skipped.
+
+![The attack](docs/screenshots/12_opening.png)
+![The road out of the village](docs/screenshots/13_flight.png)
+
+**People to talk to.** Fifty townsfolk and villagers go about their day and stop to talk. They
+reap with scythes, hoe, sow, hammer, sweep, fish, chop wood, carry sacks, feed hens, dance and
+sleep on benches, each with their own movements. They have branching dialogue with portraits and
+they remember what you did. Mirela the travelling
 merchant runs a shop. Lord Aldric, Bram the smith, Sister Maeve, Captain Hilde, Greta at
 the tavern, Finn the bard, Pip and the rest all have something to say.
 
@@ -73,10 +85,19 @@ minimap, toasts and parkour call-outs.
 ![Map](docs/screenshots/04_map.png)
 ![The new quarter](docs/screenshots/09_new_quarter.png)
 
+**Lower Eldmoor and its farmland.** South of the river lies a village around a green, with a
+maypole, a well, a duck pond and an alehouse. Around it and around the town spread twenty-eight
+fields: standing wheat and barley you can wade through, half-cut harvest, cabbages, turned
+earth, pasture and an orchard, with farmsteads, a tithe barn and two turning windmills. Cows,
+sheep, pigs, hens and ducks graze and wander.
+
+![Farmland](docs/screenshots/10_farmland.png)
+![The village green](docs/screenshots/11_village_green.png)
+
 **Eldmoor, a medieval town.** Two walled quarters are joined by arches through the old east
 wall. The town has a keep, a fountain court, a library, a market, a chapel with a bell tower,
-a forge, a tavern, a guild yard, a river, a windmill, farms, a stone circle and
-watchtowers. It has five quest lines:
+a forge, a tavern and a guild yard, with a river, a stone circle and watchtowers outside the
+walls. It has five quest lines:
 
 - **The Ash-Wing** (main quest): prove yourself on the rooftops and find three dragon
   scales on the town's high places. Bram forges *Dragonbane* from them, and then you
@@ -94,13 +115,14 @@ footsteps, wind that rises with your height, birdsong and bells.
 
 **The dragon.** Vyrmathax is a small 3D model, posed and drawn afresh for every frame: it
 breathes in its sleep, beats its wings, banks into turns, rears back before it bites and
-collapses when it is shot down. It sleeps on its spire above a ruined arena until you walk in.
-Then it takes to the air and circles the arena, hurling fireballs and diving to breathe
-fire. Man the **ballistae** on the four towers to shoot it down. While it lies stunned,
+collapses when it is shot down. It sleeps in its nest of bones and gold, in a crater 38 m
+across at the end of the Ashen Pass, until you walk in. Then it takes to the air and circles, hurling fireballs and diving to breathe
+fire. Man the **ballistae** on the five towers to shoot it down. While it lies stunned,
 run in and strike its **head** with your sword (double damage). Hit it hard enough and it
 throws you off and fights on the ground, with bites, tail sweeps and fire breath. Below
-35% health it becomes enraged and the lava rises. Kill it to free Eldmoor. Then the town
-celebrates and the credits roll.
+35% health it becomes enraged and the lava rises. Kill it to free Eldmoor. 
+![Drawing the sword](docs/screenshots/14_sword.png)
+![A grateful village](docs/screenshots/15_grateful_village.png)
 
 ![Dragon in flight](docs/screenshots/06_dragon_ballista.png)
 ![Fire breath](docs/screenshots/07_dragon_breath.png)
@@ -115,8 +137,11 @@ wounds.
 |--------|--------------|
 | `dragonspire/renderer.py` | the numpy heightmap raycaster: terrain, sprites, decals, particles |
 | `dragonspire/world.py`, `worldgen.py` | the height/material map and the town of Eldmoor |
+| `dragonspire/farmland.py`, `landscape.py`, `lair.py` | the village and fields, scenery shared by all, the dragon's nest |
 | `dragonspire/player.py` | first-person physics and every parkour move |
 | `dragonspire/npc.py`, `dialogue.py`, `story.py` | townsfolk, the dialogue engine and all the dialogue |
+| `dragonspire/npc_anim.py`, `animals.py` | how people move at work and play; the livestock |
+| `dragonspire/cutscene.py`, `cutscenes.py` | the stage, actors and camera; the opening and the ending |
 | `dragonspire/state.py`, `quests.py`, `challenges.py` | game state, quests, collectibles, the Rooftop Run |
 | `dragonspire/dragon.py`, `combat.py` | the dragon's behaviour, projectiles, ballistae, sword |
 | `dragonspire/dragon_anim.py` | how the dragon moves: key poses and procedural motion |

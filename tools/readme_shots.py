@@ -1,6 +1,7 @@
 """Render the screenshots used by the README (headless).
 
-Usage: python tools/readme_shots.py [OUTDIR]   (default: docs/screenshots)
+Usage: python tools/readme_shots.py [OUTDIR] [SHOT ...]
+       (default: every shot, into docs/screenshots; a shot is a function's name, such as boss)
 """
 
 import math
@@ -14,6 +15,7 @@ sys.path.insert(0, ROOT)
 
 import pygame  # noqa: E402
 
+from dragonspire import cutscenes  # noqa: E402
 from dragonspire.game import Game  # noqa: E402
 from dragonspire.player import InputState  # noqa: E402
 from dragonspire.ui import screens  # noqa: E402
@@ -157,11 +159,56 @@ def new_quarter(out):
     save(g, out, "09_new_quarter")
 
 
+def farmland(out):
+    g = fresh()
+    for _ in range(30 * 8):
+        g.step(DT, InputState())
+    place(g, 36.0, 150.5, -2.3, -0.05, 4.5)
+    g.toasts = []
+    save(g, out, "10_farmland")
+
+
+def village(out):
+    g = fresh()
+    place(g, 87.0, 136.0, 2.6, 0.04)
+    for _ in range(30 * 8):
+        g.step(DT, InputState())
+    g.toasts = []
+    save(g, out, "11_village_green")
+
+
+def film(out, scene, moments):
+    """Stills from a cutscene: {shot number: (share of the shot, file name)}"""
+    g = fresh()
+    sc = scene(g, lambda: None)
+    g.push_scene(sc)
+    left = dict(moments)
+    while left and not sc.closed:
+        share, still = left.get(sc.index, (2.0, None))
+        if sc.t >= share * sc.shot.seconds:
+            save(g, out, still)
+            del left[sc.index]
+        sc.update(DT)
+
+
+def opening(out):
+    film(out, cutscenes.opening, {3: (0.62, "12_opening"), 4: (0.5, "13_flight")})
+
+
+def ending(out):
+    film(out, cutscenes.ending, {1: (0.8, "14_sword"), 4: (0.6, "15_grateful_village")})
+
+
+SHOTS = (title, rooftops, dialogue, town_map, rooftop_run, boss, indoors, new_quarter, farmland, village, opening, ending)
+
+
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "docs", "screenshots")
     os.makedirs(out, exist_ok=True)
-    for shot in (title, rooftops, dialogue, town_map, rooftop_run, boss, indoors, new_quarter):
-        shot(out)
+    wanted = sys.argv[2:]
+    for shot in SHOTS:
+        if not wanted or shot.__name__ in wanted:
+            shot(out)
 
 
 if __name__ == "__main__":
