@@ -288,6 +288,100 @@ def draw_charred_tree(seed: int = 0) -> pygame.Surface:
     return s
 
 
+def draw_maypole() -> pygame.Surface:
+    s = _surf(120, 168)
+    pygame.draw.line(s, (120, 88, 56), (60, 167), (60, 14), 5)
+    pygame.draw.line(s, (168, 130, 86), (59, 167), (59, 14), 2)
+    for k in range(11):                              # painted bands
+        pygame.draw.line(s, (198, 60, 52), (58, 30 + k * 12), (62, 25 + k * 12), 3)
+    colours = [(214, 70, 60), (240, 206, 92), (88, 136, 206), (240, 236, 224), (110, 170, 86), (176, 96, 186)]
+    for k, c in enumerate(colours):                  # ribbons hanging in swags
+        side = (k - 2.5) / 2.5
+        pts = [(60 + side * 54 * t ** 0.8, 20 + 116 * t + 14 * math.sin(t * math.pi)) for t in (i / 12 for i in range(13))]
+        pygame.draw.lines(s, tuple(int(v * 0.7) for v in c), False, [(x + 1, y + 1) for x, y in pts], 2)
+        pygame.draw.lines(s, c, False, pts, 2)
+    pygame.draw.ellipse(s, (58, 104, 46), (42, 12, 36, 13), 5)
+    for k in range(9):
+        a = k / 9 * 2 * math.pi
+        pygame.draw.circle(s, colours[k % 6], (int(60 + 16 * math.cos(a)), int(18 + 5 * math.sin(a))), 2)
+    pygame.draw.circle(s, (236, 196, 84), (60, 8), 5)
+    pygame.draw.circle(s, (255, 236, 160), (58, 6), 2)
+    return s
+
+
+def draw_apple_tree(seed: int = 0) -> pygame.Surface:
+    rng = random.Random(200 + seed)
+    s = _surf(88, 92)
+    pygame.draw.polygon(s, (92, 70, 50), [(39, 92), (50, 92), (47, 50), (41, 50)])
+    pygame.draw.line(s, (92, 70, 50), (43, 62), (24, 42), 4)
+    pygame.draw.line(s, (92, 70, 50), (45, 60), (64, 40), 4)
+    blobs = [(44 + rng.gauss(0, 15), 32 + rng.gauss(0, 8), rng.randint(9, 14)) for _ in range(20)]
+    for c, dx, dy, k in (((46, 88, 36), 0, 0, 1.0), ((76, 124, 50), -2, -2, 0.8), ((116, 160, 72), -4, -4, 0.4)):
+        for (x, y, r) in blobs:
+            pygame.draw.circle(s, c, (int(x + dx), int(y + dy)), int(r * k))
+    for _ in range(26):
+        x, y = int(44 + rng.gauss(0, 15)), int(34 + rng.gauss(0, 9))
+        if 0 <= x < 88 and 0 <= y < 92 and s.get_at((x, y)).a:
+            pygame.draw.circle(s, (150, 30, 28), (x, y), 2)
+            s.set_at((x - 1, y - 1), (240, 120, 90, 255))
+    return s
+
+
+def draw_beehive() -> pygame.Surface:
+    """A straw skep on a little bench."""
+    s = _surf(40, 44)
+    for x in (8, 28):
+        pygame.draw.rect(s, (86, 62, 40), (x, 32, 4, 12))
+    pygame.draw.rect(s, (122, 90, 58), (3, 29, 34, 5))
+    for k in range(7):
+        w = 28 * math.sqrt(max(0.08, 1 - ((6 - k) / 7) ** 2.0))
+        pygame.draw.ellipse(s, (150, 112, 52), (20 - w / 2, 3 + k * 4, w, 7))
+        pygame.draw.ellipse(s, (212, 172, 92), (20 - w / 2, 2 + k * 4, w, 6))
+    pygame.draw.ellipse(s, (44, 30, 20), (16, 24, 8, 5))
+    for (x, y) in ((7, 10), (33, 15), (28, 5), (4, 20)):
+        s.set_at((x, y), (40, 30, 16, 255))
+        s.set_at((x + 1, y), (236, 190, 60, 255))
+    return s
+
+
+def draw_sheaf(seed: int = 0) -> pygame.Surface:
+    """Corn stooked in the field to dry."""
+    rng = random.Random(300 + seed)
+    s = _surf(44, 52)
+    for _ in range(80):
+        foot, top = rng.uniform(4, 40), rng.uniform(6, 38)
+        c = _lerp((166, 124, 52), (240, 208, 118), rng.random())
+        x2, y2 = 22 + (top - 22) * 0.95, rng.uniform(3, 12)
+        pygame.draw.lines(s, c, False, [(foot, 51), (22 + (foot - 22) * 0.35, 26), (x2, y2)], 1)
+        pygame.draw.circle(s, _lerp(c, (250, 224, 140), 0.5), (int(x2), int(y2)), 1)
+    pygame.draw.line(s, (120, 80, 36), (14, 27), (30, 26), 3)
+    return s
+
+
+def draw_trough() -> pygame.Surface:
+    s = _surf(60, 28)
+    pygame.draw.polygon(s, (104, 76, 50), [(2, 8), (58, 8), (53, 24), (7, 24)])
+    pygame.draw.polygon(s, (140, 106, 70), [(2, 8), (58, 8), (57, 12), (3, 12)])
+    pygame.draw.ellipse(s, (70, 112, 150), (5, 5, 50, 7))
+    pygame.draw.ellipse(s, (150, 190, 214), (12, 6, 18, 3))
+    for x in (10, 46):
+        pygame.draw.rect(s, (74, 54, 36), (x, 22, 5, 6))
+    return s
+
+
+def draw_wheelbarrow() -> pygame.Surface:
+    s = _surf(64, 34)
+    pygame.draw.line(s, (92, 66, 42), (2, 14), (52, 22), 4)
+    pygame.draw.polygon(s, (134, 98, 62), [(16, 6), (50, 6), (45, 22), (22, 20)])
+    for x in (24, 33, 42):
+        pygame.draw.line(s, (96, 70, 44), (x, 7), (x, 20), 1)
+    pygame.draw.ellipse(s, (204, 170, 90), (18, 0, 30, 12))
+    pygame.draw.circle(s, (70, 50, 34), (54, 25), 9, 3)
+    pygame.draw.circle(s, (70, 50, 34), (54, 25), 2)
+    pygame.draw.line(s, (92, 66, 42), (20, 18), (17, 33), 3)
+    return s
+
+
 def build_prop_images() -> dict:
     """kind -> list of SpriteImage variants."""
     out = {
@@ -306,6 +400,12 @@ def build_prop_images() -> dict:
         "scarecrow": [SpriteImage.from_surface(draw_scarecrow())],
         "sign": [SpriteImage.from_surface(draw_sign())],
         "cart": [SpriteImage.from_surface(draw_cart())],
+        "maypole": [SpriteImage.from_surface(draw_maypole())],
+        "apple_tree": [SpriteImage.from_surface(draw_apple_tree(i)) for i in range(3)],
+        "beehive": [SpriteImage.from_surface(draw_beehive())],
+        "sheaf": [SpriteImage.from_surface(draw_sheaf(i)) for i in range(3)],
+        "trough": [SpriteImage.from_surface(draw_trough())],
+        "wheelbarrow": [SpriteImage.from_surface(draw_wheelbarrow())],
         "bones": [SpriteImage.from_surface(draw_bones(i)) for i in range(3)],
         "skull": [SpriteImage.from_surface(draw_skull())],
         "dragon_egg": [SpriteImage.from_surface(draw_dragon_egg(i)) for i in range(3)],

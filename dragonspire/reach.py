@@ -16,7 +16,7 @@ from .materials import M
 
 
 def reachable(world, start, max_rise: float = 3.0, max_drop: float = 6.5, jump: int = 4) -> np.ndarray:
-    h = world.heights
+    h = world.heights - world.crop
     W, H = world.w, world.h
     lava = world.top == int(M.LAVA)
     seen = np.zeros((W, H), bool)

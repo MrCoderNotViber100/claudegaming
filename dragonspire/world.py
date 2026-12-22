@@ -3,7 +3,8 @@
 Arrays are indexed ``[x, y]``.  Every cell is a solid column from -infinity up to
 ``heights[x, y]``.  Cells can also be *hollow*: they then have a gap between
 ``floor[x, y]`` and ``ceil[x, y]`` (a room, a doorway, a window) underneath the solid
-roof that reaches up to ``heights``.  Queries without a ``z`` treat hollow cells as
+roof that reaches up to ``heights``.  A cell may carry a standing ``crop``: ``heights``
+includes it (so it is drawn and casts a shadow) but people wade through it.  Queries without a ``z`` treat hollow cells as
 solid, so rooftops work the same whether or not there is a room below.  Round props
 (trees, wells, the dragon) are registered as vertical cylinder colliders.
 """
@@ -35,6 +36,7 @@ class World:
         self.heights = np.zeros((w, h), np.float32)
         self.face = np.full((w, h), int(M.STONE_BRICK), np.uint8)
         self.top = np.full((w, h), int(M.GRASS), np.uint8)
+        self.crop = np.zeros((w, h), np.float32)     # how much of ``heights`` is a standing crop
         # hollow cells: rooms, doorways and windows under a roof
         self.hollow = np.zeros((w, h), bool)
         self.floor = np.zeros((w, h), np.float32)
@@ -59,6 +61,7 @@ class World:
         if x0 >= x1 or y0 >= y1:
             return
         self.heights[x0:x1, y0:y1] = height
+        self.crop[x0:x1, y0:y1] = 0.0
         self.hollow[x0:x1, y0:y1] = False
         if face is not None:
             self.face[x0:x1, y0:y1] = int(face)
@@ -69,6 +72,15 @@ class World:
     def set_cell(self, x: int, y: int, height: float, face: int | None = None,
                  top: int | None = None) -> None:
         self.set_rect(x, y, x + 1, y + 1, height, face, top)
+
+    def plant(self, x0: int, y0: int, x1: int, y1: int, crop: float, face: int, top: int) -> None:
+        """Grow a crop on cells [x0, x1) x [y0, y1), whatever the lie of the land."""
+        area = (slice(max(0, int(x0)), min(self.w, int(x1))), slice(max(0, int(y0)), min(self.h, int(y1))))
+        self.heights[area] += crop - self.crop[area]
+        self.crop[area] = crop
+        self.face[area] = int(face)
+        self.top[area] = int(top)
+        self.version += 1
 
     def carve(self, x0: int, y0: int, x1: int, y1: int, floor: float, ceil: float,
               floor_mat: int | None = None, ceil_mat: int | None = None) -> None:
@@ -134,8 +146,9 @@ class World:
         return 0 <= cx < self.w and 0 <= cy < self.h
 
     def cell_height(self, cx: int, cy: int) -> float:
+        """Height of the ground, roof or wall top of a cell (a standing crop does not count)."""
         if 0 <= cx < self.w and 0 <= cy < self.h:
-            return float(self.heights[cx, cy])
+            return float(self.heights[cx, cy] - self.crop[cx, cy])
         return BORDER_HEIGHT
 
     def height_at(self, x: float, y: float) -> float:

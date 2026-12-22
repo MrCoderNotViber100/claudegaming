@@ -1,14 +1,15 @@
-"""Builds the walled town of Eldmoor, its countryside and the Dragonspire crags.
+"""Builds the walled town of Eldmoor, its farmland and the way to the Dragonspire.
 
-Map overview (176 x 128 cells, x = east, y = south)::
+Map overview (232 x 180 cells, x = east, y = south)::
 
       mountains all around the edge
-      NW pine forest            the Dragonspire crags + the dragon's arena (110, 16)
-      west     | OLD TOWN x34..94, y40..100  | NEW QUARTER x94..138       | east meadow +
-      forest   |  keep (north), chapel (west)|  fountain court (centre)   | ruined watchtower
-               |  market square (centre)     |  library, inn, bakery      | (outside the
-               |  freerunner guild (east)    |  rows of town houses       |  east gate)
-      farms + windmill (south-west), river with bridges (south)
+      NW pine forest      | the Ashen Pass climbs east ->   | the dragon's crater (170, 31)
+      west     | OLD TOWN x34..94, y40..100  | NEW QUARTER x94..138       | east farms,
+      fields   |  keep (north), chapel (west)|  fountain court (centre)   | watchtower, pond
+      + mill   |  market square (centre)     |  library, inn, bakery      | orchard, second mill
+               |  freerunner guild (east)    |  rows of town houses       |
+      ------------------ river with bridges, y about 108 ------------------------------
+      LOWER ELDMOOR x38..118, y112..160 (green, pond, alehouse, tithe barn) amid the south fields
 
 The old east wall still stands between the two halves of the town; arches lead through
 it.  Every house is hollow: a doorway, windows, furniture and a fire inside.
@@ -25,6 +26,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .farmland import BRIDGES, FLAT, build_farmland
 from .lair import build_lair
 from .landscape import Prop, crenellate, smooth_noise
 from .materials import M
@@ -51,6 +53,9 @@ class Town:
     gate_open: bool = False
     rooms: list = field(default_factory=list)        # interiors: dicts with kind, rect, door, out, treasure
     bounds: tuple = TOWN
+    fields: list = field(default_factory=list)       # (kind, x0, y0, x1, y1)
+    windmills: list = field(default_factory=list)    # (x, y, height)
+    yards: list = field(default_factory=list)        # farmyards (x, y, number of chickens)
 
     def open_north_gate(self) -> None:
         if self.gate_open:
@@ -84,20 +89,24 @@ class _Builder:
         self.door_fronts: set = set()     # keep these cells clear
         self.gate_cells: list = []
         self.tower_tops: list = []
+        self.fields: list = []
+        self.windmills: list = []
+        self.yards: list = []
 
     # ---------------------------------------------------------------- terrain
     def terrain(self):
         w = self.w
         w.set_rect(0, 0, MAP_W, MAP_H, 0.0, M.DIRT, M.GRASS)
         # gentle hills outside the walls (quantised, slopes <= 0.25 per cell)
-        n = smooth_noise(MAP_W, MAP_H, 8, 11)
-        hills = np.round(np.clip((n - 0.45) * 4.0, 0, 1.5) / 0.25) * 0.25
+        n = smooth_noise(MAP_W, MAP_H, 11, 11)
+        hills = np.round(np.clip((n - 0.42) * 5.0, 0, 2.0) / 0.25) * 0.25
         xx, yy = np.meshgrid(np.arange(MAP_W), np.arange(MAP_H), indexing="ij")
         town = (xx >= 30) & (xx < TOWN[2] + 4) & (yy >= 36) & (yy < 104)
         hills[town] = 0.0
-        hills[14:35, 87:101] = 0.0               # level ground for the mill and farmhouse
+        for (x0, y0, x1, y1) in FLAT:            # level ground for roads, farms and the lower village
+            hills[x0 - 1:x1 + 1, y0 - 1:y1 + 1] = 0.0
         # limit neighbour differences to 0.25 so everything stays walkable
-        for _ in range(6):
+        for _ in range(8):
             lo = np.minimum.reduce([np.roll(hills, s, a) for s in (-1, 1) for a in (0, 1)])
             hills = np.minimum(hills, lo + 0.25)
         w.heights[:] = hills.astype(np.float32)
@@ -126,8 +135,7 @@ class _Builder:
                     w.set_cell(x, y, -0.5, M.DIRT, M.WATER)
                 elif d < 2.6:
                     w.set_cell(x, y, 0.0, M.DIRT, M.SAND)
-        # bridges (south road and east road)
-        for bx in (62, 100, 150):
+        for bx in BRIDGES:
             for y in range(102, 116):
                 if w.top[bx + 1, y] in (M.WATER, M.SAND):
                     w.set_rect(bx, y, bx + 4, y + 1, 0.2, M.PLANKS, M.PLANKS)
@@ -137,21 +145,11 @@ class _Builder:
 
     def roads_outside(self):
         w = self.w
-        # south road from the gate to the mountains
-        for y in range(100, 121):
-            for x in range(62, 66):
-                if w.top[x, y] not in (M.WATER, M.PLANKS) and w.heights[x, y] < 3:
-                    w.set_cell(x, y, 0.0, M.DIRT, M.DIRT)
         # road from the north gate up to the stairs
         for y in range(29, 40):
             for x in range(83, 88):
                 w.set_cell(x, y, 0.0, M.DIRT, M.DIRT)
         self.reserved[83:88, 29:40] = True
-        # east road to the meadow
-        for x in range(TOWN[2], 163):
-            for y in range(70, 73):
-                if w.heights[x, y] < 3:
-                    w.set_cell(x, y, 0.0, M.DIRT, M.DIRT)
 
     # ---------------------------------------------------------------- town
     def _wall_ring(self, x0, y0, x1, y1):
@@ -210,6 +208,14 @@ class _Builder:
         for gy in (67, 73):
             w.set_rect(tx1 - 3, gy, tx1 + 1, gy + 3, 9.0, M.CASTLE_WINDOW, M.STONE_BRICK)
             crenellate(w, tx1 - 3, gy, tx1 + 1, gy + 3, 9.0)
+        # west gate, at the end of the road in front of the keep
+        w.carve(tx0, 56, tx0 + 2, 59, 0.0, 4.2, M.COBBLE, M.STONE_BRICK)
+        w.inner[tx0:tx0 + 2, 55:60] = M.STONE_BRICK
+        w.shut[tx0:tx0 + 2, 56:59] = M.DARK_STONE
+        for gy in (53, 59):
+            w.set_rect(tx0 - 1, gy, tx0 + 3, gy + 3, 9.0, M.CASTLE_WINDOW, M.STONE_BRICK)
+            crenellate(w, tx0 - 1, gy, tx0 + 3, gy + 3, 9.0)
+        self.poi["west_gate"] = (float(tx0 + 1), 57.5)
         self.poi["east_gate"] = (float(tx1 - 1), 71.5)
         self.poi["south_gate"] = (64.0, 99.0)
         self.poi["north_gate"] = (85.5, 41.0)
@@ -267,12 +273,13 @@ class _Builder:
         self.rooms.append(r)
         return r
 
-    def house(self, x0, y0, x1, y1, h, style=None, door_side="s"):
+    def house(self, x0, y0, x1, y1, h, style=None, door_side="s", roof=None):
         w = self.w
         rng = self.rng
         style = style or rng.choice(["timber", "timber", "timber", "stone"])
-        roof = rng.choice([M.ROOF_RED, M.ROOF_RED, M.THATCH, M.ROOF_SLATE]) if style == "timber" \
-            else rng.choice([M.ROOF_SLATE, M.ROOF_RED])
+        if roof is None:
+            roof = rng.choice([M.ROOF_RED, M.ROOF_RED, M.THATCH, M.ROOF_SLATE]) if style == "timber" \
+                else rng.choice([M.ROOF_SLATE, M.ROOF_RED])
         w.set_rect(x0, y0, x1, y1, h, M.TIMBER if style == "timber" else M.STONE_BRICK, roof)
         for x in range(x0, x1):
             for y in range(y0, y1):
@@ -307,7 +314,7 @@ class _Builder:
         w.face[x, y] = w.top[x, y] = M.STONE_BRICK
         w.version += 1
 
-    def row_of_houses(self, x0, y0, x1, y1, axis, door_side, hmin=3.5, hmax=6.0, lo=5, hi=7):
+    def row_of_houses(self, x0, y0, x1, y1, axis, door_side, hmin=3.5, hmax=6.0, lo=5, hi=7, roof=None):
         """Fill a strip with houses separated by 1-2 cell alleys."""
         rng = self.rng
         pos = x0 if axis == "x" else y0
@@ -321,9 +328,9 @@ class _Builder:
                 size = min(size, left - lo - 1)
             h = round(rng.uniform(hmin, hmax) * 2) / 2
             if axis == "x":
-                self.house(pos, y0, pos + size, y1, h, door_side=door_side)
+                self.house(pos, y0, pos + size, y1, h, door_side=door_side, roof=roof)
             else:
-                self.house(x0, pos, x1, pos + size, h, door_side=door_side)
+                self.house(x0, pos, x1, pos + size, h, door_side=door_side, roof=roof)
             pos += size + rng.choice([1, 1, 2])
 
     def buildings(self):
@@ -714,26 +721,6 @@ class _Builder:
     # ---------------------------------------------------------------- countryside
     def countryside(self):
         w = self.w
-        # farms south-west with wheat and hay
-        for fx0, fy0, fx1, fy1 in ((12, 100, 24, 106), (26, 100, 32, 106), (12, 114, 30, 118)):
-            for x in range(fx0, fx1):
-                for y in range(fy0, fy1):
-                    if w.heights[x, y] < 2 and w.top[x, y] not in (M.WATER, M.SAND):
-                        w.set_cell(x, y, 0.15 if (x % 2 == 0) else 0.0, M.DIRT,
-                                   M.WHEAT if x % 2 == 0 else M.DIRT)
-        for (hx, hy) in ((25, 98), (27, 98), (11, 99)):
-            w.set_rect(hx, hy, hx + 1, hy + 1, 1.2, M.HAY, M.HAY)
-        # windmill (round-ish tower)
-        cx, cy = 20.5, 95.5
-        for x in range(17, 25):
-            for y in range(92, 100):
-                if (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 < 9.5:
-                    w.set_cell(x, y, 9.5, M.TIMBER, M.THATCH)
-        mill = self.room("windmill", (17, 92, 25, 100), (19, 94, 22, 98), [(20, 98)], (0, 1), ceil=3.0)
-        mill["kind"] = "windmill"
-        w.face[20, 98] = M.TIMBER
-        self.poi["windmill"] = (20.5, 99.5)
-        self.reserved[16:26, 91:100] = True
         # farmhouse
         self.house(27, 90, 32, 96, 3.5, "timber", "s")
         # ruined watchtower in the east meadow
@@ -813,25 +800,25 @@ class _Builder:
 
         # west forest (oaks and pines)
         for _ in range(900):
-            x, y = rng.uniform(9, 31), rng.uniform(14, 100)
+            x, y = rng.uniform(9, 33), rng.uniform(14, 100)
             kind = "pine" if y < 50 or rng.random() < 0.3 else "oak"
             place(kind, x, y, 6.5 if kind == "pine" else 5.2 * rng.uniform(0.85, 1.15), 0.35, 2.4)
         # north woods between town and mountains
         for _ in range(400):
-            x, y = rng.uniform(12, 80) if rng.random() < 0.7 else rng.uniform(134, 166), rng.uniform(12, 37)
+            x, y = rng.uniform(12, 80) if rng.random() < 0.6 else rng.uniform(200, 222), rng.uniform(12, 58)
             place("pine", x, y, 6.5 * rng.uniform(0.8, 1.2), 0.35, 2.6)
         # east meadow scattered oaks + bushes
-        for _ in range(200):
-            x, y = rng.uniform(141, 166), rng.uniform(20, 104)
-            place("oak", x, y, 5.0 * rng.uniform(0.8, 1.2), 0.35, 4.5)
         for _ in range(420):
-            x, y = rng.uniform(8, MAP_W - 8), rng.uniform(8, 120)
+            x, y = rng.uniform(141, 222), rng.uniform(40, 170)
+            place("oak", x, y, 5.0 * rng.uniform(0.8, 1.2), 0.35, 4.5)
+        for _ in range(760):
+            x, y = rng.uniform(8, MAP_W - 8), rng.uniform(8, MAP_H - 8)
             place("bush", x, y, 1.0, 0.0, 1.5)
-        for _ in range(140):
-            x, y = rng.uniform(8, MAP_W - 8), rng.uniform(8, 120)
+        for _ in range(240):
+            x, y = rng.uniform(8, MAP_W - 8), rng.uniform(8, MAP_H - 8)
             place("rock", x, y, 0.8, 0.45, 3.0)
-        for _ in range(160):
-            x, y = rng.uniform(8, MAP_W - 8), rng.uniform(8, 120)
+        for _ in range(420):
+            x, y = rng.uniform(8, MAP_W - 8), rng.uniform(8, MAP_H - 8)
             place("flowers", x, y, 0.45, 0.0, 1.2)
         # a few trees in town gardens
         for (x, y) in ((47.5, 49.5), (79.5, 47.5), (35.6, 60.5), (35.6, 75.5), (91.2, 86.0)):
@@ -844,9 +831,7 @@ class _Builder:
                        (108.0, 78.4), (121.0, 78.4), (104.5, 84.6), (124.5, 86.4), (111.4, 91.0), (116.6, 92.0),
                        (134.5, 69.4), (133.0, 73.5)):
             self.lamp(x, y)
-        # scarecrows in the fields, signposts
-        self.props.append(Prop("scarecrow", 18.5, 103.0, w.height_at(18.5, 103.0), 2.1, 0.2))
-        self.props.append(Prop("scarecrow", 22.5, 116.0, w.height_at(22.5, 116.0), 2.1, 0.2))
+        # signposts
         self.props.append(Prop("sign", 67.0, 101.5, w.height_at(67.0, 101.5), 1.7, 0.12))
         self.props.append(Prop("sign", 88.5, 36.5, w.height_at(88.5, 36.5), 1.7, 0.12))
         self.props.append(Prop("cart", 68.5, 103.0, w.height_at(68.5, 103.0), 1.4, 0.7))
@@ -910,7 +895,8 @@ class _Builder:
         return Town(world=w, spawn=spawn, poi=self.poi, props=self.props, paths=self.paths,
                     houses=self.houses, gate_cells=self.gate_cells,
                     tower_tops=self.tower_tops,
-                    corner_towers=getattr(self, "corner_towers", []), rooms=self.rooms)
+                    corner_towers=getattr(self, "corner_towers", []), rooms=self.rooms,
+                    fields=self.fields, windmills=self.windmills, yards=self.yards)
 
 
 def build_eldmoor(seed: int = 1234) -> Town:
@@ -923,6 +909,7 @@ def build_eldmoor(seed: int = 1234) -> Town:
     b.roads_outside()
     build_lair(b)
     b.river()
+    build_farmland(b)
     b.countryside()
     b.vegetation()
     b.parkour_aids()

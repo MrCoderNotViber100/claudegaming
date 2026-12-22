@@ -85,7 +85,7 @@ def walkable(world, start):
     def level(x, y, z):
         if world.hollow[x, y]:
             return float(world.floor[x, y]) if z + BODY_HEIGHT <= world.ceil[x, y] + 0.02 else None
-        return float(world.heights[x, y])
+        return world.cell_height(x, y)                       # people wade through crops
 
     x, y = int(start[0]), int(start[1])
     seen = {(x, y): 0.0}

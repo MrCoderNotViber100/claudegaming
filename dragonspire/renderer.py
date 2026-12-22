@@ -20,7 +20,7 @@ How a frame is built
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -454,6 +454,10 @@ class Renderer:
         cx, cy = int(px), int(py)
         if wm.hollow[cx, cy] and wm.ceil[cx, cy] <= eye + 0.04 < wm.ceil[cx, cy] + 0.3:
             eye = float(wm.ceil[cx, cy]) - 0.04           # never poke through a ceiling
+        if wm.crop[cx, cy] > 0:
+            eye = max(eye, float(wm.heights[cx, cy]) + 0.06)     # look over the ears of a crop
+        if eye != cam.z:
+            cam = replace(cam, z=eye)
         view = self._view(cam)
         table, geo = self._visibility(cam, view, px, py, eye)
         seg = table.ravel()[view["lut"]]                  # (W, H)
