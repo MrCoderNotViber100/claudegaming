@@ -329,8 +329,10 @@ MAP_LABELS = [
     ("Tavern", "tavern", 0), ("Forge", "forge", 0), ("Guild Yard", "guild_yard", 0),
     ("South Gate", "south_gate", 2.5), ("North Gate", "north_gate", -2.5), ("Windmill", "windmill", 4),
     ("Watchtower", "watchtower", 5), ("Dragonspire", "arena_center", 0), ("Stone Circle", "stone_circle", 4),
-    ("Pond", "pond", 4), ("Fountain Court", "fountain_court", 0), ("Library", "library", -4), ("Inn", "inn", 7),
-    ("East Gate", "east_gate", -5.5),
+    ("Pond", "pond", 4), ("Fountain Court", "fountain_court", 4), ("Library", "library", -4), ("Inn", "inn", 7),
+    ("East Gate", "east_gate", -5.5), ("West Gate", "west_gate", -5.5), ("Lower Eldmoor", "village_green", -5),
+    ("The Plough", "alehouse", 5), ("Tithe Barn", "tithe_barn", -8), ("Ashen Pass", "pass_gate", -11),
+    ("Westfield Farm", "west_farm", -11), ("Eastfield Farm", "east_farm", 5), ("Orchard", "orchard", 0),
 ]
 
 

@@ -55,7 +55,7 @@ class Town:
     bounds: tuple = TOWN
     fields: list = field(default_factory=list)       # (kind, x0, y0, x1, y1)
     windmills: list = field(default_factory=list)    # (x, y, height)
-    yards: list = field(default_factory=list)        # farmyards (x, y, number of chickens)
+    animals: list = field(default_factory=list)      # (kind, x, y, roam)
 
     def open_north_gate(self) -> None:
         if self.gate_open:
@@ -91,7 +91,7 @@ class _Builder:
         self.tower_tops: list = []
         self.fields: list = []
         self.windmills: list = []
-        self.yards: list = []
+        self.animals: list = []
 
     # ---------------------------------------------------------------- terrain
     def terrain(self):
@@ -896,7 +896,7 @@ class _Builder:
                     houses=self.houses, gate_cells=self.gate_cells,
                     tower_tops=self.tower_tops,
                     corner_towers=getattr(self, "corner_towers", []), rooms=self.rooms,
-                    fields=self.fields, windmills=self.windmills, yards=self.yards)
+                    fields=self.fields, windmills=self.windmills, animals=self.animals)
 
 
 def build_eldmoor(seed: int = 1234) -> Town:

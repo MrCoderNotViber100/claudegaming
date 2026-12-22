@@ -191,7 +191,7 @@ class Renderer:
         res = self.world.shadow_res
         sx = np.clip((x * res).astype(np.int32), 0, sh.shape[0] - 1)
         sy = np.clip((y * res).astype(np.int32), 0, sh.shape[1] - 1)
-        return sh[sx, sy]
+        return sh.ravel().take(sx.astype(np.intp) * sh.shape[1] + sy)
 
     # ------------------------------------------------------------------ main
     def _view(self, cam: Camera):
@@ -236,7 +236,7 @@ class Renderer:
                         hz + elev * np.float32((sky_h - hz) / SKY_ELEV_BOTTOM))
         srow = np.clip(srow.astype(np.int32), 0, sky_h - 1)
         self._view_data = dict(lat=lat, ahead=ahead, rise=rise, flat_len=flat_len, az=az, az_max=az_max,
-                               cols=cols, rows=rows, rk=rk, row0=hi * rk, lut=ci * rows + ri, srow=srow,
+                               cols=cols, rows=rows, rk=rk, row0=hi * rk, lut=(ci * rows + ri).astype(np.intp), srow=srow,
                                haze=self.haze[0].astype(np.float32)[srow])
         self._view_key = key
         return self._view_data
@@ -460,10 +460,10 @@ class Renderer:
             cam = replace(cam, z=eye)
         view = self._view(cam)
         table, geo = self._visibility(cam, view, px, py, eye)
-        seg = table.ravel()[view["lut"]]                  # (W, H)
+        seg = table.ravel().take(view["lut"]).astype(np.intp)      # (W, H)
 
         def pick(name):
-            return geo[name][seg]
+            return geo[name].take(seg)
 
         kind = pick("kind")
         p_h, p_mat, p_d = pick("h"), pick("mat"), pick("d")
@@ -520,16 +520,16 @@ class Renderer:
             p_mat = np.where((p_mat == int(M.HEARTH)) & (z > 2.8), int(M.STONE_BRICK), p_mat)
         along = np.where(face_x, wy, wx) - pick("cell")
         fu = (np.clip(along, 0.0, 0.999) * T).astype(np.int32)
-        fv = (((-z / self.vscale[p_mat]) % 1.0) * T).astype(np.int32) & tmask
+        fv = (((-z / self.vscale.take(p_mat)) % 1.0) * T).astype(np.int32) & tmask
         u_idx = np.where(is_face, fu, tu)
         v_idx = np.where(is_face, fv, tv)
-        color = self.tex.reshape(-1, 3)[(p_mat * T + u_idx) * T + v_idx].astype(np.float32)
+        color = self.tex.reshape(-1, 3).take((p_mat.astype(np.intp) * T + u_idx) * T + v_idx, axis=0).astype(np.float32)
 
         # ---- lighting
         lit_top = p_h >= self._shadow_lookup(wx, wy) - 0.04
         lit_face = z >= pick("shadow") - 0.04
         nid = pick("nid")
-        face_light = np.where(lit_face, self.face_lit[nid], self.face_dark[nid])
+        face_light = np.where(lit_face, self.face_lit.take(nid), self.face_dark.take(nid))
         face_light *= 0.72 + 0.28 * np.clip((z - p_base) * (1 / 0.6), 0.0, 1.0)
         light = np.where(is_face, face_light, np.where(lit_top, np.float32(1.0), np.float32(SHADOW_DARKEN)))
         if any_lava:

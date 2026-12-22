@@ -382,6 +382,39 @@ def draw_wheelbarrow() -> pygame.Surface:
     return s
 
 
+SAIL_STEPS = 24                # pictures for a quarter turn; four sails look the same after that
+
+
+def draw_sails(turn: float) -> pygame.Surface:
+    """A windmill's four lattice sails, ``turn`` quarter turns round."""
+    n = 320
+    s = _surf(n, n)
+    c = n / 2
+    for k in range(4):
+        a = (k + turn) * math.pi / 2
+        ux, uy = math.sin(a), -math.cos(a)
+        vx, vy = -uy, ux
+
+        def at(r, w, ux=ux, uy=uy, vx=vx, vy=vy):
+            return c + ux * r * c + vx * w * c, c + uy * r * c + vy * w * c
+        pygame.draw.polygon(s, (222, 210, 182), [at(0.26, 0.01), at(0.97, 0.01), at(0.97, 0.2), at(0.26, 0.17)])
+        pygame.draw.polygon(s, (188, 174, 146), [at(0.26, 0.1), at(0.97, 0.12), at(0.97, 0.2), at(0.26, 0.17)])
+        for j in range(8):
+            r = 0.26 + j * 0.101
+            pygame.draw.line(s, (112, 80, 52), at(r, -0.02), at(r, 0.17 + 0.03 * j / 7), 3)
+        for w in (0.0, 0.09, 0.185):
+            pygame.draw.line(s, (112, 80, 52), at(0.26, w), at(0.97, w), 2)
+        pygame.draw.line(s, (86, 60, 40), at(0.0, 0.0), at(0.99, 0.0), 8)
+        pygame.draw.line(s, (128, 94, 62), at(0.0, -0.008), at(0.99, -0.008), 3)
+    pygame.draw.circle(s, (70, 50, 34), (c, c), 17)
+    pygame.draw.circle(s, (134, 100, 66), (c - 3, c - 3), 10)
+    return pygame.transform.smoothscale(s, (n // 2, n // 2))
+
+
+def build_sail_images() -> list:
+    return [SpriteImage.from_surface(draw_sails(k / SAIL_STEPS)) for k in range(SAIL_STEPS)]
+
+
 def build_prop_images() -> dict:
     """kind -> list of SpriteImage variants."""
     out = {

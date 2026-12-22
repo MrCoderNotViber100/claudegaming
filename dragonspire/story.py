@@ -100,6 +100,50 @@ STYLES = {
     "miller": dict(skin="fair", hair=(230, 226, 214), hair_style="short", tunic=(226, 220, 200),
                    apron=(200, 196, 180), legs=(120, 110, 90), build=1.2, height=1.74,
                    backdrop=(130, 120, 90)),
+    # Lower Eldmoor and the farms
+    "reaper": dict(skin="tan", hair=(90, 56, 30), hair_style="short", hat="straw", hat_color=(226, 200, 120),
+                   band=(150, 50, 40), tunic=(214, 204, 178), legs=(110, 92, 64), belt=(140, 50, 40), height=1.79,
+                   backdrop=(150, 130, 70)),
+    "reaper2": dict(skin="brown", hair=(24, 20, 18), beard="goatee", hat="straw", hat_color=(200, 172, 96),
+                    tunic=(96, 120, 88), legs=(80, 70, 54), height=1.75, backdrop=(150, 130, 70)),
+    "farmwife": dict(skin="rosy", hair=(180, 110, 50), hair_style="bun", hat="kerchief", hat_color=(214, 170, 70),
+                     outfit="dress", tunic=(110, 130, 74), apron=(226, 216, 190), blush=True, height=1.65,
+                     backdrop=(110, 130, 80)),
+    "farmgirl": dict(skin="brown", hair=(40, 26, 20), hair_style="braid", hat="straw", hat_color=(222, 196, 116),
+                     outfit="dress", tunic=(174, 90, 70), apron=(214, 202, 174), height=1.63, backdrop=(120, 130, 80)),
+    "ploughman": dict(skin="fair", hair=(190, 150, 80), hair_style="messy", beard="mustache", tunic=(120, 84, 60),
+                      legs=(74, 62, 50), build=1.15, height=1.82, backdrop=(120, 100, 70)),
+    "shepherd": dict(skin="fair", hair=(200, 80, 40), hair_style="long", hat="hood", hat_color=(150, 140, 120),
+                     tunic=(130, 120, 96), cloak=(150, 140, 120), legs=(90, 80, 64), prop="staff", height=1.7,
+                     backdrop=(100, 130, 90)),
+    "reeve": dict(skin="dark", hair=(150, 150, 150), hair_style="short", beard="full", beard_color=(160, 160, 160),
+                  hat="cap", hat_color=(40, 70, 60), feather=(230, 220, 190), tunic=(40, 80, 70), trim=(214, 180, 80),
+                  cloak=(60, 50, 44), legs=(60, 50, 44), prop="staff", build=1.1, height=1.8, backdrop=(70, 100, 80)),
+    "alewife": dict(skin="dark", hair=(30, 22, 20), hair_style="bun", hat="kerchief", hat_color=(200, 90, 40),
+                    outfit="dress", tunic=(130, 60, 50), apron=(236, 228, 206), build=1.1, prop="mug", height=1.69,
+                    backdrop=(130, 80, 50)),
+    "carpenter": dict(skin="tan", hair=(120, 80, 40), hair_style="short", beard="full", beard_color=(120, 80, 40),
+                      tunic=(170, 130, 70), apron=(110, 78, 50), legs=(70, 60, 50), build=1.1, height=1.78,
+                      backdrop=(130, 100, 60)),
+    "carpenter2": dict(skin="pale", hair=(214, 184, 110), hair_style="braid", tunic=(76, 100, 130),
+                       apron=(120, 86, 54), legs=(76, 66, 56), height=1.71, backdrop=(110, 100, 80)),
+    "granny": dict(skin="pale", hair=(226, 226, 226), hair_style="bun", hat="kerchief", hat_color=(110, 80, 130),
+                   outfit="dress", tunic=(84, 70, 100), trim=(200, 190, 210), height=1.55, backdrop=(100, 90, 110)),
+    "angler": dict(skin="fair", hair=(230, 230, 226), hair_style="wild", beard="long", beard_color=(236, 236, 230),
+                   hat="straw", hat_color=(180, 160, 100), tunic=(70, 100, 110), legs=(80, 76, 66), height=1.7,
+                   backdrop=(80, 110, 130)),
+    "kid_red": dict(skin="fair", hair=(170, 100, 50), hair_style="messy", tunic=(190, 60, 50), head=17.0, blush=True,
+                    height=1.15, backdrop=(130, 110, 80)),
+    "kid_blue": dict(skin="brown", hair=(30, 22, 18), hair_style="braid", outfit="dress", tunic=(80, 120, 190), head=17.0,
+                     height=1.1, backdrop=(100, 120, 140)),
+    "kid_gold": dict(skin="rosy", hair=(236, 206, 120), hair_style="bun", outfit="dress", tunic=(226, 180, 70), head=17.0,
+                     blush=True, height=1.08, backdrop=(140, 130, 80)),
+    "kid_green": dict(skin="dark", hair=(20, 16, 14), hair_style="short", tunic=(80, 140, 80), head=17.0, height=1.18,
+                      backdrop=(100, 130, 90)),
+    # you
+    "hero": dict(skin="tan", hair=(70, 44, 28), hat="hood", hat_color=(46, 74, 92), tunic=(66, 92, 104),
+                 trim=(214, 178, 86), cloak=(150, 40, 38), legs=(58, 52, 48), boots=(84, 56, 36), belt=(110, 70, 40),
+                 height=1.78, backdrop=(60, 80, 100)),
 }
 
 # -------------------------------------------------------------------- the cast
@@ -130,7 +174,7 @@ CAST = [
      ("Move along.", "Quiet day. Too quiet.")),
     ("guard_n", "Gate Guard", "Guard", (85.5, 43.6), 0.6, "guard2", "guard_north",
      ("The north gate stays shut.", "Nobody goes to the Dragonspire. Nobody.")),
-    ("farmer", "Farmer Hobb", "Farmer", (28.5, 103.0), 3.0, "farmer", "farmer",
+    ("farmer", "Farmer Hobb", "Farmer", (26.5, 63.5), 3.0, "farmer", "farmer",
      ("Blasted dragon...", "The wheat's coming in nice.")),
     ("woman", "Elsbeth", "Townswoman", (58.5, 73.0), 2.6, "woman", "villager",
      ("Fresh eggs! Who wants eggs?", "Lovely morning, isn't it?")),
@@ -138,7 +182,7 @@ CAST = [
      ("Pax vobiscum.", "...and on the third day...")),
     ("townsman", "Osric", "Cooper", (53.0, 85.5), 3.0, "townsman", "villager",
      ("Barrels! Best in the shire!", "Mind your step on those roofs.")),
-    ("miller", "Miller Ada", "Miller", (22.5, 103.5), 2.0, "miller", "miller",
+    ("miller", "Miller Ada", "Miller", (20.5, 102.5), 0.0, "miller", "miller",
      ("The sails turn, the grain flows.", "Dust everywhere, always dust.")),
     # the new quarter
     ("odile", "Odile", "Librarian", (100.6, 71.2), 0.6, "odile", "odile",
@@ -153,12 +197,88 @@ CAST = [
      ("The fountain's lovely today.", "Red cloth, blue cloth...")),
     ("tobin", "Tobin", "Mason's Apprentice", (119.0, 70.5), 2.4, "tobin", "newfolk",
      ("New roofs everywhere!", "My uncle built that arch.")),
+    ("porter", "Lambert", "Porter", (97.5, 84.5), 0.0, "ploughman", "newfolk",
+     ("Mind your backs!", "Flour for the bakery. Always flour.")),
+    ("washer", "Aveline", "Washerwoman", (69.5, 57.5), 0.0, "farmgirl", "villager",
+     ("Third trip to the well today...", "Mind the puddles!")),
+    # Lower Eldmoor
+    ("reeve", "Reeve Oswin", "Reeve of Lower Eldmoor", (68.2, 133.0), 1.2, "reeve", "reeve",
+     ("Lower Eldmoor stands. Mostly.", "Two roofs lost. We were lucky.")),
+    ("granny", "Granny Moll", "Oldest in the Village", (75.0, 146.4), 0.0, "granny", "granny",
+     ("In my day dragons had manners.", "Look at them dance!")),
+    ("angler", "Aldo", "Angler", (83.4, 140.5), 0.0, "angler", "angler",
+     ("Shh. They're biting.", "It was *this* big.")),
+    ("tib", "Tib", "Child", (80.3, 141.5), 0.0, "kid_red", "child", ("Wheee!", "Faster! Faster!")),
+    ("nan", "Nan", "Child", (77.5, 144.3), 0.0, "kid_blue", "child", ("Round and round!", "Don't let go!")),
+    ("col", "Col", "Child", (74.7, 141.5), 0.0, "kid_green", "child", ("I'm not dizzy!", "Again, again!")),
+    ("wyn", "Wynny", "Child", (77.5, 138.7), 0.0, "kid_gold", "child", ("La la la!", "My ribbon!")),
+    ("hawise", "Hawise", "Alewife", (94.4, 121.2), 0.3, "alewife", "alewife",
+     ("The Plough's open!", "First one's a penny, so's the second.")),
+    ("gil", "Gil", "Regular", (96.4, 122.6), 0.0, "reaper2", "lowfolk",
+     ("*hic*", "To your health!")),
+    ("carp1", "Edric", "Carpenter", (45.0, 119.4), 0.0, "carpenter", "carpenter",
+     ("Mind that beam!", "Good oak, this. Shame about the last lot.")),
+    ("carp2", "Sunniva", "Carpenter", (55.0, 119.4), 0.0, "carpenter2", "carpenter",
+     ("Measure twice!", "She'll have a roof by winter.")),
+    ("isolde", "Isolde", "Goodwife", (71.0, 129.0), 1.4, "farmwife", "lowfolk",
+     ("Ash. Still ash. Everywhere.", "Good day to you!")),
+    ("gwen", "Gwen", "Goodwife", (68.5, 137.5), 0.0, "woman", "lowfolk",
+     ("Fresh water!", "Mind the step.")),
+    ("dunstan", "Dunstan", "Carter", (104.5, 130.0), 0.0, "carpenter", "lowfolk",
+     ("Heavier than it looks!", "Barn to mill, mill to barn.")),
+    ("bartle", "Bartle", "Thresher", (114.0, 128.2), 0.8, "ploughman", "farmhand",
+     ("Hay won't stack itself.", "Achoo!")),
+    # in the fields
+    ("wat", "Wat", "Reaper", (24.0, 137.5), 2.6, "reaper", "farmhand",
+     ("Swish... swish...", "Best harvest in ten years.")),
+    ("hamo", "Hamo", "Reaper", (117.0, 137.0), 2.6, "reaper2", "farmhand",
+     ("Keep to the row!", "Sun's high, scythe's sharp.")),
+    ("joan", "Joan", "Farmhand", (169.0, 155.5), 2.4, "farmgirl", "farmhand",
+     ("Stones. Nothing but stones.", "Straight rows, tidy harvest.")),
+    ("perrin", "Perrin", "Sower", (173.0, 163.0), 3.2, "farmer", "farmhand",
+     ("One for the mouse, one for the crow...", "Scatter it wide!")),
+    ("cate", "Cate", "Farmhand", (25.0, 80.5), 2.2, "farmwife", "farmhand",
+     ("Slugs! Again!", "Plump ones this year.")),
+    ("ralf", "Ralf", "Farmhand", (138.5, 157.0), 2.4, "reaper", "farmhand",
+     ("Rake, turn, rake.", "Smell that hay!")),
+    ("edda", "Edda", "Shepherdess", (138.0, 146.0), 3.0, "shepherd", "shepherd",
+     ("Come by, come by!", "Forty-one, forty-two...")),
+    ("marjory", "Marjory", "Milkmaid", (166.0, 66.0), 2.0, "farmwife", "farmhand",
+     ("Stand still, Buttercup!", "Fresh milk before noon.")),
+    ("piers", "Piers", "Orchardman", (204.5, 64.4), 1.4, "carpenter", "farmhand",
+     ("Sweet as honey, these.", "Leave some for the wasps.")),
+    ("ada2", "Hild", "Miller", (205.5, 101.0), 0.0, "miller", "farmhand",
+     ("Listen to her creak!", "A fair wind today.")),
 ]
 
 # People who live indoors: id -> (floor height, facing).
 INDOORS = {
     "aldric": (0.3, 1.57), "greta": (0.0, 1.57), "monk": (0.0, 1.57), "odile": (0.0, 0.8),
-    "bertram": (0.0, 3.14), "nell": (0.0, 1.57),
+    "bertram": (0.0, 3.14), "nell": (0.0, 1.57), "hawise": (0.0, 1.57), "gil": (0.0, 0.0),
+}
+
+# How people spend their day: ``job`` between walks, ``gait``, ``face``, and errands:
+# ``path`` (there and back along waypoints) or ``orbit`` (x, y, radius, speed).
+LIFE = {
+    "bram": dict(job="hammer"), "maeve": dict(job="pray"), "monk": dict(job="pray"), "greta": dict(job="stir"),
+    "tomas": dict(job="read"), "odile": dict(job="read"), "finn": dict(job="strum"), "hilde": dict(job="guard"),
+    "guard_s": dict(job="guard", face=-1.57), "guard_n": dict(job="guard"), "guard_e": dict(job="guard", face=3.14),
+    "farmer": dict(job="scythe"), "miller": dict(job="carry", gait="carry", path=[(20.5, 102.5), (14.0, 103.0),
+                                                                                (14.0, 92.0), (14.0, 103.0)]),
+    "townsman": dict(job="hammer"), "bertram": dict(job="drink"), "nell": dict(job="knead"),
+    "rosalind": dict(job="sweep"), "tobin": dict(job="gaze"), "mirela": dict(job="point"),
+    "porter": dict(gait="carry", path=[(97.5, 84.5), (135.0, 84.5), (97.5, 84.5), (97.5, 57.5)]),
+    "washer": dict(gait="fetch", path=[(69.5, 57.5), (92.0, 57.5), (69.5, 57.5), (47.5, 57.5)]),
+    "granny": dict(job="sit", face=-1.57), "angler": dict(job="fish", face=0.0),
+    "tib": dict(gait="dance", orbit=(77.5, 141.5, 2.8, 1.7)), "nan": dict(gait="dance", orbit=(77.5, 141.5, 2.8, 1.7)),
+    "col": dict(gait="dance", orbit=(77.5, 141.5, 2.8, 1.7)), "wyn": dict(gait="dance", orbit=(77.5, 141.5, 2.8, 1.7)),
+    "hawise": dict(job="stir"), "gil": dict(job="drink", face=1.57), "carp1": dict(job="hammer", face=-1.57),
+    "carp2": dict(job="saw", face=-1.57), "isolde": dict(job="sweep"),
+    "gwen": dict(gait="fetch", path=[(68.5, 137.5), (68.5, 129.5), (88.0, 129.5), (68.5, 129.5)]),
+    "dunstan": dict(gait="carry", path=[(104.5, 130.0), (64.5, 130.0), (18.0, 130.0), (64.5, 130.0)]),
+    "bartle": dict(job="fork"), "wat": dict(job="scythe"), "hamo": dict(job="scythe"), "joan": dict(job="hoe"),
+    "perrin": dict(job="sow"), "cate": dict(job="pick"), "ralf": dict(job="rake"), "edda": dict(job="guard"),
+    "marjory": dict(job="sow"), "piers": dict(job="reach"), "ada2": dict(job="gaze", face=-1.57),
 }
 
 # ------------------------------------------------------------------ dialogues
@@ -537,6 +657,121 @@ DIALOGUES["miller"] = {
     },
 }
 
+
+DIALOGUES["reeve"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N([("quest:main>=8", "You did it! The whole village danced till dawn, and I am told I danced too. "
+                                      "Lower Eldmoor will not forget you."),
+                    (None, "Welcome to Lower Eldmoor - what the wyrm has left of it. I am Oswin, the reeve. I count "
+                           "the sheaves, settle the quarrels and, lately, put out the fires.")],
+                   [O("What happened here?", "attack", if_="quest:main<8"), O("Tell me about the village.", "village"),
+                    O("Tell me about the farms.", "farms"), BYE]),
+        "attack": N("It came at harvest, out of a clear sky. Two cottages by the bridge went up like straw - they "
+                    "were straw. We passed buckets from the river all night. Nobody died. Next time, who knows?",
+                    [O("There won't be a next time.", "start")]),
+        "village": N("Older than the town, whatever Lord Aldric says. The green, the maypole, The Plough - best ale "
+                     "south of the river - and a barn big enough to play hide and seek in for a week.",
+                     [O("I'll have a look around.", "start")]),
+        "farms": N("Wheat and barley west and south, flax and corn out east, sheep wherever they please. Walk through "
+                   "the crops if you must, but mind the hedges: hop them, don't flatten them.",
+                   [O("Understood.", "start")]),
+    },
+}
+
+DIALOGUES["granny"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N([("quest:main>=8", "So that's what a dragonslayer looks like. I thought you'd be taller. Come here "
+                                      "and let me pinch your cheek."),
+                    (None, "Sit down, child, you make me tired just standing there. Ninety-one harvests I've seen "
+                           "from this green, and never a bird that size.")],
+                   [O("Any advice, Granny?", "advice"), BYE]),
+        "advice": N("Hedges are for hopping, ponds are for falling in, and dragons sleep on what they love best. "
+                    "And eat something. You're all elbows.", [O("Yes, Granny.", None)], do=["heal:25"]),
+    },
+}
+
+DIALOGUES["angler"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N([("quest:main>=8", "The fish are back. They always know. Well done, friend."),
+                    (None, "Not so loud! There's an old carp in here. Forty years we've been at it, him and me.")],
+                   [O("Who's winning?", "carp"), BYE]),
+        "carp": N("He is. But I've got a good feeling about today.", [O("Good luck.", None)]),
+    },
+}
+
+DIALOGUES["child"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N([("quest:main>=8", "You're the DRAGONSLAYER! Can I hold the sword? Please? Just for a bit?"),
+                    (None, "We're practising for the harvest dance! Granny Moll says we go too fast. There's no such "
+                           "thing as too fast!")],
+                   [O("Carry on!", None)]),
+    },
+}
+
+DIALOGUES["alewife"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N([("quest:main>=8", "Your money's no good here, Dragonslayer. Not today, not ever."),
+                    (None, "Welcome to The Plough! Low beams, strong ale. Mind both.")],
+                   [O("A small one, please.", "ale"), O("Heard anything?", "gossip"), BYE]),
+        "ale": N("There you go, love. Puts the spring back in your knees.", [O("Cheers!", None)], do=["heal:60"]),
+        "gossip": N("Children hide all sorts in the tithe barn. Bartle found a gold coin up on the hay and I've "
+                    "not heard the end of it since.", [O("Interesting...", "start")]),
+    },
+}
+
+DIALOGUES["carpenter"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N([("quest:main>=8", "No more burnt roofs! I may have to learn to build something else. Boats, perhaps."),
+                    (None, "Two cottages to raise before the frost, and me with one good saw. If you see that dragon, "
+                           "tell it from me: oak doesn't grow on trees. Well. You know what I mean.")],
+                   [O("I'll pass it on.", None)]),
+    },
+}
+
+DIALOGUES["shepherd"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N([("quest:main>=8", "All my sheep, all night, all accounted for. You can't know what that means. "
+                                      "Thank you."),
+                    (None, "Don't run at them, they scatter. Then I have to start counting again.")],
+                   [O("How many has the dragon taken?", "taken", if_="quest:main<8"), BYE]),
+        "taken": N("Nineteen since spring. It carries them up north, over the pass. There's a gate at the foot of it "
+                   "now, as if a gate ever stopped a thing with wings.", [O("I'm sorry.", "start")]),
+    },
+}
+
+DIALOGUES["farmhand"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N([("quest:main>=8", "We can work without watching the sky. First harvest in years I've not had a stiff "
+                                      "neck. Bless you!"),
+                    ("quest:main>=4", "They say you're after the dragon. Then you're after our harvest supper too, "
+                                      "for there'll be a place laid for you."),
+                    (None, "Can't stop long, the light won't wait. If you hear wings, get under a roof - and not a "
+                           "thatched one.")],
+                   [O("Which way to the town?", "way"), O("Good harvest!", None)]),
+        "way": N("Follow any lane to the river and look for the walls. Four bridges, three gates. The fourth gate "
+                 "goes north, and nobody goes north.", [O("Thanks.", None)]),
+    },
+}
+
+DIALOGUES["lowfolk"] = {
+    "entry": "start",
+    "nodes": {
+        "start": N([("quest:main>=8", "It's really gone? I keep looking up. I suppose I'll stop, one day."),
+                    (None, "You're from up in the town? Then you'll have seen the smoke. It's quieter down here, "
+                           "as a rule.")],
+                   [O("Were you here when it came?", "came", if_="quest:main<8"), BYE]),
+        "came": N("Everybody was. I hid in the tithe barn with eleven children and a goat. The goat was the calm one.",
+                  [O("Stay safe.", None)]),
+    },
+}
 
 DIALOGUES["odile"] = {
     "entry": "start",

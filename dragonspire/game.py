@@ -12,6 +12,7 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import pygame  # noqa: E402
 
 from . import story  # noqa: E402
+from .animals import Animal, build_animal_art  # noqa: E402
 from .audio import Audio  # noqa: E402
 from .challenges import RooftopRun  # noqa: E402
 from .combat import Ballista, FirePatch, sword_strike, update_fire, update_projectiles  # noqa: E402
@@ -24,10 +25,10 @@ from .dragon_art import paint_dragon  # noqa: E402
 from .fx_art import build_fx_images  # noqa: E402
 from .items import item_name  # noqa: E402
 from .npc import NPC  # noqa: E402
-from .npc_art import build_npc_sprites, build_portrait  # noqa: E402
+from .npc_art import NpcArt, build_portrait  # noqa: E402
 from .particles import Particles  # noqa: E402
 from .player import InputState, Player  # noqa: E402
-from .props import build_prop_images  # noqa: E402
+from .props import build_prop_images, build_sail_images  # noqa: E402
 from .quests import QUESTS, QuestTracker, active_quests, objective  # noqa: E402
 from .renderer import Decal, Renderer, SpriteInstance  # noqa: E402
 from .state import GameState  # noqa: E402
@@ -59,6 +60,8 @@ PICKUP_SIZE = {"coin": 0.42, "dragon_scale": 0.62, "page": 0.5, "kite": 1.0}
 PICKUP_SPARK = {"coin": (235, 235, 245), "dragon_scale": (255, 130, 50), "page": (250, 240, 200),
                 "kite": (250, 210, 70)}
 SWORD_DAMAGE, DRAGONBANE_DAMAGE = 25.0, 50.0
+FOLK_NEAR = 45.0               # people and animals farther away are updated in turns
+SAIL_R = 6.0                   # length of a windmill's sails
 CELEBRATION_BARKS = ["Hail the Dragonslayer!", "Free ale at the Swan & Lantern tonight!", "You did it!",
                      "The Ash-Wing is dead!", "Three cheers for the hero of Eldmoor!", "Finn's writing you a song!"]
 BELL_SHOUTS = ["The bell!", "Who's up the bell tower?", "Hark - the bell!", "Saints preserve us!",
@@ -97,6 +100,8 @@ class Game:
         self.haze = build_sky(1024, 512, haze_only=True)
         self.prop_images = build_prop_images()
         self.fx_images = build_fx_images()
+        self.animal_art = build_animal_art()
+        self.sail_images = build_sail_images()
         self.audio = Audio(enabled=not headless, warm=not headless)
         self.particles = Particles()
         self.tracker: QuestTracker | None = None
@@ -124,10 +129,12 @@ class Game:
         self.renderer = None
         self.state: GameState | None = None
         self.npcs: list[NPC] = []
-        self.npc_sprites: dict = {}
+        self.animals: list[Animal] = []
+        self.npc_art = NpcArt()
         self.portraits: dict = {}
         self.rng = random.Random(1)
         self.time = 0.0
+        self.folk_tick = 0
         self.show_fps = False
         self.running = True
         self.mouse_sens = 0.0026
@@ -161,6 +168,7 @@ class Game:
         self._bell_target = Interactable("Chapel bell", "Ring the bell", self.ring_bell, "The Silent Bell")
         self._setup_boss()
         self._spawn_npcs()
+        self._spawn_animals()
         self.scenes = []
         self.toasts = []
         self.callouts = []
@@ -253,6 +261,8 @@ class Game:
     def on_load(self) -> None:
         """Re-apply world changes recorded in the state (pickups taken, etc.)."""
         self._setup_boss()
+        for npc in self.npcs:
+            npc.festive = self.state.flag("dragon_slain")
 
     # --------------------------------------------------------------- boss
     def _setup_boss(self) -> None:
@@ -413,6 +423,8 @@ class Game:
         elif kind == "dead":
             st = self.state
             st.set_flag("dragon_slain")
+            for npc in self.npcs:
+                npc.festive = True
             if st.quest_stage("main") < 8:
                 st.set_stage("main", 8)
             self.projectiles = []
@@ -588,15 +600,46 @@ class Game:
         self.npcs = []
         for (nid, name, title, (x, y), wander, style_key, dlg, barks) in story.CAST:
             indoors = story.INDOORS.get(nid)
-            sx, sy = self.find_spot(x, y) if indoors is None else self.find_room_spot(x, y, indoors[0])
+            life = dict(story.LIFE.get(nid, {}))
+            face = life.pop("face", None)
+            if "orbit" in life or "path" in life:
+                sx, sy = x, y
+            else:
+                sx, sy = self.find_spot(x, y) if indoors is None else self.find_room_spot(x, y, indoors[0])
+            if face is None:
+                face = self.rng.uniform(-math.pi, math.pi) if indoors is None else indoors[1]
             npc = NPC(nid, name, sx, sy, story.STYLES[style_key], dlg, wander=wander, title=title,
-                      barks=barks, facing=self.rng.uniform(-math.pi, math.pi) if indoors is None else indoors[1],
-                      z=None if indoors is None else indoors[0])
+                      barks=barks, facing=face, z=None if indoors is None else indoors[0], **life)
+            npc.festive = self.state.flag("dragon_slain")
+            npc.phase = self.rng.random()
             npc.style_key = style_key
-            if style_key not in self.npc_sprites:
-                self.npc_sprites[style_key] = build_npc_sprites(story.STYLES[style_key])
             npc.update(0.0, self.world, self.player, self.rng)
             self.npcs.append(npc)
+
+    def _spawn_animals(self) -> None:
+        self.animals = []
+        for i, (kind, x, y, roam) in enumerate(self.town.animals):
+            if kind != "duck":
+                x, y = self.find_spot(x, y)
+            a = Animal(kind, x, y, roam, seed=i)
+            a.update(0.0, self.world)
+            self.animals.append(a)
+
+    def _update_folk(self, dt: float) -> None:
+        """People and animals; those far out of sight take turns."""
+        p = self.player
+        self.folk_tick = (self.folk_tick + 1) % 4
+        for i, who in enumerate(self.npcs + self.animals):
+            if (who.x - p.x) ** 2 + (who.y - p.y) ** 2 > FOLK_NEAR * FOLK_NEAR:
+                if i % 4 != self.folk_tick:
+                    continue
+                k = 4 * dt
+            else:
+                k = dt
+            if isinstance(who, NPC):
+                who.update(k, self.world, p, self.rng)
+            else:
+                who.update(k, self.world, p)
 
     def npc(self, nid: str) -> NPC | None:
         for n in self.npcs:
@@ -738,10 +781,22 @@ class Game:
                 continue
             view, mirror = npc.view_for(cam.x, cam.y)
             key = ("side_m" if mirror else "side") if view == "side" else view
-            img = self.npc_sprites[npc.style_key][(key, npc.frame())]
-            out.append(SpriteInstance(npc.x, npc.y, npc.z, npc.height, img, tag=npc))
+            pic = self.npc_art.sprite(npc.style_key, npc.style, key, npc.frame())
+            out.append(SpriteInstance(npc.x, npc.y, npc.z + pic.base * npc.height, pic.height * npc.height, pic.image,
+                                      tag=npc))
+        for a in self.animals:
+            if visible(a.x, a.y) and (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 < 40 * 40:
+                img = self.animal_art[(a.kind, *a.frame(), a.view_for(cam.x, cam.y))]
+                out.append(SpriteInstance(a.x, a.y, a.z, a.height, img, tag=a))
         fx_img = self.fx_images
         t = self.time
+        for (x, y, top) in self.town.windmills:
+            if visible(x, y):                       # the sails face south
+                turn = (t * 0.45 + x) % 1.0
+                img = self.sail_images[int(turn * len(self.sail_images))]
+                edge = abs(y + 3.7 - cam.y) / max(0.1, math.hypot(x - cam.x, y + 3.7 - cam.y))
+                out.append(SpriteInstance(x, y + 3.7, top - 1.3 - SAIL_R, 2 * SAIL_R, img,
+                                          width=2 * SAIL_R * max(0.1, edge), tag="sails"))
         if self.tracker is not None:
             for pk in self.tracker.pickups:
                 if pk.taken or not visible(pk.x, pk.y):
@@ -851,8 +906,7 @@ class Game:
                 self.callouts.append([MOVE_CALLOUTS[e], 1.0])
         self._event_effects(events)
         self.callouts = [[t, life - dt] for t, life in self.callouts if life - dt > 0][-4:]
-        for npc in self.npcs:
-            npc.update(dt, self.world, p, self.rng)
+        self._update_folk(dt)
         self._barks(dt)
         self.bell_cooldown = max(0.0, self.bell_cooldown - dt)
         if self.tracker is not None:

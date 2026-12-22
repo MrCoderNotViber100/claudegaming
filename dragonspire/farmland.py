@@ -131,24 +131,29 @@ def _field(b, kind, x0, y0, x1, y1, border) -> None:
         b.props.append(Prop(kind_, x, y, w.height_at(x, y), height, radius))
 
     if kind == "orchard":
+        b.poi["orchard"] = (mx, my)
         for x in range(ix0 + 1, ix1 - 1, 4):
             for y in range(iy0 + 1, iy1, 3):
                 prop("apple_tree", x + 0.5, y + 0.5, 3.4 * rng.uniform(0.9, 1.1), 0.25)
         prop("beehive", ix1 - 1.5, iy0 + 2.0, 1.0, 0.3)
         prop("beehive", ix1 - 1.6, iy0 + 3.6, 1.0, 0.3)
     elif kind == "stubble":
-        for x in range(ix0 + 2, ix1 - 1, 3):
-            for y in range(iy0 + 1, iy1 - 1, 3):
-                if rng.random() < 0.75 and abs(y - my) > 1:
-                    prop("sheaf", x + rng.uniform(0.2, 0.8), y + rng.uniform(0.2, 0.8), 1.15, 0.0)
         for (x, y) in ((ix0 + 2, iy0 + 2), (ix1 - 4, iy1 - 4)):    # hayricks to climb
             z = w.height_at(x, y)
             w.set_rect(x, y, x + 3, y + 3, z + 1.2, M.HAY, M.HAY)
             w.set_cell(x + 1, y + 1, z + 2.4, M.HAY, M.HAY)
+        for x in range(ix0 + 2, ix1 - 1, 3):
+            for y in range(iy0 + 1, iy1 - 1, 3):
+                px, py = x + rng.uniform(0.2, 0.8), y + rng.uniform(0.2, 0.8)
+                if rng.random() < 0.75 and abs(y - my) > 1 and w.max_height_in_circle(px, py, 0.7) < w.height_at(px, py) + 0.6:
+                    prop("sheaf", px, py, 1.15)
     elif kind in ("wheat", "cabbage", "barley", "furrow") and rng.random() < 0.8:
         prop("scarecrow", mx + 3.5, my + 2.5, 2.1, 0.2)
     elif kind == "pasture":
         prop("trough", mx + 0.5, iy0 + 1.0, 0.7, 0.4)
+        herd = "cow" if y0 == 63 else "sheep"
+        for _ in range(5 if herd == "cow" else 8):
+            b.animals.append((herd, rng.uniform(ix0 + 1.5, ix1 - 1.5), rng.uniform(iy0 + 1.5, iy1 - 1.5), 5.0))
 
 
 # -------------------------------------------------------------------- buildings
@@ -191,7 +196,10 @@ def _farm(b, farmhouse, barn, side, name) -> None:
     mid = (farmhouse[1] + farmhouse[3]) / 2
     b.props.append(Prop("barrel", gap, mid + back * 1.5, 0.0, 1.0, 0.33))
     b.props.append(Prop("wheelbarrow", gap, mid - back * 0.3, 0.0, 0.8, 0.0))
-    b.yards.append((gap, yard, rng.randint(3, 5)))
+    out = 1.6 if side == "s" else -1.6
+    for k in range(rng.randint(3, 5)):
+        b.animals.append(("chicken", gap - 3 + 1.5 * k, yard + out * rng.uniform(0.2, 0.9), 4.0))
+    b.animals.append(("pig", farmhouse[0] - 0.5 if farmhouse[0] < 170 else barn[2] + 0.5, mid, 3.0))
 
 
 def _windmill(b, cx, cy) -> None:
@@ -260,6 +268,8 @@ def _lower_village(b) -> None:
         for y in range(136, 145):
             if (x + 0.5 - 89.5) ** 2 / 20 + (y + 0.5 - 140.5) ** 2 / 9 < 1:
                 w.set_cell(x, y, -0.5, M.DIRT, M.WATER)
+    for (dx, dy) in ((-2.5, 0.6), (0.4, -1.2), (2.2, 0.8), (-0.6, 1.5)):
+        b.animals.append(("duck", 89.5 + dx, 140.5 + dy, 3.5))
     w.set_rect(70, 134, 72, 136, 0.9, M.MOSSY_STONE, M.WATER)
     b.props.append(Prop("maypole", 77.5, 141.5, 0.0, 7.0, 0.2))
     b.props.append(Prop("oak", 71.5, 146.5, 0.0, 6.4, 0.5))
@@ -276,6 +286,7 @@ def _lower_village(b) -> None:
     # ---- what the dragon left of the ferryman's row
     _burnt_cottage(b, 42, 113, 48, 118)
     _burnt_cottage(b, 52, 113, 58, 118)
+    b.animals += [("chicken", 50.5 + k, 140.0 + k % 2, 3.0) for k in range(4)]
     for (x, y) in ((60.5, 131.8), (67.4, 131.8), (61.2, 146.0), (67.2, 145.0), (80.0, 127.6), (99.6, 131.6),
                    (82.5, 146.6)):
         b.lamp(x, y)
