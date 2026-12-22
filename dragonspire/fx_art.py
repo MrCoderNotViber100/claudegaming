@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pygame
 
 from .renderer import SpriteImage
@@ -184,6 +185,47 @@ def draw_ballista() -> pygame.Surface:
     return s
 
 
+FLAME_FRAMES = 10
+
+
+def draw_flame(k: int) -> pygame.Surface:
+    """A tongue of fire, picture ``k`` of a loop."""
+    w, h = 44, 64
+    x = np.linspace(-1.0, 1.0, w)[:, None]
+    y = np.linspace(1.0, 0.0, h)[None, :]                     # height above the ground
+    ph = 2 * math.pi * k / FLAME_FRAMES
+    mid = 0.22 * y * np.sin(4.2 * y - ph) + 0.10 * y * np.sin(9.0 * y - 2 * ph + 1.0)
+    wide = 0.78 * np.sqrt(y + 0.12) * np.clip(1.0 - y, 0, 1) ** 0.8 * 1.75
+    ragged = 0.30 * y * np.sin(8.0 * x + 7.0 * y - 2 * ph) + 0.16 * y * np.sin(15.0 * x - ph)
+    heat = 1.0 - np.abs(x - mid) / np.maximum(wide, 1e-3) + ragged - 0.25 * y
+    s = _surf(w, h)
+    rgb, alpha = pygame.surfarray.pixels3d(s), pygame.surfarray.pixels_alpha(s)
+    for least, colour in ((0.02, (196, 48, 16)), (0.20, (240, 104, 24)), (0.40, (255, 176, 48)), (0.66, (255, 236, 150))):
+        rgb[heat > least] = colour
+    alpha[:] = np.where(heat > 0.02, 255, 0)
+    del rgb, alpha
+    return s
+
+
+def draw_stuck_sword() -> pygame.Surface:
+    """Dragonbane's hilt and the little of its blade that shows above a dragon's skull."""
+    s = _surf(26, 62)
+    pygame.draw.polygon(s, (255, 214, 130), [(10, 27), (16, 27), (16, 61), (10, 61)])
+    pygame.draw.line(s, (255, 248, 214), (12, 28), (12, 61), 2)
+    pygame.draw.rect(s, (60, 34, 24), (11, 7, 4, 17))
+    for y in range(9, 23, 4):
+        pygame.draw.line(s, (150, 104, 60), (11, y), (14, y + 1))
+    pygame.draw.rect(s, (118, 80, 22), (2, 23, 22, 5), border_radius=2)
+    pygame.draw.rect(s, (240, 196, 84), (2, 23, 22, 3), border_radius=2)
+    pygame.draw.circle(s, (118, 30, 22), (13, 5), 5)
+    pygame.draw.circle(s, (222, 66, 44), (12, 4), 3)
+    return s
+
+
+def build_flame_images() -> list:
+    return [SpriteImage.from_surface(draw_flame(k)) for k in range(FLAME_FRAMES)]
+
+
 def _add_image(surface: pygame.Surface) -> SpriteImage:
     """Sprite whose black pixels are transparent (for additive effects)."""
     import numpy as np
@@ -207,4 +249,5 @@ def build_fx_images() -> dict:
         "fireball": SpriteImage.from_surface(draw_fireball()),
         "bolt": SpriteImage.from_surface(draw_bolt()),
         "ballista": SpriteImage.from_surface(draw_ballista()),
+        "stuck_sword": SpriteImage.from_surface(draw_stuck_sword()),
     }

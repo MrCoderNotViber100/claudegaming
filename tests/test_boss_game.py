@@ -2,6 +2,7 @@ import math
 
 import pygame
 
+from dragonspire.cutscene import Cutscene
 from dragonspire.game import Game
 from dragonspire.player import InputState
 from dragonspire.ui import screens
@@ -52,6 +53,8 @@ def test_killing_the_dragon_finishes_the_fight():
     for _ in range(400):
         g.step(1 / 30, InputState())
         g.frame(1 / 30, [])
+        if isinstance(g.top_scene(), Cutscene):
+            g.top_scene().finish()
         if any(isinstance(s, screens.VictoryScene) for s in g.scenes):
             break
     assert d.state == "dead"

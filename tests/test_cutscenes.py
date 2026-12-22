@@ -1,0 +1,330 @@
+import copy
+import math
+
+import pygame
+import pytest
+
+from dragonspire import cutscenes
+from dragonspire.cutscene import Cutscene
+from dragonspire.game import Game
+from dragonspire.npc_anim import ACTIONS
+from dragonspire.player import InputState
+from dragonspire.ui import screens
+from dragonspire.ui.dialogue_box import DialogueScene
+
+DT = 0.05
+
+
+def _key(k):
+    return pygame.event.Event(pygame.KEYDOWN, key=k, mod=0, unicode="", scancode=0)
+
+
+CLICK = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(10, 10))
+
+
+@pytest.fixture
+def game():
+    g = Game(headless=True, quality="low")
+    g.start_new_game()
+    return g
+
+
+@pytest.fixture(scope="module")
+def shared():
+    g = Game(headless=True, quality="low")
+    g.start_new_game()
+    return g
+
+
+def _snapshot(g):
+    p = g.player
+    return dict(
+        state=copy.deepcopy(g.state.to_dict()), player=(p.x, p.y, p.z, p.yaw, p.pitch, p.health, dict(p.stats)),
+        folk=[(n.id, n.x, n.y, n.facing, n.phase) for n in g.npcs], beasts=[(a.x, a.y, a.phase) for a in g.animals],
+        ground=g.world.heights.tobytes(), version=g.world.version, colliders=len(g.world.colliders), time=g.time,
+        dragon=(g.dragon.x, g.dragon.y, g.dragon.state, g.dragon.hp), sparks=len(g.particles), rng=g.rng.getstate(),
+        respawn=g.respawn_point)
+
+
+def _play(scene, dt=DT):
+    """Let a cutscene run to its end, yielding after every tick."""
+    for _ in range(int(120 / dt)):
+        if scene.closed:
+            return
+        yield scene
+        scene.update(dt)
+    raise AssertionError("the cutscene never ended")
+
+
+SCENES = {"opening": cutscenes.opening, "ending": cutscenes.ending}
+
+
+class Tick:
+    """What the stage looked like at one moment."""
+
+    def __init__(self, sc):
+        st = sc.stage
+        self.index, self.cam = sc.index, sc.camera()
+        self.subject = sc.shot.subject(st)
+        self.actors = [copy.copy(a) for a in st.actors if not a.hidden]
+        self.hero = copy.copy(st.hero)
+        self.fires = len(st.fires)
+        self.sword_stuck = bool(st.sword_stuck)
+        self.head = self.dragon = None
+        if st.dragon is not None:
+            self.dragon = copy.copy(st.dragon.d)
+            self.head = st.dragon.anim.head_world(st.dragon.d)
+
+
+@pytest.fixture(scope="module")
+def films(shared):
+    """Both cutscenes played once from beginning to end: {name: (scene, ticks, what changed in the game)}"""
+    out = {}
+    for name, make in SCENES.items():
+        before = _snapshot(shared)
+        done = []
+        sc = make(shared, lambda done=done: done.append(1))
+        shared.push_scene(sc)
+        ticks = [Tick(sc) for _ in _play(sc)]
+        assert done == [1] and shared.top_scene() is None
+        after = _snapshot(shared)
+        out[name] = sc, ticks, [k for k in before if before[k] != after[k]]
+    return out
+
+
+# ------------------------------------------------------------------ in general
+@pytest.mark.parametrize("name", SCENES)
+def test_a_cutscene_leaves_the_game_as_it_was(films, name):
+    assert films[name][2] == []
+
+
+@pytest.mark.parametrize("name", SCENES)
+def test_a_cutscene_is_neither_too_short_nor_too_long(films, name):
+    assert 25 <= sum(s.seconds for s in films[name][0].shots) <= 60
+
+
+@pytest.mark.parametrize("name", SCENES)
+def test_the_camera_never_enters_a_wall_and_the_subject_is_in_the_picture(shared, films, name):
+    w, r = shared.world, shared.renderer
+    sc, ticks, _ = films[name]
+    seen: dict = {}
+    for t in ticks:
+        cam = t.cam
+        assert w.in_bounds(int(cam.x), int(cam.y)), t.index
+        assert cam.z > w.max_height_in_circle(cam.x, cam.y, 0.12, cam.z) + 0.15, (t.index, cam)
+        pr = r.project(cam, *t.subject)
+        ok = pr is not None and 0 <= pr[0] < r.w and 0 <= pr[1] < r.h
+        ok = ok and w.line_of_sight(cam.x, cam.y, cam.z, *t.subject, 0.1)
+        seen.setdefault(t.index, []).append(ok)
+    assert len(seen) == len(sc.shots)
+    share = {i: round(sum(v) / len(v), 2) for i, v in seen.items()}
+    assert min(share.values()) > 0.6, share
+
+
+@pytest.mark.parametrize("name", SCENES)
+def test_actors_stand_on_open_ground(shared, films, name):
+    w = shared.world
+    for t in films[name][1]:
+        for a in t.actors:
+            assert a.action in ACTIONS
+            assert abs(w.surface_at(a.x, a.y, a.z) - a.z) < 0.75 and a.z < 2.2 + 8.0 * (a.y < 60), (t.index, a.style_key, a.x, a.y)
+            assert w.liquid_at(a.x, a.y) is None, (t.index, a.style_key, a.x, a.y)
+
+
+@pytest.mark.parametrize("event", [_key(pygame.K_SPACE), _key(pygame.K_RETURN), _key(pygame.K_ESCAPE), CLICK])
+def test_skipping(shared, event):
+    done = []
+    sc = cutscenes.opening(shared, lambda: done.append(1))
+    shared.push_scene(sc)
+    sc.on_event(event)
+    assert not sc.closed                     # the click that chose "New Game" must not skip it
+    for _ in range(20):
+        shared.frame(DT, [])
+    shared.frame(DT, [event])
+    assert sc.closed and done == [1] and shared.top_scene() is None
+    sc.on_event(event)
+    assert done == [1]
+
+
+def test_captions_and_every_shot_can_be_drawn(shared):
+    for make in SCENES.values():
+        sc = make(shared, lambda: None)
+        shared.push_scene(sc)
+        said = []
+        while not sc.closed:
+            shared.draw()
+            said.append(sc.caption())
+            for _ in range(8):
+                sc.update(0.1)
+        assert len({c for c in said if c}) >= 4
+
+
+# --------------------------------------------------------------------- opening
+def test_a_new_game_opens_with_the_attack_and_hands_over_smoothly():
+    g = Game(headless=True, quality="low")
+    g.boot()
+    g.begin_play(load=False)
+    sc = g.top_scene()
+    assert isinstance(sc, Cutscene) and not g.toasts
+    cam = None
+    for _ in _play(sc):
+        cam = sc.camera()
+    assert g.top_scene() is None and any("Objective" in t[0] for t in g.toasts)
+    eye = g.player.camera()
+    assert math.dist((cam.x, cam.y, cam.z), (eye.x, eye.y, eye.z)) < 0.25
+    assert abs(cam.yaw - eye.yaw) < 0.05 and abs(cam.pitch - eye.pitch) < 0.05
+    assert g.audio._music_want == "town"
+
+
+def test_the_dragon_burns_the_village_and_people_run(films):
+    ticks = films["opening"][1]
+    over = [t.dragon for t in ticks if t.dragon is not None and 38 < t.dragon.x < 106 and 112 < t.dragon.y < 160]
+    assert {"scythe", "dance", "point", "flee", "cower", "walk"} <= {a.action for t in ticks for a in t.actors}
+    assert max(t.fires for t in ticks) >= 8
+    assert any(d.breathing > 0 for d in over) and min(d.z for d in over) < 14.0
+
+
+def test_continuing_a_save_does_not_replay_the_opening(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAGONSPIRE_HOME", str(tmp_path))
+    g = Game(headless=True, quality="low")
+    g.boot()
+    g.begin_play(load=False)
+    g.top_scene().finish()
+    assert g.save()
+    g.boot()
+    g.begin_play(load=True)
+    assert g.top_scene() is None
+
+
+def test_leaving_during_the_opening_keeps_the_old_save(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAGONSPIRE_HOME", str(tmp_path))
+    g = Game(headless=True, quality="low")
+    g.boot()
+    for _ in range(5):
+        g.frame(DT, [])                      # the world lives on behind the title
+    g.begin_play(load=False)
+    assert not g.worth_saving()
+    g.top_scene().finish()
+    assert g.worth_saving()
+    g.boot()
+    assert not g.worth_saving()
+
+
+# ---------------------------------------------------------------------- ending
+def _slay(g):
+    g.state.set_stage("main", 7)
+    g.open_gate()
+    cx, cy = g.town.poi["arena_center"]
+    g.player.respawn(cx, cy + 8.0, g.world.height_at(cx, cy + 8.0), -math.pi / 2)
+    g.step(1 / 30, InputState())
+    g.dragon.hp = 1.0
+    g.dragon.take_damage(80, "bolt")
+    for _ in range(600):
+        g.step(1 / 30, InputState())
+        if g.state.flag("dragon_slain"):
+            return
+    raise AssertionError("the dragon would not die")
+
+
+def _until(g, cond, seconds=10.0):
+    for _ in range(int(seconds * 30)):
+        if cond():
+            return True
+        g.frame(1 / 30, [])
+    return cond()
+
+
+def _cutscenes(g):
+    return [s for s in g.scenes if isinstance(s, Cutscene)]
+
+
+def _victories(g):
+    return [s for s in g.scenes if isinstance(s, screens.VictoryScene)]
+
+
+def test_the_sword_is_pulled_out_and_the_village_cheers(films):
+    ticks = [t for t in films["ending"][1]]
+    actions = [t.hero.action for t in ticks]
+    assert 0 < actions.index("draw_sword") < actions.index("raise_sword")
+    glad = ("cheer", "clap", "wave", "dance", "bow")
+    crowd = max(sum(a.action in glad and 1 < math.hypot(a.x - t.hero.x, a.y - t.hero.y) < 14 for a in t.actors) for t in ticks)
+    assert crowd >= 30
+
+
+def test_the_sword_stands_in_the_dragon_until_it_is_drawn(films):
+    ticks = films["ending"][1]
+    stuck = [t.sword_stuck for t in ticks]
+    drawn = [t.hero.action for t in ticks].index("draw_sword")
+    assert all(stuck[:drawn]) and not any(stuck[drawn + 1:])
+    hero, head = ticks[drawn].hero, ticks[drawn].head
+    assert math.hypot(hero.x - head[0], hero.y - head[1]) < 1.6
+
+
+def test_ending_then_victory_then_play_among_the_villagers(game):
+    g = game
+    _slay(g)
+    assert _until(g, lambda: _cutscenes(g))
+    assert len(_cutscenes(g)) == 1 and not _victories(g)
+    g.top_scene().finish()
+    assert len(_victories(g)) == 1 and len(g.scenes) == 1
+    p = g.player
+    gx, gy = g.town.poi["village_green"]
+    assert math.hypot(p.x - gx, p.y - gy) < 14 and p.alive
+    assert g.world.max_height_in_circle(p.x, p.y, p.radius) <= p.z + 0.01
+    _until(g, lambda: False, 5.0)
+    assert len(g.scenes) == 1 and not g.state.flag("ending_due")
+    g.frame(1 / 30, [_key(pygame.K_SPACE)])
+    assert g.top_scene() is None
+    _until(g, lambda: False, 5.0)
+    assert not g.scenes
+
+
+def test_the_ending_waits_until_the_player_is_free(game):
+    g = game
+    _slay(g)
+    g.push_scene(screens.InventoryScene(g))
+    g.scenes[-1].pause_world = False
+    _until(g, lambda: False, 4.0)
+    assert not _cutscenes(g) and not _victories(g)
+    g.pop_scene(g.top_scene())
+    assert _until(g, lambda: _cutscenes(g))
+
+
+def test_dying_together_with_the_dragon_still_shows_the_ending(game):
+    g = game
+    _slay(g)
+    g.player.damage(1000.0)
+    assert not g.player.alive
+    assert _until(g, lambda: any(isinstance(s, screens.DeathScene) for s in g.scenes))
+    _until(g, lambda: False, 3.0)
+    assert not _cutscenes(g)
+    g.top_scene().rise()
+    assert _until(g, lambda: _cutscenes(g))
+
+
+def test_a_save_made_before_the_ending_plays_it_after_loading(game):
+    g = game
+    _slay(g)
+    data = copy.deepcopy(g.save_payload())
+    h = Game(headless=True, quality="low")
+    h.start_new_game()
+    h.apply_save(data)
+    assert _until(h, lambda: _cutscenes(h))
+    h.top_scene().finish()
+    h.scenes = []
+    k = Game(headless=True, quality="low")
+    k.start_new_game()
+    k.apply_save(copy.deepcopy(h.save_payload()))
+    _until(k, lambda: False, 5.0)
+    assert not k.scenes
+
+
+def test_the_ending_waits_for_a_conversation(game):
+    g = game
+    _slay(g)
+    npc = g.npcs[0]
+    g.talk_to(npc)
+    assert isinstance(g.top_scene(), DialogueScene)
+    _until(g, lambda: False, 3.0)
+    assert not _cutscenes(g)
+

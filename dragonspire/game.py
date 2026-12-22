@@ -18,11 +18,13 @@ from .challenges import RooftopRun  # noqa: E402
 from .combat import Ballista, FirePatch, sword_strike, update_fire, update_projectiles  # noqa: E402
 from .config import (DEFAULT_QUALITY, MAX_DIST, QUALITY_PRESETS, TARGET_FPS, TEX_SIZE,  # noqa: E402
                      TITLE, WINDOW_SIZE)
+from .cutscene import Cutscene, firework  # noqa: E402
+from .cutscenes import HERO_SPOT, ending, opening  # noqa: E402
 from .dialogue import DialogueRunner  # noqa: E402
 from .dragon import Dragon  # noqa: E402
 from .dragon_anim import DragonAnimator  # noqa: E402
 from .dragon_art import paint_dragon  # noqa: E402
-from .fx_art import build_fx_images  # noqa: E402
+from .fx_art import build_flame_images, build_fx_images  # noqa: E402
 from .items import item_name  # noqa: E402
 from .npc import NPC  # noqa: E402
 from .npc_art import NpcArt, build_portrait  # noqa: E402
@@ -100,6 +102,7 @@ class Game:
         self.haze = build_sky(1024, 512, haze_only=True)
         self.prop_images = build_prop_images()
         self.fx_images = build_fx_images()
+        self.flame_images = build_flame_images()
         self.animal_art = build_animal_art()
         self.sail_images = build_sail_images()
         self.audio = Audio(enabled=not headless, warm=not headless)
@@ -137,6 +140,7 @@ class Game:
         self.folk_tick = 0
         self.show_fps = False
         self.running = True
+        self.entered = False          # past the title screen and the opening
         self.mouse_sens = 0.0026
         self.callouts: list = []      # [text, time_left]
         self.toasts: list = []        # [text, time_left, colour]
@@ -180,6 +184,7 @@ class Game:
     # ------------------------------------------------------------ lifecycle
     def boot(self) -> None:
         """Fresh world behind the title screen."""
+        self.entered = False
         self.start_new_game()
         self.push_scene(screens.TitleScene(self, savefile.has_save()))
         self.audio.play_music("town")
@@ -191,13 +196,21 @@ class Game:
             if data is not None:
                 self.apply_save(data)
         self.scenes = []
+        if load:
+            self._enter_world("Welcome back to Eldmoor")
+        else:
+            self.push_scene(opening(self, lambda: self._enter_world("Eldmoor")))
+
+    def _enter_world(self, greeting: str) -> None:
+        self.entered = True
         self._mouse_mode()
         self.audio.play_music("town")
-        if load:
-            self.add_toast("Welcome back to Eldmoor", GOLD, 4.0)
-        else:
-            self.add_toast("Eldmoor", GOLD, 4.0)
+        self.add_toast(greeting, GOLD, 4.0)
         self.add_toast("Objective: " + objective(self.state, "main"), CREAM, 6.0)
+
+    def worth_saving(self) -> bool:
+        """Has anything been played yet?  Not on the title screen, nor during the opening."""
+        return self.entered
 
     def quit(self) -> None:
         self.running = False
@@ -281,6 +294,8 @@ class Game:
             d.hp = 0.0
             d.state = "dead"
             d.death_reported = True
+            if self.state.flag("ending_due"):        # saved between the last blow and the ending
+                self.victory_timer = 1.0
 
     def _fight_checkpoint(self) -> tuple:
         """Where to rise again during the fight: on the pass, just outside the crater."""
@@ -370,9 +385,22 @@ class Game:
         self._boss_particles(dt)
         if self.victory_timer is not None:
             self.victory_timer -= dt
-            if self.victory_timer <= 0:
+            if self.victory_timer <= 0 and p.alive and self.top_scene() is None:
                 self.victory_timer = None
-                self.push_scene(screens.VictoryScene(self, dict(p.stats)))
+                self.push_scene(ending(self, self._after_ending))
+
+    def _after_ending(self) -> None:
+        """The hero is among the villagers now; the credits roll over their feast."""
+        p = self.player
+        x, y = self.find_spot(*HERO_SPOT)
+        p.respawn(x, y, self.world.max_height_in_circle(x, y, p.radius), math.pi / 2)
+        self.state.clear_flag("ending_due")
+        self.pending_autosave = self.autosave
+        self.projectiles, self.fire_patches = [], []
+        self.shake = 0.0
+        self.particles.clear()
+        self.audio.play_music("victory")
+        self.push_scene(screens.VictoryScene(self, dict(p.stats)))
 
     def _dragon_event(self, e) -> None:
         d = self.dragon
@@ -423,6 +451,7 @@ class Game:
         elif kind == "dead":
             st = self.state
             st.set_flag("dragon_slain")
+            st.set_flag("ending_due")
             for npc in self.npcs:
                 npc.festive = True
             if st.quest_stage("main") < 8:
@@ -767,7 +796,30 @@ class Game:
         out.extend(self.dynamic_sprites(cam))
         return out
 
+    def beast_sprite(self, a: Animal, cam) -> SpriteInstance:
+        img = self.animal_art[(a.kind, *a.frame(), a.view_for(cam.x, cam.y))]
+        return SpriteInstance(a.x, a.y, a.z, a.height, img, tag=a)
+
+    def sail_sprites(self, cam, t: float):
+        """The windmills' sails, which face south."""
+        fx, fy = math.cos(cam.yaw), math.sin(cam.yaw)
+        for (x, y, top) in self.town.windmills:
+            dx, dy = x - cam.x, y + 3.7 - cam.y
+            d = math.hypot(dx, dy)
+            if d <= MAX_DIST and dx * fx + dy * fy >= -1.0:
+                img = self.sail_images[int((t * 0.45 + x) % 1.0 * len(self.sail_images))]
+                yield SpriteInstance(x, y + 3.7, top - 1.3 - SAIL_R, 2 * SAIL_R, img,
+                                     width=2 * SAIL_R * max(0.1, abs(dy) / max(0.1, d)), tag="sails")
+
+    def stage(self):
+        """What a running cutscene shows instead of the living world, or None."""
+        top = self.top_scene()
+        return top.stage if isinstance(top, Cutscene) else None
+
     def dynamic_sprites(self, cam) -> list:
+        stage = self.stage()
+        if stage is not None:
+            return stage.sprites(cam)
         out = []
         lim = MAX_DIST * MAX_DIST
         fx, fy = math.cos(cam.yaw), math.sin(cam.yaw)
@@ -779,24 +831,13 @@ class Game:
         for npc in self.npcs:
             if not visible(npc.x, npc.y):
                 continue
-            view, mirror = npc.view_for(cam.x, cam.y)
-            key = ("side_m" if mirror else "side") if view == "side" else view
-            pic = self.npc_art.sprite(npc.style_key, npc.style, key, npc.frame())
-            out.append(SpriteInstance(npc.x, npc.y, npc.z + pic.base * npc.height, pic.height * npc.height, pic.image,
-                                      tag=npc))
+            out.append(self.npc_art.billboard(npc, cam))
         for a in self.animals:
             if visible(a.x, a.y) and (a.x - cam.x) ** 2 + (a.y - cam.y) ** 2 < 40 * 40:
-                img = self.animal_art[(a.kind, *a.frame(), a.view_for(cam.x, cam.y))]
-                out.append(SpriteInstance(a.x, a.y, a.z, a.height, img, tag=a))
+                out.append(self.beast_sprite(a, cam))
         fx_img = self.fx_images
         t = self.time
-        for (x, y, top) in self.town.windmills:
-            if visible(x, y):                       # the sails face south
-                turn = (t * 0.45 + x) % 1.0
-                img = self.sail_images[int(turn * len(self.sail_images))]
-                edge = abs(y + 3.7 - cam.y) / max(0.1, math.hypot(x - cam.x, y + 3.7 - cam.y))
-                out.append(SpriteInstance(x, y + 3.7, top - 1.3 - SAIL_R, 2 * SAIL_R, img,
-                                          width=2 * SAIL_R * max(0.1, edge), tag="sails"))
+        out += self.sail_sprites(cam, t)
         if self.tracker is not None:
             for pk in self.tracker.pickups:
                 if pk.taken or not visible(pk.x, pk.y):
@@ -1009,9 +1050,10 @@ class Game:
             self._fireworks(dt)
 
     def _fireworks(self, dt: float) -> None:
-        """After the dragon falls, Eldmoor celebrates over the market square."""
-        mx, my = self.town.poi["market_square"]
+        """After the dragon falls, Eldmoor celebrates over the market square and the village green."""
         p = self.player
+        mx, my = min((self.town.poi[k][:2] for k in ("market_square", "village_green")),
+                     key=lambda q: math.hypot(p.x - q[0], p.y - q[1]))
         if math.hypot(p.x - mx, p.y - my) > 60:
             return
         self.firework_timer -= dt
@@ -1019,10 +1061,7 @@ class Game:
             return
         self.firework_timer = self.rng.uniform(1.2, 3.0)
         x, y = mx + self.rng.uniform(-14, 14), my + self.rng.uniform(-14, 14)
-        z = 24 + self.rng.uniform(0, 8)
-        col = self.rng.choice([(255, 90, 70), (255, 210, 90), (120, 200, 255), (180, 255, 140), (255, 140, 230)])
-        self.particles.emit(x, y, z, 90, col, color_end=(60, 40, 30), speed=7.0, life=1.6, spread=0.2,
-                            gravity=3.0, size=0.12, drag=1.2)
+        firework(self.particles, self.rng, x, y, 24 + self.rng.uniform(0, 8))
         self.sfx_at("explosion", x, y, 0.35)
 
     def add_toast(self, msg: str, color=CREAM, seconds: float = 3.5) -> None:
@@ -1162,6 +1201,8 @@ class Game:
         return self.player.camera()
 
     def decals(self) -> list:
+        if self.stage() is not None:
+            return self.stage().decals()
         out = []
         d = self.dragon
         if d is not None and d.state != "dormant":
@@ -1180,8 +1221,9 @@ class Game:
             cam.z += self.rng.uniform(-0.08, 0.08) * k
             cam.yaw += self.rng.uniform(-0.012, 0.012) * k
             cam.pitch += self.rng.uniform(-0.012, 0.012) * k
-        frame = self.renderer.render(cam, self.visible_sprites(cam), self.time, self.decals())
-        self.particles.draw(self.renderer, frame, cam)
+        show = self.stage() or self
+        frame = self.renderer.render(cam, self.visible_sprites(cam), show.time, self.decals())
+        show.particles.draw(self.renderer, frame, cam)
         pygame.surfarray.blit_array(self.frame_surf, frame)
         view = self.frame_surf
         if abs(cam.roll) > 0.004:
@@ -1350,7 +1392,7 @@ class Game:
             self.fps = self.clock.get_fps()
             self.frame(dt, pygame.event.get())
             pygame.display.flip()
-        if self.top_scene() is None or not isinstance(self.scenes[0], screens.TitleScene):
+        if self.worth_saving():
             self.save()
         self.settings.save()
         pygame.quit()

@@ -79,7 +79,9 @@ def test_title_new_game_and_continue(tmp_path, monkeypatch):
     assert isinstance(title, TitleScene)
     assert not title.menu.items[1].enabled          # no save yet: Continue disabled
     g.frame(1 / 30, [key(pygame.K_RETURN)])         # New Game
-    g.frame(1 / 30, [])
+    for _ in range(20):
+        g.frame(1 / 30, [])
+    g.frame(1 / 30, [key(pygame.K_SPACE)])          # skip the opening
     assert g.top_scene() is None and g.player is not None
     g.state.gold = 77
     g.player.x += 3.0

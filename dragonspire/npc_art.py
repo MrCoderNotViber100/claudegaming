@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 import pygame
 
 from .npc_anim import ACTIONS, H_U, Arm, _dir, layout, skeleton
-from .renderer import SpriteImage
+from .renderer import SpriteImage, SpriteInstance
 
 W_U = 32                       # width of a standing person; the middle is x = 16
 OX, OY = 64, 56                # room beside and above the person for arms and tools
@@ -802,6 +802,12 @@ class NpcArt:
                 out = self._draw(style, view, frame)
             self.cache[k] = out
         return out
+
+    def billboard(self, who, cam) -> SpriteInstance:
+        """Somebody (an NPC, or an actor in a cutscene) as the camera sees them."""
+        view, mirror = who.view_for(cam.x, cam.y)
+        pic = self.sprite(who.style_key, who.style, view + "_m" if mirror else view, who.frame())
+        return SpriteInstance(who.x, who.y, who.z + pic.base * who.height, pic.height * who.height, pic.image, tag=who)
 
     @staticmethod
     def _draw(style, view, frame) -> NpcSprite:

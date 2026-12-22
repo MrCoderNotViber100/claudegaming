@@ -505,6 +505,63 @@ def _sfx_blip(rng, v):
     return _norm(pluck(note("A5"), 0.3, bright=0.7, decay=6.0), 0.22)
 
 
+def _voices(rng, dur: float, count: int, lo: float, hi: float, glide, rough: float = 0.03) -> np.ndarray:
+    """A crowd shouting "aah": every voice has its own pitch, start and vowel."""
+    n = _n(dur)
+    out = np.zeros(n)
+    for _ in range(count):
+        m = _n(dur * rng.uniform(0.55, 0.95))
+        t = _time(m)
+        k = t / t[-1]
+        f = rng.uniform(lo, hi) * glide(k) * (1 + rough * _norm(_band(rng.uniform(-1, 1, m), 0, 9)))
+        ph = _phase(f)
+        voice = sum(np.sin(h * ph) / h ** 1.1 for h in range(1, 9))
+        vowel = rng.uniform(650, 950)
+        voice = _band(voice, vowel * 0.55, vowel * 1.8, 1) + 0.12 * _noise(rng, m, 1200, 4200)
+        i = int(rng.uniform(0, n - m))
+        out[i:i + m] += _norm(voice) * _bump(m, 0.7) * rng.uniform(0.5, 1.0)
+    return out
+
+
+def _sfx_cheer(rng, v):
+    """The whole village at once, with some clapping."""
+    dur = 2.8
+    crowd = _voices(rng, dur, 26, 150, 420, lambda k: 0.86 + 0.24 * np.sin(k * math.pi))
+    n = len(crowd)
+    claps = np.zeros(n)
+    for _ in range(90):
+        m = _n(0.05)
+        i = int(rng.uniform(0, n - m))
+        claps[i:i + m] += _noise(rng, m, 900, 3800) * _decay(_time(m), 90.0, 0.001) * rng.uniform(0.3, 1.0)
+    return _norm(_norm(crowd) + 0.35 * claps, 0.75)
+
+
+def _sfx_scream(rng, v):
+    """Frightened people, near and far."""
+    return _norm(_voices(rng, 1.7, 5, 420, 760, lambda k: 1.12 - 0.3 * k, 0.05), 0.5)
+
+
+def _sfx_strain(rng, v):
+    """Steel grinding against bone."""
+    n = _n(2.4)
+    t = _time(n)
+    grind = _noise(rng, n, 500, 2600) * np.clip(_norm(_band(rng.uniform(-1, 1, n), 2, 14)), 0, 1) ** 1.5
+    creak = np.sin(_phase(180 + 60 * np.sin(TAU * 1.3 * t))) * 0.12
+    return _norm((grind + creak) * _bump(n, 0.6), 0.4)
+
+
+def _sfx_unsheathe(rng, v):
+    """A sword comes free and goes on ringing."""
+    n = _n(2.6)
+    t = _time(n)
+    k = np.minimum(1.0, t / 0.35)
+    scrape = _noise(rng, n, 2200, 9000) * k * np.exp(-np.maximum(0.0, t - 0.3) * 16) * 0.5
+    late = np.maximum(0.0, t - 0.3)
+    ring = sum(a * np.sin(TAU * f * t) * np.exp(-late * d) for f, a, d in
+               ((1318, 0.5, 1.7), (2637, 0.7, 2.2), (3951, 0.5, 3.0), (5920, 0.3, 4.5))) * (t > 0.24)
+    return _norm(scrape + ring * np.minimum(1.0, np.maximum(0.0, t - 0.24) / 0.02), 0.6)
+
+
 def _sfx_swim(rng, v):
     n = _n(0.3)
     return _norm(_noise(rng, n, 250, 2200) * _bump(n, 1.3), 0.3)
@@ -520,9 +577,10 @@ SFX = {
     "ballista": _sfx_ballista, "wing": _sfx_wing, "checkpoint": _sfx_checkpoint, "beep": _sfx_beep,
     "go": _sfx_go, "bird": _sfx_bird, "heal": _sfx_heal, "shop": _sfx_shop, "breath": _sfx_breath,
     "stomp": _sfx_stomp, "swim": _sfx_swim, "blip": _sfx_blip,
+    "cheer": _sfx_cheer, "scream": _sfx_scream, "strain": _sfx_strain, "unsheathe": _sfx_unsheathe,
 }
 SOUND_NAMES = tuple(SFX)
-VARIANTS = {"step": 4, "bird": 4, "lute": 3, "swim": 2, "wallrun": 2, "type": 3}
+VARIANTS = {"step": 4, "bird": 4, "lute": 3, "swim": 2, "wallrun": 2, "type": 3, "cheer": 2, "scream": 3}
 
 
 def synth(name: str, variant: int = 0) -> np.ndarray:
