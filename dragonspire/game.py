@@ -995,8 +995,10 @@ class Game:
         trial = self.trial
         if trial is not None and trial.counting_down:
             inp = InputState(look_dx=inp.look_dx, look_dy=inp.look_dy)
-        if self.tale is not None and self.tale.chapter.hands_full:
-            inp.sprint = False
+        if self.tale is not None:
+            p.pace = self.tale.chapter.pace
+            if self.tale.chapter.hands_full:
+                inp.sprint = False
         events = p.update(dt, inp, self.world)
         for e in events:
             if e in MOVE_CALLOUTS:

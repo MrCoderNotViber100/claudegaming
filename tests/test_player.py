@@ -79,6 +79,26 @@ def test_mantle_ledge_within_reach():
     assert p.x > 6.0
 
 
+def test_mantle_onto_rough_rock():
+    """A stone a hand higher beside the ledge is no reason to let go of it."""
+    w = flat()
+    for y in range(48):
+        w.set_rect(6, y, 8, y + 1, 1.9 + 0.3 * (y % 2))
+    for y in (10.1, 10.5, 10.9, 11.5):
+        p = Player(4.6, y, 0.0, yaw=0.0)
+        run(p, w, 4.0, script=lambda t: InputState(forward=1.0, jump=t % 0.8 < DT, jump_held=True))
+        assert p.x > 7.0, y
+
+
+def test_no_mantle_onto_a_ledge_with_a_wall_on_it():
+    w = flat()
+    w.set_rect(6, 0, 7, 48, 1.5)
+    w.set_rect(7, 0, 48, 48, 2.6)
+    p = Player(4.6, 10.5, 0.0, yaw=0.0)
+    run(p, w, 1.2, script=_push_and_jump)
+    assert p.z < 2.0
+
+
 def test_no_mantle_beyond_reach():
     w = flat()
     w.set_rect(6, 0, 9, 48, 3.6)

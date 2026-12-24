@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from .dragon import STUN_BREAK, Dragon, _angle_diff
 
 SIZE = 0.72
-MAX_HP = 600.0
+MAX_HP = 800.0                   # as much as four falls take
 RUN_DAMAGE = 26.0
 CHARGE_DAMAGE = 30.0
 REFUGE = 1.9                      # who stands higher than this above the crater floor is breathed at, not charged
@@ -160,8 +160,7 @@ class Raid:
                     self.height + 1.5 * math.sin(d.t * 0.6), 17.0, dt, turn=2.0)
             self.wait -= dt
             if self.wait <= 0 and (self._lure is not None or getattr(player, "alive", True)):
-                self._warn(d, world, player)
-                ev.append(("warn", self.stripe))
+                self.warn(d, world, player, ev)
         elif self.plan == "approach":
             self.t += dt
             d.move_to(*hermite(self.p0, self.v0, self.p1, self.v1, self.seconds, self.t), dt)
@@ -171,7 +170,8 @@ class Raid:
             self._run(d, dt, world, player, ev)
         self._keep_clear(d, dt, world)
 
-    def _warn(self, d, world, player) -> None:
+    def warn(self, d, world, player, ev: list) -> None:
+        """Choose a stripe, show it, and come."""
         if self._lure is not None:
             tx, ty = self._lure
             self._lure = None
@@ -189,6 +189,7 @@ class Raid:
         self.p1, self.v1 = (x, y, self.levels[0]), (ux * self.SPEED, uy * self.SPEED, 0.0)
         self.seconds = max(2.0, math.dist(self.p0, self.p1) / 22.0)
         self.plan, self.t = "approach", 0.0
+        ev.append(("warn", self.stripe))
 
     def _levels(self, world, x: float, y: float) -> list:
         """How high to fly along the run, every two metres: well above the roofs."""
@@ -244,7 +245,9 @@ class Watch:
     RADIUS = 5.0                  # of the ground she sees
     SPEED = 8.0                   # of her gaze along the road
     HEIGHT = 17.0
-    PATIENCE = 0.8                # seconds in her gaze before she is sure
+    PATIENCE = 0.55               # seconds in her gaze before she is sure
+    DAMAGE = 36.0                 # of each ball of fire: this road is for hiding, not for running
+    LINGER = 2.6                  # ... and that she goes on looking where she last saw somebody
     label = ""
 
     def __init__(self, path, seed: int = 5):
@@ -260,7 +263,7 @@ class Watch:
         self.gaze = self.at(self.g)
         self.exposure = 0.0               # 0..1: how sure she is
         self.volley, self.cooldown, self.timer = 0, 0.0, 0.0
-        self.at_sound = self.gaze
+        self.at_sound, self.stay = self.gaze, 1.6
 
     def begin(self, d) -> None:
         pass
@@ -268,7 +271,7 @@ class Watch:
     def call(self, x: float, y: float) -> None:
         """Something is heard at (x, y): she hurries to look there."""
         if self.plan == "sweep":
-            self.plan, self.timer, self.at_sound = "listen", 0.0, (x, y)
+            self.plan, self.timer, self.at_sound, self.stay = "listen", 0.0, (x, y), 1.6
 
     def at(self, s: float) -> tuple:
         """The point ``s`` metres along the road."""
@@ -310,7 +313,7 @@ class Watch:
             self._look(self.at_sound, dt)
             if math.dist(self.gaze, self.at_sound) < 0.5:
                 self.timer += dt
-                if self.timer > 1.6:                             # nothing here
+                if self.timer > self.stay:                       # nothing here
                     self.plan, self.g = "sweep", self.along(*self.gaze)
                     self.dir = self.rng.choice((-1.0, 1.0))
         else:
@@ -319,7 +322,7 @@ class Watch:
             return
         self.exposure = min(1.0, self.exposure + dt / self.PATIENCE) if seen else max(0.0, self.exposure - dt / 1.2)
         if self.exposure >= 1.0:
-            self.plan, self.timer, self.volley, self.cooldown = "strike", 0.0, 3, 0.45
+            self.plan, self.timer, self.volley, self.cooldown = "strike", 0.0, 4, 0.1
             ev.append(("spotted",))
         self._fly(d, dt, world)
 
@@ -330,12 +333,14 @@ class Watch:
         if seen:
             self._look((player.x, player.y), dt)
             if self.cooldown <= 0 and self.volley > 0:
-                ev.append(("fireball", d._fireball(player, 0.8)))
+                shot = d._fireball(player, 0.8)
+                shot.damage = self.DAMAGE
+                ev.append(("fireball", shot))
                 self.volley -= 1
-                self.cooldown = 0.6
+                self.cooldown = 0.5
         if self.timer > 3.2 or (not seen and self.timer > 1.2) or (self.volley == 0 and self.cooldown <= 0):
-            self.plan, self.exposure = "sweep", 0.3
-            self.g = self.along(*self.gaze)
+            self.plan, self.exposure = "listen", 0.4             # where did they go?
+            self.timer, self.at_sound, self.stay = 0.0, self.gaze, self.LINGER
 
     def _look(self, at, dt: float) -> None:
         dx, dy = at[0] - self.gaze[0], at[1] - self.gaze[1]
@@ -371,7 +376,7 @@ class Duel:
 
     HALF = 1.7                    # half the width of the stripe
     TIMES = {"circle": (4.2, 3.4, 2.6), "aim": (1.8, 1.45, 1.2), "lock": (0.55, 0.5, 0.42), "charge": (19.0, 22.0, 25.0)}
-    LABELS = {"circle": "She is choosing her line", "settle": "She is coming down!",
+    LABELS = {"circle": "She is choosing her line", "burn": "Get off the glowing ground!", "settle": "She is coming down!",
               "aim": "She takes aim - get a tower behind you!", "lock": "NOW - step aside!", "charge": "NOW - step aside!",
               "skid": "She is turning round!", "dive": "Get off that tower!"}
 
@@ -380,11 +385,12 @@ class Duel:
         self.rng = random.Random(seed)
         self.falls = 0                    # how often she has been brought down
         self.spit = 1                     # fireballs before she lands
+        self.raid = Raid((0.0, 0.0), seed=seed)     # once hurt she burns a stripe or two first
         self.reset()
 
     def reset(self) -> None:
         self.plan, self.t, self.stripe, self.baited = None, 0.0, None, False
-        self.left, self.away, self.rammed = 0, 0.0, False
+        self.left, self.away, self.rammed, self.runs = 0, 0.0, False, 0
 
     @property
     def label(self) -> str:
@@ -405,6 +411,7 @@ class Duel:
         self.seconds = self.timing("circle") if seconds is None else seconds
         self.a = math.atan2(d.y - d.cy, d.x - d.cx)
         self.shots, self.shot_in = self.spit, 0.9
+        self.runs = min(self.falls, 2)
 
     def think(self, d, dt: float, world, player, ev: list) -> None:
         self.t += dt
@@ -434,10 +441,32 @@ class Duel:
             d._start_dive(player)                                # nobody hides on a tower
             self._set("dive")
             ev.append(("dive",))
+        elif self.runs > 0:
+            self._burn(d, world, player, ev)
+        else:
+            self._land(d, world, player)
+
+    def _burn(self, d, world, player, ev) -> None:
+        self.runs -= 1
+        self._set("burn")
+        self.raid.warn(d, world, player, ev)
+
+    def _do_burn(self, d, dt, world, player, ev) -> None:
+        self.raid.think(d, dt, world, player, ev)
+        self.stripe = self.raid.stripe
+        if self.raid.plan != "circle":
             return
+        if self.runs > 0 and getattr(player, "alive", True):
+            self._burn(d, world, player, ev)
+        else:
+            self._land(d, world, player)
+
+    def _land(self, d, world, player) -> None:
         spot = self._landing(d, world, player)
         if spot is None:
+            runs = self.runs
             self._circle(d, 1.2)
+            self.runs = runs
             return
         self.p0, self.v0, self.p1 = (d.x, d.y, d.z), (d.vx, d.vy, d.vz), (*spot, d.floor)
         self.seconds = max(1.1, math.dist(self.p0, self.p1) / 13.0)

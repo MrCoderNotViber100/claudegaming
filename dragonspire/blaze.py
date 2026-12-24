@@ -10,6 +10,7 @@ AGAIN = 50.0                   # ... and when somebody tries once more
 SPREAD = 0.02                  # added every second by each fire
 RESCUE = 4.0                   # taken off by bringing somebody down
 DOUSE = 3.0                    # ... and by putting out a fire
+SOAKED = 60.0                  # seconds that wet thatch does not catch again
 FLAME_R, FLAME_DPS = 1.15, 15.0
 CHAIN_EVERY = 1.6              # seconds a bucket chain needs for a fire
 
@@ -22,6 +23,7 @@ class Fire:
     size: float = 3.0
     burning: bool = True
     age: float = 9.0           # seconds since it was lit
+    wet: float = 0.0           # seconds until it can burn again
 
 
 @dataclass(eq=False)
@@ -89,6 +91,7 @@ class Blaze:
         if not self.bucket or not fire.burning:
             return False
         self.bucket = fire.burning = False
+        fire.wet = SOAKED
         self._change(-DOUSE)
         return True
 
@@ -101,7 +104,7 @@ class Blaze:
         """Dragon fire comes down here."""
         self._change(0.12)
         for f in self.fires:
-            if not f.burning and math.hypot(f.x - x, f.y - y) < 2.4:
+            if not f.burning and f.wet <= 0 and math.hypot(f.x - x, f.y - y) < 2.4:
                 f.burning, f.age = True, 0.0
 
     def again(self) -> None:
@@ -116,6 +119,7 @@ class Blaze:
         events = []
         for f in self.fires:
             f.age += dt
+            f.wet = max(0.0, f.wet - dt)
         if self.chains:
             self._change(-4.0 * dt)
             self.wait -= dt

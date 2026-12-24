@@ -51,6 +51,7 @@ class Player:
         self.base_plane = PLANE_LEN       # field of view (settings)
         self.bob_scale = 1.0              # head bob amount (settings)
         self.respawn(x, y, z, yaw)
+        self.pace = 1.0                      # below 1 with something heavy in one's arms
         self.stats = {"jumps": 0, "wallruns": 0, "mantles": 0, "vaults": 0,
                       "rolls": 0, "distance": 0.0, "deaths": 0, "walljumps": 0}
         self.god = False
@@ -177,7 +178,7 @@ class Player:
         elif can_sprint:
             target = SPRINT_SPEED
         else:
-            target = WALK_SPEED
+            target = WALK_SPEED * self.pace
         hs = math.hypot(self.vx, self.vy)
 
         # ---- stamina
@@ -399,7 +400,7 @@ class Player:
         tx = self.x - nx * (2 * r + 0.15)
         ty = self.y - ny * (2 * r + 0.15)
         tz = world.max_height_in_circle(tx, ty, r, hl)
-        if tz > hl + 0.05:
+        if tz > hl + STEP_HEIGHT:            # a wall on top; rough stone is no matter
             return None
         if tz + BODY_HEIGHT > world.ceiling_in_circle(self.x, self.y, r, self.z) + 0.02:
             return None                  # there is a ceiling in the way

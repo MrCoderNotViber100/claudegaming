@@ -26,6 +26,7 @@ class Chapter:
     start = (64.0, 80.0, -math.pi / 2)        # where the player begins it
     keeps_place = True                        # go on from where one saved, or from the start?
     hands_full = False                        # no running, no sword
+    pace = 1.0                                # how fast one walks
     defeat = ""                               # heading when it is lost without dying
     tips = ("Crouch (Ctrl) just before landing from a height to roll.",)
     sounds = (("bird", 0.25),)                # what one hears now and then: (sound, volume)
@@ -81,6 +82,29 @@ class Chapter:
         return {}
 
     # ---- shared
+    def burning_run(self, e) -> bool:
+        """What it looks and sounds like when she burns a stripe of ground."""
+        g, kind, d = self.game, e[0], self.game.dragon
+        if kind == "warn":
+            g.sfx_at("roar", d.x, d.y, 1.4)
+        elif kind == "breath_start":
+            g.sfx_at("breath", d.x, d.y, 1.6)
+        elif kind == "player_hit":
+            g._event_effects(e[2])
+            g.shake = max(g.shake, 0.8)
+        elif kind == "scorch":
+            _, x, y = e
+            z = g.world.height_at(x, y)
+            if g.world.liquid_at(x, y) is None:
+                g.fire_patches.append(FirePatch(x, y, z, 1.35, 6.0, 12.0))
+            g.particles.emit(x, y, z + 0.4, 12, (255, 200, 90), color_end=(120, 30, 10), speed=3.4, life=0.8, spread=0.5,
+                             up=1.6, gravity=2.0, size=0.11)
+            if math.hypot(x - g.player.x, y - g.player.y) < 9:
+                g.shake = max(g.shake, 0.5)
+        else:
+            return False
+        return True
+
     def place(self, x: float, y: float, yaw: float, z: float | None = None) -> None:
         g = self.game
         p = g.player
@@ -144,7 +168,7 @@ class NightOfFire(Chapter):
         ground = self.tale.ground
         self.blaze = Blaze(ground.fires, ground.souls, ground.water)
         self.blaze.load(data)
-        self.told = set()
+        self.told = 0
         self.hint_in = 7.0
         self.taken = False
         self.tale.cast(words.FOLK_NIGHT)
@@ -254,34 +278,14 @@ class NightOfFire(Chapter):
 
     def dragon_event(self, e) -> bool:
         g, kind = self.game, e[0]
-        d = g.dragon
-        if kind == "warn":
-            g.sfx_at("roar", d.x, d.y, 1.4)
-            if len(self.told) < 3:
-                self.told.add(len(self.told))
-                g.add_toast("The ground glows where her fire will fall. Get off it!", RED, 3.5)
-            return True
-        if kind == "scorch":
-            _, x, y = e
-            z = g.world.height_at(x, y)
-            self.blaze.scorch(x, y)
-            if g.world.liquid_at(x, y) is None:
-                g.fire_patches.append(FirePatch(x, y, z, 1.35, 6.0, 12.0))
-            g.particles.emit(x, y, z + 0.4, 12, (255, 200, 90), color_end=(120, 30, 10), speed=3.4, life=0.8, spread=0.5,
-                             up=1.6, gravity=2.0, size=0.11)
-            if math.hypot(x - g.player.x, y - g.player.y) < 9:
-                g.shake = max(g.shake, 0.5)
-            return True
-        if kind == "breath_start":
-            g.sfx_at("breath", d.x, d.y, 1.6)
-            return True
-        if kind == "player_hit":
-            g._event_effects(e[2])
-            g.shake = max(g.shake, 0.8)
-            if self.blaze.spill():
-                g.add_toast("The bucket goes flying!", CREAM, 2.5)
-            return True
-        return False
+        if kind == "warn" and self.told < 3:
+            self.told += 1
+            g.add_toast("The ground glows where her fire will fall. Get off it!", RED, 3.5)
+        elif kind == "scorch":
+            self.blaze.scorch(*e[1:])
+        elif kind == "player_hit" and self.blaze.spill():
+            g.add_toast("The bucket goes flying!", CREAM, 2.5)
+        return self.burning_run(e)
 
     def rise(self) -> None:
         super().rise()
@@ -397,6 +401,7 @@ class AshenPass(Chapter):
     start = (87.5, 31.0, 0.0)
     keeps_place = False
     hands_full = True
+    pace = 0.8
     tips = ("The light on the ground is where she is looking. Go when it has gone by.",
             "She cannot see you under the wardens' stone roofs.",
             "When the egg knocks she comes to look. Be under a roof by then.",
@@ -526,6 +531,7 @@ class FathersBones(Chapter):
             "Broken towers still stop her. Small pillars do not.",
             "She breathes at anyone who climbs. Keep your feet on the ground.")
     SHOUTS = {"aim": ("\"Get a tower behind you!\"", "\"She's going to run at you!\"", "\"Behind you! No - put it BEHIND you!\""),
+              "warn": ("\"The ground's glowing! Like in the square!\"", "\"She's coming round again!\""),
               "lock": ("\"Jump aside! NOW!\"", "\"NOW!\"", "\"Move!\""),
               "rammed": ("\"Get up! Please get up!\"",),
               "crash_stone": ("\"She hit it! She hit the tower!\"", "\"Is she all right?\"", "\"Don't... don't hurt her too much!\"")}
@@ -537,7 +543,7 @@ class FathersBones(Chapter):
         self.crumbs(data.get("broken"))
         try:
             d.hp = max(1.0, min(d.max_hp, float(data.get("hp", d.max_hp))))
-            d.mind.falls = max(0, min(2, int(data.get("falls", 0))))
+            d.mind.falls = max(0, min(3, int(data.get("falls", 0))))
         except (TypeError, ValueError):
             d.hp, d.mind.falls = d.max_hp, 0
         d.mind.spit, d.enraged = 1 + d.mind.falls, d.mind.falls >= 2
@@ -650,7 +656,9 @@ class FathersBones(Chapter):
             g.add_toast("Cindrath cannot rise.", GOLD, 6.0)
             self.tale.go(6)
             return True
-        return False
+        if kind == "warn":
+            self.shout(kind)
+        return (kind in ("warn", "scorch") or d.mind.plan == "burn") and self.burning_run(e)
 
     def ask(self) -> None:
         """What is the sword for?"""

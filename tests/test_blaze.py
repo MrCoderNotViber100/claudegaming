@@ -100,6 +100,7 @@ def test_her_fire_lights_what_was_out():
     f = b.fires[0]
     b.fill()
     b.douse(f)
+    run(b, 61)                                                   # dry again
     b.scorch(f.x + 1.0, f.y)
     assert f.burning
     level = b.level
@@ -137,3 +138,15 @@ def test_it_can_be_saved_and_loaded():
     assert [f.burning for f in c.fires] == [f.burning for f in b.fires]
     c.load({"level": "what", "safe": 7, "out": None})             # a damaged save changes nothing
     assert c.level == 44.5
+
+
+def test_what_was_just_put_out_is_too_wet_to_burn():
+    b = blaze()
+    f = b.fires[0]
+    b.fill()
+    assert b.douse(f)
+    b.scorch(f.x, f.y)
+    assert not f.burning
+    run(b, 61)
+    b.scorch(f.x, f.y)
+    assert f.burning

@@ -319,6 +319,47 @@ def test_the_egg_knocks_and_she_comes_to_look(game):
     assert game.dragon.mind.exposure == 0.0
 
 
+def _through_the_pass(game, careful, seconds=150.0):
+    """Follow the road with the egg; (seconds it took, health lost), or None if it ended badly."""
+    from dragonspire.player import InputState
+    t = begin(game, 4)
+    game.open_gate()
+    p, w, mind, ch = game.player, game.world, game.dragon.mind, t.chapter
+    p.god = False
+    p.respawn(87.5, 31.0, w.surface_at(87.5, 31.0, 0.0), 0.0)
+    spent, lost = 0.0, 0.0
+    while t.stage == 4 and spent < seconds:
+        spent += DT
+        here = t.ground.shelter_at(p.x, p.y, p.z)
+        go = True
+        if careful and here is not None and abs(p.x - here.x) < 0.8:
+            gone = mind.gaze[0] < p.x - 7 or mind.gaze[0] > p.x + 22 or (mind.dir > 0 and mind.gaze[0] > p.x + 7)
+            go = mind.plan == "sweep" and ch.knock_in > 6.0 and gone
+        inp = InputState()
+        if go:
+            x, y = mind.at(mind.along(p.x, p.y) + 3.0) if p.x > 93.5 else (95.0, 30.8)
+            p.yaw = math.atan2(y - p.y, x - p.x)
+            rise = max(w.surface_at(p.x + math.cos(p.yaw) * k, p.y + math.sin(p.yaw) * k, p.z + 0.2) for k in (0.5, 0.8)) - p.z
+            inp = InputState(forward=1.0, jump=rise > 0.38 and p.on_ground, jump_held=rise > 0.3 or not p.on_ground)
+        before = p.health
+        game.step(DT, inp)
+        lost += max(0.0, before - p.health)
+        if not p.alive:
+            return None
+    return (spent, lost) if t.stage == 5 else None
+
+
+def test_the_pass_is_no_stroll(game):
+    """Whoever simply walks through is burnt; whoever goes from roof to roof is not."""
+    out = _through_the_pass(game, careful=False)
+    assert game.player.x > 100 and (out is None or out[1] >= 40)
+
+
+def test_from_roof_to_roof_one_gets_through_unhurt(game):
+    out = _through_the_pass(game, careful=True)
+    assert out is not None and out[1] == 0 and 30 < out[0] < 120
+
+
 def test_the_end_of_the_pass_is_the_crater(game):
     t = begin(game, 4)
     put(game, 153.0, 31.5)

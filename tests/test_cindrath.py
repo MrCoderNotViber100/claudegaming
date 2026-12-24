@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from dragonspire.cindrath import (CHARGE_DAMAGE, MAX_HP, RUN_DAMAGE, Cindrath, Duel, Raid, Stone, Watch)
+from dragonspire.cindrath import (CHARGE_DAMAGE, MAX_HP, RUN_DAMAGE, Cindrath, Duel, Raid, Stone, Watch, beside)
 from dragonspire.dragon import Dragon
 from dragonspire.materials import M
 from dragonspire.world import World
@@ -196,6 +196,17 @@ def test_a_glimpse_is_forgiven():
     assert "spotted" not in kinds(ev) and d.mind.exposure == 0.0
 
 
+def test_she_lingers_where_she_saw_somebody():
+    w, d, p = canyon(), watcher(), Dummy(60, 30)
+    ev = []
+    while "spotted" not in kinds(ev):
+        ev += run(d, w, p, 0.5)
+    p.x = 51.5                                                   # under the roof
+    near = []
+    run(d, w, p, 4.0, lambda t: near.append(math.dist(d.mind.gaze, (60, 30))))
+    assert max(near[60:]) < 9.0                                  # still about
+
+
 def test_a_sound_makes_her_look():
     w, d, p = canyon(), watcher(), Dummy(51.5, 30)
     run(d, w, p, 2.0)
@@ -242,6 +253,41 @@ def test_she_aims_then_locks_then_charges():
         at.setdefault(e[1], e[0])
     assert at["aim"] < at["lock"] < at["charge"]
     assert at["charge"] - at["lock"] >= 0.35
+
+
+def test_once_hurt_she_burns_the_crater_before_she_lands():
+    for falls in (0, 1, 2):
+        w, stones = ring()
+        d, p = duellist(stones), Dummy(46, 40, 8.0)
+        d.mind.falls, d.mind.spit = falls, 0
+        seen = []
+        ev = run(d, w, p, 40.0, lambda t: seen.append((d.mind.plan, d.mind.stripe)))
+        ks = kinds(ev)
+        first = ks[:ks.index("aim")]
+        assert first.count("warn") == falls, falls
+        assert ("scorch" in first) == (falls > 0)
+        assert ("player_hit" in first) == (falls > 0)             # who stands still is burnt
+        if falls:
+            assert any(plan == "burn" and stripe is not None for plan, stripe in seen)
+
+
+def test_her_fire_misses_who_leaves_the_stripe():
+    w, stones = ring()
+    d, p = duellist(stones), Dummy(46, 40, 8.0)
+    d.mind.falls, d.mind.spit = 1, 0
+    ev = []
+
+    def aside(_t):
+        if d.mind.plan == "burn" and d.mind.stripe is not None:
+            x0, y0, x1, y1, half = d.mind.stripe
+            n = math.hypot(x1 - x0, y1 - y0)
+            along, side = beside(d.mind.stripe, p.x, p.y)
+            if abs(side) < half + 0.6:
+                k = 0.12 if side >= 0 else -0.12
+                p.x, p.y = p.x - (y1 - y0) / n * k, p.y + (x1 - x0) / n * k
+    while "aim" not in kinds(ev) and len(ev) < 400:
+        ev += run(d, w, p, 0.5, aside)
+    assert "scorch" in kinds(ev) and "player_hit" not in kinds(ev)
 
 
 def test_the_charge_hits_who_stands_still_and_misses_who_steps_aside():
@@ -307,7 +353,7 @@ def test_a_tower_behind_you_brings_her_down():
     assert "stunned" in kinds(ev)
 
 
-def test_three_falls_and_she_cannot_rise():
+def test_four_falls_and_she_cannot_rise():
     w, stones = ring()
     d, p = duellist(stones), Dummy(46, 40, 8.0)
     falls = [0]
@@ -323,7 +369,7 @@ def test_three_falls_and_she_cannot_rise():
             falls[0] += e[0] == "stunned"
         if d.beaten:
             break
-    assert d.beaten and falls[0] == 3
+    assert d.beaten and falls[0] == 4
     assert d.hp == 0 and not d.hittable and not d.show_bar
     ev = run(d, w, p, 5.0)
     assert d.state == "stunned" and "takeoff" not in kinds(ev)   # she waits for the hero to decide
