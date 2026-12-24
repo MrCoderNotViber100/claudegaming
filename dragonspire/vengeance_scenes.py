@@ -307,6 +307,11 @@ def _in_her_claws(st, t, dt) -> None:
         st.hero.action = "reach" if t < 2.2 else "gaze"
 
 
+def _as_it_went(game, plain: str, waited: str = "", struck: str = "") -> str:
+    """What is said depends on what one did when she stopped to listen."""
+    return waited if waited and game.state.flag("waited") else struck if struck and game.state.flag("struck") else plain
+
+
 def _by_the_hearth(st) -> None:
     st.strike()
     hx, hy, hz = HALL_FIRE
@@ -576,13 +581,16 @@ def mercy(game, on_done) -> Cutscene:
     shots = [
         Shot(7.0, glide((x - 11.5, y + 6.0, f + 2.6), (x - 8.6, y + 5.0, f + 1.8), (x - 5.6, y + 0.3, f + 0.9), (x - 3.4, y + 0.2, f + 0.9)),
              lambda st: (x - 3.5, y, f + 1.0), start=_before_her, tick=_breath, light=SUNRISE, fade_in=1.2,
-             caption="You went back down the road for it. She did not take her eyes off your hands."),
+             caption=_as_it_went(game, "You went back down the road for it. She did not take her eyes off your hands.",
+                                 waited="You had let her listen, down there. You went back for it, and she let you come.",
+                                 struck="You had struck her while she listened. You went back for it all the same. She did not take her eyes off your hands.")),
         Shot(6.0, on_the_egg(2.9, 2.5, 0.85), lambda st: (*st.spot, f + 0.6), start=_down, tick=_shaking, cues=[(2.3, _let_go), (3.6, _tap), (5.0, _tap)],
              caption="You set it down where she could reach it. Then you took your hands away.", caption_at=0.8),
         Shot(6.4, on_the_egg(1.9, 1.75, 0.6), lambda st: (*st.spot, f + 0.4), tick=_shaking,
              cues=[(0.5, lambda st: _tap(st, 1)), (1.4, lambda st: _tap(st, 2)), (2.1, lambda st: _tap(st, 3)), (2.8, _hatch), (5.0, _sneeze)]),
         Shot(6.6, their_eyes, lambda st: (st.head[0] - 1.0, st.head[1], f + 1.5), start=_nose_to_nose, tick=_breath,
-             caption="She could have burned you where you stood. She looked at you for a long time instead.",
+             caption=_as_it_went(game, "She could have burned you where you stood. She looked at you for a long time instead.",
+                                 struck="She had every reason to burn you where you stood. She looked at you for a long time instead."),
              cues=[(0.6, _together), (2.2, lambda st: st.sound("growl", x, y, 0.4))], fade_out=0.8),
         Shot(8.4, watching, lambda st: (65.0, 77.0, 1.6), start=_northward, tick=_follow_with_their_eyes, fade_in=0.8,
              caption="They went north that morning, low over the roofs. Nobody ran.", cues=[(0.0, _music("town")), (3.8, _wave_back), (1.0, _voice("bird", 0.5))]),
@@ -676,7 +684,8 @@ def sword_falls(game, on_done) -> Cutscene:
 
     shots = [
         Shot(5.2, raised, lambda st: (st.hero.x, st.hero.y, f + 1.8), start=_raised, tick=_breath, light=SUNRISE, fade_in=1.0, fade_out=0.35,
-             grade=(PLAIN, PALE), caption="She did not look away.", caption_at=1.2, cues=[(5.0, _stroke)]),
+             grade=(PLAIN, PALE), caption=_as_it_went(game, "She did not look away.", waited="She had stopped for you, once, to listen. She did not look away.",
+                                                               struck="She had stopped, once, to listen, and you had not. She did not look away."), caption_at=1.2, cues=[(5.0, _stroke)]),
         Shot(7.4, glide((x - 8.0, y + 7.0, f + 3.0), (x - 10.5, y + 10.0, f + 5.2), (x - 1.0, y - 1.0, f + 0.8), (x - 1.0, y - 3.0, f + 0.8)),
              lambda st: (x - 1.0, y, f + 1.0), start=_over, grade=(PALE, PALE), fade_in=2.2, fade_out=0.8,
              caption="It was quick. Bram had seen to that. Afterwards you could hear the wind, and Pip, not saying anything.", caption_at=2.0),

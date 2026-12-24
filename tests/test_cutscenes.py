@@ -437,3 +437,18 @@ def test_the_egg_knocks_where_it_is(shared):
     xs = st.particles.pos[:, 0]
     a, h = st.who["aldric"], st.hero
     assert abs(float(xs.mean()) - h.x) < abs(float(xs.mean()) - a.x)
+
+
+@pytest.mark.parametrize("name", ["mercy", "sword_falls"])
+def test_the_endings_remember_how_she_was_met(shared, name):
+    """She stopped once, to listen: did one let her, or strike her then?  Nobody is told off for it, but it is not forgotten."""
+    told = {}
+    for flag in (None, "waited", "struck"):
+        shared.state.flags -= {"waited", "struck"}
+        if flag:
+            shared.state.set_flag(flag)
+        told[flag] = [s.caption for s in SCENES[name](shared, lambda: None).shots]
+    shared.state.flags -= {"waited", "struck"}
+    assert len({tuple(c) for c in told.values()}) == 3
+    for flag in ("waited", "struck"):
+        assert sum(a != b for a, b in zip(told[flag], told[None])) <= 2
