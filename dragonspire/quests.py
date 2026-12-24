@@ -40,8 +40,10 @@ QUESTS = {
         3: "Hear them out, then see Captain Hilde at the north gate",
         4: "Carry the egg up the Ashen Pass, unseen",
         5: "Bring Cindrath to the ground: lure her into the towers",
+        "egg": "Take the egg to Cindrath",
+        "refused": "She does not trust you. Lay the egg down in the last shelter",
         6: "Cindrath cannot rise. The egg is down the road; the sword is in your hand",
-        7: "The morning after",
+        7: "Three days later",
     }),
 }
 QUEST_ORDER = ["vengeance", "main", "walls", "bell", "pages", "kite"]
@@ -56,6 +58,8 @@ def objective(state, qid: str, stage: int | None = None) -> str:
     else:
         count = dict(scales=state.count("dragon_scale"), pages=state.count("page"),
                      towers=sum(1 for i in range(4) if state.flag(f"tower_{i}")), saved=int(state.stat("saved")))
+    if qid == "vengeance" and stage == now == 5 and state.count("dragon_egg"):
+        stage = "refused" if state.flag("refused") else "egg"
     return QUESTS[qid]["stages"].get(stage, "").format(**count)
 
 

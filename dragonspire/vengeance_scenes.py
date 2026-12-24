@@ -688,7 +688,8 @@ def sword_falls(game, on_done) -> Cutscene:
                                                                struck="She had stopped, once, to listen, and you had not. She did not look away."), caption_at=1.2, cues=[(5.0, _stroke)]),
         Shot(7.4, glide((x - 8.0, y + 7.0, f + 3.0), (x - 10.5, y + 10.0, f + 5.2), (x - 1.0, y - 1.0, f + 0.8), (x - 1.0, y - 3.0, f + 0.8)),
              lambda st: (x - 1.0, y, f + 1.0), start=_over, grade=(PALE, PALE), fade_in=2.2, fade_out=0.8,
-             caption="It was quick. Bram had seen to that. Afterwards you could hear the wind, and Pip, not saying anything.", caption_at=2.0),
+             caption=("It was quick. Bram had seen to that. " if game.state.flag("keen") else "It was not as quick as they say. ")
+             + "Afterwards you could hear the wind, and Pip, not saying anything.", caption_at=2.0),
         Shot(8.0, glide((64.2, 82.4, 1.7), (64.0, 81.2, 1.6), (62.4, 71.0, 1.4), (62.8, 74.0, 1.35)), lambda st: (62.4, 74.0, 1.4), start=_home,
              grade=(PALE, PALE), fade_in=0.8, fade_out=0.8, caption="You brought him home. They had meant to cheer.", cues=[(2.0, _look_down)]),
         Shot(9.6, glide((hx + 3.0, hy - 3.7, hz + 1.9), (hx + 1.9, hy - 1.5, hz + 0.75), (hx + 1.5, hy + 0.5, hz + 0.7), (hx + 0.9, hy + 0.1, hz + 0.4)),

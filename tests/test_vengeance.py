@@ -4,6 +4,7 @@ import pygame
 import pytest
 
 from dragonspire import save as savefile
+from dragonspire.chapters import FathersBones
 from dragonspire.cindrath import Cindrath, Duel, Raid, Watch
 from dragonspire.cutscene import Cutscene
 from dragonspire.game import Game
@@ -395,7 +396,7 @@ def test_she_does_not_believe_in_an_egg_beside_a_sword(game):
     x, y = game.town.poi["arena_center"]
     p.respawn(x, y, game.world.max_height_in_circle(x, y, p.radius), 0.0)
     assert d.state == "dormant"
-    frames(game, int(12 / DT))
+    frames(game, int(16 / DT))
     assert d.state == "ground" and d.mind.plan == "wary" and not d.show_bar
     assert 7.0 < math.hypot(d.x - p.x, d.y - p.y) < 14.0         # she came to see
     assert p.health == p.max_health and not game.projectiles
@@ -412,7 +413,7 @@ def test_she_does_not_believe_in_an_egg_beside_a_sword(game):
 def test_wherever_one_stands_she_comes_down_to_look_at_the_egg(game, x, y):
     begin(game, 5)
     put(game, x, y)
-    frames(game, int(5 / DT))
+    frames(game, int(10 / DT))                                   # she lets one look at the nest first
     d = game.dragon
     assert d.mind.plan == "wary" and 6.0 < math.hypot(d.x - x, d.y - y) < 14.0 and d.z < 8.5
 
@@ -480,6 +481,89 @@ def to_her_head(g, away=1.4):
     g.player.yaw = math.atan2(hy - g.player.y, hx - g.player.x)
 
 
+def hold(g, seconds):
+    """Keep E, or the button, pressed."""
+    from dragonspire.player import InputState
+    for _ in range(int(seconds / DT)):
+        if g.top_scene() is None:
+            g.step(DT, InputState(use=True))
+
+
+def until_said(g):
+    for _ in range(int(40 / DT)):
+        frames(g)
+        if not g.tale.chapter.thoughts:
+            return
+    raise AssertionError("still talking")
+
+
+def test_whoever_goes_on_hitting_decides_nothing(game):
+    """The fight ends in the middle of somebody's swing: the clicks that are left over are not an answer."""
+    t = beaten(game)
+    game.add_toast("She is dazed! Strike her head!", (255, 255, 255), 3.0)
+    t.go(6)
+    assert not any("Strike" in words for words, *_ in game.toasts)
+    to_her_head(game)
+    for i in range(int(45 / DT)):
+        if i % 7 == 0:
+            game.attack()
+        hold(game, DT * 1.5) if i % 7 == 1 else frames(game)
+    assert t.stage == 6 and game.top_scene() is None and t.chapter.held() is None
+    frames(game, int(1.5 / DT))
+    game.attack()                                                # one deliberate one, after a pause
+    assert t.chapter.held()[0] == "blade"
+
+
+def test_what_is_said_when_she_cannot_rise_agrees_with_what_happened(game):
+    said = {}
+    for flag in (None, "waited"):
+        t = begin(game, 5)
+        if flag:
+            game.state.set_flag(flag)
+        t.go(6)
+        said[flag] = [line for line, _ in t.chapter.thoughts]
+    assert "first time" in said[None][-1] and "first time" not in said["waited"][-1]
+
+
+def test_on_arrival_one_hears_all_of_it(game):
+    t = begin(game, 5)
+    c = t.chapter
+    x, y = game.town.poi["arena_center"]
+    put(game, x - 12, y)
+    heard = []
+    for _ in range(int(14 / DT)):
+        frames(game)
+        if c.thought() and c.thought()[0] not in heard:
+            heard.append(c.thought()[0])
+    assert any("Pip" in h for h in heard) and any("And there is she" in h for h in heard)
+    assert game.dragon.mind.plan in ("come", "wary")
+
+
+def test_what_there_is_to_do_is_said_as_it_is(game):
+    t = begin(game, 5)
+    assert "egg" in objective(game.state, "vengeance") and "towers" not in objective(game.state, "vengeance")
+    lay_the_egg_down(game)
+    assert "towers" in objective(game.state, "vengeance")
+    t.go(7)
+    assert "Three days later" in objective(game.state, "vengeance")
+
+
+def test_nobody_leaves_the_quiet_hour_by_pressing_one_key(game):
+    from dragonspire.dialogue import DialogueRunner
+    from dragonspire.vengeance_story import TALK
+    begin(game, 3)
+    first = DialogueRunner(TALK["hilde"], game.state).options()[0]
+    assert "Open" not in first["text"]
+
+
+def test_she_says_so_when_she_cannot_see_one(game):
+    mind = Duel([])
+    mind.plan, mind.baited = "aim", True
+    assert "still" in mind.label
+    mind.blind = 0.2
+    assert "still" not in mind.label and "see" in mind.label
+
+
 def fetch_the_egg(g):
     c = g.tale.chapter
     put(g, c.egg.x - 1.0, c.egg.y, c.egg.z)
@@ -490,7 +574,6 @@ def fetch_the_egg(g):
 
 def test_the_egg_is_carried_to_her(game):
     t = beaten(game)
-    frames(game, int(3 / DT))
     fetch_the_egg(game)
     assert t.stage == 6
     game.state.set_flag("heard:granny")
@@ -509,19 +592,23 @@ def test_the_sword_is_raised_before_it_falls(game):
     to_her_head(game)
     game.attack()                                                # still in the swing of the fight: that does not count
     assert t.chapter.held() is None and game.top_scene() is None
-    frames(game, int(3 / DT))
+    until_said(game)
     game.attack()
     assert t.chapter.held()[0] == "blade"
-    game.attack()                                                # a double click is no decision
-    assert game.top_scene() is None
-    frames(game, int(1.5 / DT))
+    game.attack()                                                # a click is no decision, nor are two
+    hold(game, 1.0)
+    assert game.top_scene() is None and t.chapter.held()[0] == "blade"
     to_her_head(game, 9.0)
     frames(game, 2)
     assert t.chapter.held() is None                              # lowered again
     to_her_head(game)
-    game.attack()
-    frames(game, int(1.5 / DT))
+    until_said(game)
     game.interact()
+    until_said(game)
+    hold(game, 1.2)                                              # ... begun, and thought better of
+    frames(game, 5)
+    assert game.top_scene() is None and "Hold" in game.interact_target().prompt
+    hold(game, FathersBones.HOLD + 0.2)
     assert isinstance(game.top_scene(), Cutscene)
     skip(game)
     assert t.stage == 7 and game.state.flag("vengeance")

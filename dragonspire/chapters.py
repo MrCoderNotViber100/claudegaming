@@ -743,12 +743,15 @@ class FathersBones(Chapter):
               "struck": ("\"She wasn't even looking at you!\"",)}
     KNOCKS = (0.6, 1.5, 3.4, 5.0)             # when the egg knocks while she listens
     REACH = 3.4                               # how close to her one has to be, in the end
+    HOLD = 2.4                                # seconds that E is held before the sword falls
+    PAUSE = 1.0                               # between one click and the next, before either means anything but the fight
 
     def __init__(self, tale):
         super().__init__(tale)
         self.carrying = True                  # the egg is in one's arms
         self.blade = None                     # seconds since the sword was raised over her
-        self.still = 0.0                      # seconds until a hand that was fighting is a hand again
+        self.held_for = None                  # seconds that E has been down; None until it has been let go
+        self.hacking = 0.0                    # seconds until a hand that was fighting is a hand again
 
     @property
     def hands_full(self) -> bool:
@@ -801,7 +804,7 @@ class FathersBones(Chapter):
     def reach(self, stage: int) -> None:
         g = self.game
         if stage == 5 and self.carrying:
-            self.think("There is the nest. There is Pip, waving with both arms.", "And there is she.")
+            self.think("There is the nest. There is Pip, waving with both arms.", "And there is she.", seconds=2.8)
         elif stage == 6:
             d = g.dragon
             if not d.beaten:                                     # out of a save
@@ -809,11 +812,13 @@ class FathersBones(Chapter):
                 x, y = ARENA
                 d.force_stun(x, y, g.world)
             self._take(False)
-            self.still = 2.6
+            self.hacking = self.PAUSE
+            g.toasts.clear()
+            g.sword_swing, g.sword_shown = None, 0.0
             g.set_light(SUNRISE)
             g.audio.play_music("lament")
             g.projectiles, g.fire_patches = [], []
-            self.tell(*words.CANNOT_RISE)
+            self.tell(*(line if isinstance(line, str) else next(said for cond, said in line if g.state.check(cond)) for line in words.CANNOT_RISE))
 
     # ------------------------------------------------------------- playing
     def update(self, dt: float) -> None:
@@ -843,7 +848,7 @@ class FathersBones(Chapter):
         """She has seen an egg held up beside a blade before."""
         g, d, p = self.game, self.game.dragon, self.game.player
         self.pushed -= dt
-        if d.state == "dormant" and p.alive and g.in_arena():
+        if d.state == "dormant" and p.alive and g.in_arena() and (not self.thoughts or math.hypot(p.x - d.x, p.y - d.y) < 13):
             d.mind.beware(d, g.world, p)
             self.met = 0.0
             g.sfx_at("wing", d.x, d.y, 1.0)
@@ -858,6 +863,7 @@ class FathersBones(Chapter):
             g.sfx_at("roar", d.x, d.y, 1.6)
             g.shake = max(g.shake, 1.0)
             self.shout("wary")
+            g.state.set_flag("refused")
         away = math.hypot(p.x - d.x, p.y - d.y)
         if away < 7.5 and self.pushed <= 0:                      # no closer
             self.pushed = 1.2
@@ -869,12 +875,20 @@ class FathersBones(Chapter):
 
     def _afterwards(self, dt: float) -> None:
         g, d = self.game, self.game.dragon
-        self.still = max(0.0, self.still - dt)
+        self.hacking = max(0.0, self.hacking - dt)
         if self.blade is not None:
             self.blade += dt
             if self._away() > self.REACH + 1.4:
                 self.blade = None
                 self.tell("You lower it.", seconds=2.0)
+                return
+            if not g.using:
+                self.held_for = 0.0
+            elif self.held_for is not None and not self.thoughts:
+                self.held_for += dt
+                if self.held_for >= self.HOLD:
+                    self.tale.finish("vengeance")
+                    return
         if g.rng.random() < dt * 8:
             x, y, z = d.center()
             g.particles.emit(x, y, z, 1, (255, 170, 90), color_end=(120, 80, 70), speed=0.4, life=2.4, spread=1.1, up=0.9, size=0.035)
@@ -906,29 +920,25 @@ class FathersBones(Chapter):
         self._remember("egg")
 
     def raise_blade(self) -> None:
-        if self.blade is None and self.still <= 0:
-            self.blade = 0.0
+        if self.blade is None and not self.thoughts:
+            self.blade, self.held_for = 0.0, None
             self.game.sword_swing = None
             self.game.sfx("strain", 0.4)
             self._remember("blade")
 
-    def let_fall(self) -> None:
-        if self.blade is not None and self.blade > 0.9:          # a double click is no decision
-            self.tale.finish("vengeance")
-
     def strike(self) -> bool:
-        if self.tale.stage != 6 or self._away() > self.REACH:
+        """The clicks left over from the fight are no decision: only one that comes after a pause."""
+        if self.tale.stage != 6:
             return False
-        if self.blade is None:
+        tired, self.hacking = self.hacking > 0, self.PAUSE
+        if self._away() < self.REACH and not tired:
             self.raise_blade()
-        else:
-            self.let_fall()
         return True
 
     def _remember(self, what: str) -> None:
         """What people said in the quiet hour, to who listened to them."""
         said = [line for who, line in words.MEMORIES[what] if who is None or self.game.state.flag("heard:" + who)]
-        self.tell(*said[:7], seconds=4.4)
+        self.tell(*said[:7], seconds=4.4 if what == "egg" else 3.4)
 
     # -------------------------------------------------------------- events
     def shout(self, what: str) -> None:
@@ -1029,11 +1039,11 @@ class FathersBones(Chapter):
                     yield Interactable("Cindrath", "Set the egg down before her", lambda: self.tale.finish("mercy"), "And take your hands away")
             elif math.hypot(p.x - e.x, p.y - e.y) < 2.4 and abs(p.z - e.z) < 1.5:
                 yield Interactable("egg", "Take the egg", self.take_up, "To her")
-            elif self._away() < self.REACH and self.still <= 0:
+            elif self._away() < self.REACH and not self.thoughts:
                 if self.blade is None:
                     yield Interactable("Cindrath", "Raise Dragonbane", self.raise_blade, "She cannot rise")
                 else:
-                    yield Interactable("Cindrath", "Let it fall", self.let_fall, "Step back to lower it")
+                    yield Interactable("Cindrath", "Hold: let it fall", lambda: None, "Step back to lower it")
 
     def markers(self) -> list:
         d, s = self.game.dragon, self.haven
@@ -1065,6 +1075,11 @@ class FathersBones(Chapter):
         if self.blade is not None:
             return "blade", min(1.0, self.blade / 0.7)
         return None
+
+    def bars(self) -> list:
+        if self.blade is None or not self.held_for:
+            return []
+        return [("", self.held_for / self.HOLD, (214, 60, 44), "Let go to stay your hand")]
 
     def rise(self) -> None:
         g = self.game

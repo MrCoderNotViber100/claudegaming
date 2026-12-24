@@ -449,6 +449,8 @@ class Duel:
 
     @property
     def label(self) -> str:
+        if self.plan == "aim" and self.blind > 0.15:
+            return "She cannot see you: step out, and get a tower behind you"
         if self.baited and self.plan == "aim":
             return "A tower is in her way - stand still!"
         return self.LABELS.get(self.plan, "")

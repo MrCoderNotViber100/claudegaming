@@ -258,7 +258,7 @@ _say("hilde", ("a", N(
     [("flag:heard_hilde", "Well?"),
      (None, "Four of mine can't hold a bucket for the burns. I want her dead, and I won't dress it up. But I'm captain of a "
             "gate, not captain of you.")], [
-        O("Open it. I'm ready.", "go"), O("What's up there?", "road"), O("What would you do, with the sword?", "do"),
+        O("What's up there?", "road"), O("What would you do, with the sword?", "do"), O("Open it. I'm ready.", "go"),
         O("Not yet.", None)], do=["set:heard_hilde"])),
      ("road", N("The Ashen Pass. She's flying up and down it, looking. The old wardens' shelters still stand - five of them, "
                 "stone roofs. She can't see through those. The towers in the crater stand too, but she burned the ballistae. "
@@ -270,7 +270,9 @@ _say("hilde", ("a", N(
 # in the crater --------------------------------------------------------------
 CANNOT_RISE = ("She tries to rise, and one wing will not answer. She stops trying.",
                "From the last shelter on the road, very faintly, something knocks.",
-               "She has heard it too. It is the first time that she has not been looking at you.")
+               (("flag:waited", "She has heard it too. She is listening again, the way she did when you let her."),
+                ("flag:struck", "She has heard it too. This time there is nothing she can do about it."),
+                (None, "She has heard it too. It is the first time that she has not been looking at you.")))
 # what comes back to who listened: (the conversation in which it was said, the words); None is always there
 MEMORIES = {
     "egg": ((None, "It is warm, and heavier than it looks."), ("granny", "Granny:  \"Hold it lower. Against the ribs. That's it.\""),
@@ -298,8 +300,8 @@ _say("aldric_after", ("a", N([
     (None, "I told them, all of it, from the keep steps. Nobody said a word. The nest is empty now, both ways. ... It has been "
            "knocking since you came down. I sit with it. I don't know what I shall say to it.")], leave="Good day, my lord.")))
 _say("bram_after", ("a", N([
-    ("flag:mercy", "You never used the edge. Best work I ever did, and never used. ... No, I'm not annoyed. I'm making hinges. "
-                   "Look at that. A hinge."),
+    ("flag:mercy", "You had her under the edge, they say, and you put it by. Best work I ever did, and that's the best thing "
+                   "it ever did. ... No, I'm not annoyed. I'm making hinges. Look at that. A hinge."),
     (None, "Clean cut, I'm told. I made it to be. I thought I'd ask you how it felt, and then I thought I wouldn't.")],
     leave="Good day, Bram.")))
 _say("maeve_after", ("a", N([

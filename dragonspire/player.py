@@ -36,6 +36,7 @@ class InputState:
     sprint: bool = False
     crouch: bool = False      # pressed this frame
     crouch_held: bool = False
+    use: bool = False         # E, or the button that swings the sword, is down
     look_dx: float = 0.0      # yaw change (radians)
     look_dy: float = 0.0      # pitch change (radians, positive = look up)
 

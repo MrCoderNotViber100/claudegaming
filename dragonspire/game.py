@@ -125,6 +125,7 @@ class Game:
         self.sword_swing = None          # seconds into the current swing, or None
         self.sword_cd = 0.0
         self.sword_struck = False
+        self.using = False               # is E, or the button of the sword, held down?
         self.sword_shown = 0.0
         self.shake = 0.0
         self.victory_timer = None
@@ -1005,6 +1006,7 @@ class Game:
 
     def step(self, dt: float, inp: InputState) -> list:
         self.time += dt
+        self.using = inp.use
         p = self.player
         p.spared = isinstance(self.top_scene(), DialogueScene)
         trial = self.trial
@@ -1431,6 +1433,7 @@ class Game:
         inp.jump_held = bool(keys[pygame.K_SPACE])
         inp.sprint = bool(keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT])
         inp.crouch_held = bool(keys[pygame.K_LCTRL] or keys[pygame.K_c] or keys[pygame.K_RCTRL])
+        inp.use = bool(keys[pygame.K_e] or keys[pygame.K_f] or pygame.mouse.get_pressed()[0])
         inp.look_dx = mdx * self.mouse_sens
         inp.look_dy = (mdy if self.invert_y else -mdy) * self.mouse_sens
         return inp
