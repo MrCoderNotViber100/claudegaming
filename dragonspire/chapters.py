@@ -625,7 +625,7 @@ class FathersBones(Chapter):
         self.tale.cast({})
         self.tale.add("pip", (NEST[0] - 1.6, NEST[1] + 2.6), z=NEST_FLOOR, job="wave", face=math.pi / 2).carries = 60.0
         s = self.haven = ground.shelters[-1]
-        self.egg = SpriteInstance(s.x - 0.9, s.y + 1.1, s.z, 0.75, g.prop_images["dragon_egg"][0])
+        self.egg = SpriteInstance(s.x - 0.9, s.y + 1.1, s.z, 0.62, g.prop_images["dragon_egg"][0])
         d.mind.sound = (self.egg.x, self.egg.y)
         if data:
             self.place(s.x, s.y, 0.0, s.z)

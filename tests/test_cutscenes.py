@@ -362,3 +362,78 @@ def test_the_ending_waits_for_a_conversation(game):
     _until(g, lambda: False, 3.0)
     assert not _cutscenes(g)
 
+
+
+# --------------------------------------------------------------- key moments of the second story
+def _at(g, name, shot, t):
+    """The stage of a cutscene ``t`` seconds into one of its shots."""
+    sc = SCENES[name](g, lambda: None)
+    while (sc.index, sc.t) < (shot, t):
+        assert not sc.closed and sc.index <= shot
+        sc.update(DT)
+    return sc
+
+
+def test_the_straw_dragon_is_made_of_straw_and_does_not_last(shared):
+    sc = _at(shared, "one_star", 0, 1.0)
+    st = sc.stage
+    straw = st.things["straw"]
+    assert not st.others and straw.size > 3.5 and any(math.hypot(f.x - straw.x, f.y - straw.y) < 1.5 for f in st.fires)
+    sc = _at(shared, "one_star", 5, 1.0)
+    assert sc.stage.things["straw"].size < 1.6                    # crushed
+    assert sc.stage.things["straw"].image is not straw.image
+
+
+def test_she_looks_down_at_the_straw_before_she_roars(shared):
+    sc = _at(shared, "one_star", 5, 1.6)
+    st, r = sc.stage, shared.renderer
+    head, straw = st.dragon.anim.head_world(st.dragon.d), st.things["straw"]
+    assert head[2] < 1.6 and math.hypot(head[0] - straw.x, head[1] - straw.y) < 2.0
+    for at in (head, (straw.x, straw.y, 0.4)):
+        x, y, _ = r.project(sc.camera(), *at)
+        assert 0.1 * r.w < x < 0.9 * r.w and 0.1 * r.h < y < 0.9 * r.h
+    st = _at(shared, "one_star", 5, 4.2).stage
+    assert st.dragon.anim.head_world(st.dragon.d)[2] > 3.0
+
+
+def test_the_egg_cracks_before_it_opens(shared):
+    pictures = []
+    for t in (0.3, 1.2, 2.2):
+        pictures.append(_at(shared, "mercy", 2, t).stage.things["egg"].image)
+    assert len({id(p) for p in pictures}) == 3
+    st = _at(shared, "mercy", 2, 3.4).stage
+    assert "egg" not in st.things and "shell" in st.things and st.others
+
+
+def test_they_look_each_other_in_the_eye(shared):
+    sc = _at(shared, "mercy", 3, 3.5)
+    st, r = sc.stage, shared.renderer
+    head, h = st.dragon.anim.head_world(st.dragon.d), st.hero
+    eyes = h.x, h.y, h.z + 1.65
+    assert abs(head[2] - eyes[2]) < 0.5 and 1.0 < math.dist(head[:2], eyes[:2]) < 3.2
+    a, b = r.project(sc.camera(), *head), r.project(sc.camera(), *eyes)
+    assert 0.1 * r.w < b[0] < a[0] - 0.12 * r.w and a[0] < 0.9 * r.w
+
+
+def test_nothing_hides_her_eyes_when_the_sword_is_raised(shared):
+    for t in (1.0, 2.5, 4.0):
+        sc = _at(shared, "sword_falls", 0, t)
+        st, r = sc.stage, shared.renderer
+        head, h = st.dragon.anim.head_world(st.dragon.d), st.hero
+        x, y, near = r.project(sc.camera(), *head)
+        assert 0 < x < r.w and 0 < y < r.h
+        hx, _, far = r.project(sc.camera(), h.x, h.y, h.z + 1.0)
+        assert far > near or abs(hx - x) > 0.45 * r.focal(sc.camera()) / far
+        assert 0 < hx < r.w and r.project(sc.camera(), h.x, h.y, h.z + 2.4)[1] > 0
+
+
+def test_the_egg_knocks_where_it_is(shared):
+    sc = _at(shared, "ash_and_feathers", 5, 5.55)
+    st = sc.stage
+    st.particles.clear()
+    sc.update(DT * 2)
+    n = len(st.particles)
+    assert n
+    xs = st.particles.pos[:, 0]
+    a, h = st.who["aldric"], st.hero
+    assert abs(float(xs.mean()) - h.x) < abs(float(xs.mean()) - a.x)

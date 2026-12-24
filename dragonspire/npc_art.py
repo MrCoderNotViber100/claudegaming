@@ -670,11 +670,14 @@ def _t_egg(fig):
     x, y = fig.pt(((a[0] + b[0]) / 2 + 2.0, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 + 5.0))
     if fig.view == "back":
         return
-    fig.pen.ellipse((150, 48, 36), x, y, 13.0, 17.0)
-    fig.pen.ellipse((206, 86, 54), x - 1.6, y - 2.6, 8.0, 10.0, False)
-    fig.pen.ellipse((246, 150, 96), x - 2.6, y - 4.8, 3.6, 4.2, False)
-    for i in range(5):
-        fig.pen.line((104, 30, 28), (x - 4.5 + (i % 2) * 2, y - 3 + i * 2.2), (x + 2.5 + (i % 2) * 2, y - 2 + i * 2.2), 0.5)
+    dark, light = (58, 16, 20), (206, 82, 52)               # the same egg as in props.py
+    for i in range(6):
+        t = i / 5
+        c = tuple(int(a + (b - a) * t ** 0.8) for a, b in zip(dark, light))
+        fig.pen.ellipse(c, x - 1.6 * t, y - 3.2 * t, 14.0 * (1 - 0.8 * t), 18.5 * (1 - 0.8 * t), i == 0)
+    for i in range(6):
+        w = 5.6 * math.sqrt(1 - ((i - 2.5) / 3.4) ** 2)
+        fig.pen.line((104, 30, 28), (x - w, y - 6.2 + i * 2.6), (x + w, y - 6.2 + i * 2.6), 0.5)
 
 
 def _t_mug(fig):

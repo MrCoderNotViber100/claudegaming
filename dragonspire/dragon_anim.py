@@ -95,6 +95,10 @@ KEYS = {
                    (3.92, 0, 2.72, -0.25, 0), FRONT, HIND,
                    [(0.4, 0.9, 3.0), (-0.6, 1.9, 4.5), (0.2, 2.6, 5.3), (-3.3, 3.0, 4.3), (-3.7, 2.4, 3.3),
                     (-3.3, 1.7, 2.6), (-1.8, 1.0, 2.5)], jaw=0.55),
+    # for the stage: bent over something on the ground, and eye to eye with somebody as tall as a man
+    "mourn": _key(TAIL + [(-1.4, 2.08), (-0.5, 2.2), (0.4, 2.2), (1.3, 2.2), (2.05, 2.15), (2.7, 1.85), (3.2, 1.45), (3.55, 1.1)],
+                  (3.9, 0, 0.78, -0.75, 0), FRONT, HIND, WING_FOLD, eyes=0.75),
+    "meet": _key(TAIL + TORSO + [(1.95, 2.8), (2.6, 2.85), (3.2, 2.7), (3.7, 2.5)], (4.15, 0, 2.4, -0.12, 0), FRONT, HIND, WING_FOLD),
     "fly": _key([(-7.6, 2.05), (-6.6, 2.05), (-5.6, 2.08), (-4.6, 2.12), (-3.6, 2.15), (-2.5, 2.2), (-1.4, 2.2),
                  (-0.5, 2.25), (0.4, 2.3), (1.2, 2.45), (1.85, 2.68), (2.4, 2.86), (2.9, 2.96), (3.35, 3.0)],
                 (3.8, 0, 3.02, 0.0, 0), FRONT_FLY, HIND_FLY, WING_TUCK),
@@ -196,6 +200,8 @@ class DragonAnimator:
                 return "breath", 11.0
             if d.action is not None:
                 name, left = d.action
+                if name in ("mourn", "meet"):
+                    return name, 3.2
                 if name == "bite":
                     return ("rear", 13.0) if left > 0.14 else ("bite", 24.0)
                 if name in ("breath", "spit"):

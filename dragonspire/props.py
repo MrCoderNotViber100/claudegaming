@@ -316,23 +316,149 @@ def draw_water_butt() -> pygame.Surface:
     return s
 
 
-def draw_dragon_egg(seed: int = 0) -> pygame.Surface:
-    rng = random.Random(40 + seed)
-    s = _surf(46, 60)
-    base = [(150, 44, 34), (96, 40, 52), (170, 92, 40)][seed % 3]
-    for k in range(18):
-        t = k / 17
-        c = _lerp(tuple(int(v * 0.45) for v in base), tuple(min(255, int(v * 1.35)) for v in base), t)
-        w, h = 44 * (1 - t * 0.8), 58 * (1 - t * 0.8)
-        pygame.draw.ellipse(s, c, (23 - w / 2 - t * 5, 31 - h / 2 - t * 8, w, h))
-    for row in range(9):                             # scales
-        for col in range(7):
-            x = 4 + col * 7 + (row % 2) * 3
-            y = 6 + row * 6
-            if 0 <= x < 46 and s.get_at((min(45, x), y)).a:
-                pygame.draw.arc(s, tuple(int(v * 0.5) for v in base), (x - 4, y - 3, 8, 7), math.pi, 2 * math.pi, 1)
-    for _ in range(5):
-        pygame.draw.circle(s, (255, 190, 110), (rng.randint(12, 26), rng.randint(12, 30)), 1)
+EGG_DARK, EGG_LIGHT = (58, 16, 20), (206, 82, 52)        # the shade and the lit side of a dragon's egg, wherever it is seen
+EGG_FIRE = ((150, 40, 20), (255, 176, 70), (255, 244, 190))
+
+
+def _crack(rng, n: int, x: float, y: float, a: float, step: float) -> list:
+    pts = [(x, y)]
+    for i in range(n):
+        d = a + (0.75 if i % 2 else -0.75) + rng.uniform(-0.25, 0.25)
+        x, y = x + math.cos(d) * step, y + math.sin(d) * step
+        pts.append((x, y))
+    return pts
+
+
+def draw_dragon_egg(cracks: int = 0) -> pygame.Surface:
+    """An egg, whole or about to be left: light falls out of the cracks."""
+    rng = random.Random(41)
+    s = _surf(92, 120)
+    cx, cy = 46, 62
+    for k in range(34):                              # rounded by light from above
+        t = k / 33
+        w, h = 88 * (1 - 0.86 * t), 114 * (1 - 0.86 * t)
+        pygame.draw.ellipse(s, _lerp(EGG_DARK, EGG_LIGHT, t ** 0.8), (cx - w / 2 - 10 * t, cy - h / 2 - 20 * t, w, h))
+    for row in range(16):                            # scales
+        for col in range(13):
+            x, y = 3 + col * 7 + (row % 2) * 3.5, 6 + row * 7
+            if 2 <= x < 90 and y < 118 and s.get_at((int(x), int(y))).a:
+                here = s.get_at((int(x), int(y)))[:3]
+                pygame.draw.arc(s, tuple(int(v * 0.55) for v in here), (x - 4, y - 3, 8, 7), math.pi, 2 * math.pi, 1)
+                pygame.draw.arc(s, tuple(min(255, int(v * 1.22)) for v in here), (x - 4, y - 4, 8, 7), 1.15 * math.pi, 1.8 * math.pi, 1)
+    if cracks:
+        lines = [_crack(rng, 9, 8, 50, 0.02, 11), _crack(rng, 5, 40, 50, 1.3, 10), _crack(rng, 4, 58, 46, -1.2, 9),
+                 _crack(rng, 6, 20, 52, -1.0, 9), _crack(rng, 5, 66, 54, 1.0, 10)][:1 + 2 * (cracks - 1) + (cracks > 1)]
+        shape = pygame.mask.from_surface(s)
+        glow = _surf(92, 120)
+        for wide, c in zip((9, 5, 2) if cracks > 1 else (5, 3, 1), EGG_FIRE):
+            for pts in lines:
+                pygame.draw.lines(glow, c, False, pts, wide)
+        glow.blit(shape.to_surface(setcolor=(255, 255, 255, 255), unsetcolor=(0, 0, 0, 0)), (0, 0), special_flags=pygame.BLEND_RGBA_MIN)
+        s.blit(glow, (0, 0))
+    return s
+
+
+def draw_open_egg(half: int = 0) -> pygame.Surface:
+    """What a hatchling leaves: the lower half of its egg, or the cap of it."""
+    whole = draw_dragon_egg()
+    s = _surf(92, 66 if half == 0 else 46)
+    rng = random.Random(5)
+    rim = [(92 * i / 10, (18 if half == 0 else 30) + rng.uniform(-3, 3) + (7 if i % 2 else -4)) for i in range(11)]
+    if half == 0:
+        s.blit(whole, (0, -54))
+        cut = pygame.mask.from_surface(s)
+        pygame.draw.polygon(s, (0, 0, 0, 0), [(0, 0), (92, 0), *reversed(rim)])
+        inner = [(x, y) for x, y in rim if cut.get_at((int(min(91, x)), int(y)))]
+        pygame.draw.ellipse(s, (120, 58, 44), (9, 8, 74, 20))                            # the far wall, seen from inside
+        pygame.draw.ellipse(s, (236, 184, 140), (13, 11, 66, 15))
+        pygame.draw.polygon(s, (120, 40, 32), [*inner, (inner[-1][0], 26), (inner[0][0], 26)])
+        pygame.draw.lines(s, (244, 206, 168), False, inner, 3)
+    else:
+        s.blit(whole, (0, 0))
+        pygame.draw.polygon(s, (0, 0, 0, 0), [(0, 46), (92, 46), *reversed(rim)])
+        shape = pygame.mask.from_surface(s)
+        inner = [(x, y) for x, y in rim if shape.get_at((int(min(91, x)), max(0, int(y) - 3)))]
+        pygame.draw.lines(s, (244, 206, 168), False, inner, 3)
+    return s
+
+
+def draw_straw_dragon(crushed: bool = False) -> pygame.Surface:
+    """The Ash-Wing as Eldmoor remembers him: straw, sacking and a pole.  Firelit from below."""
+    rng = random.Random(12)
+    straw = ((150, 112, 50), (196, 152, 72), (232, 194, 104), (248, 220, 140))
+    sack, sack_dark, wood, wood_light = (160, 118, 74), (112, 80, 50), (88, 60, 36), (134, 94, 56)
+
+    def bundle(s, points, widths) -> None:
+        """Straw bound round a stick."""
+        for i in range(len(points) - 1):
+            (x0, y0), (x1, y1) = points[i], points[i + 1]
+            n = max(1, int(math.hypot(x1 - x0, y1 - y0) / 1.2))
+            along = math.atan2(y1 - y0, x1 - x0)
+            for k in range(n + 1):
+                t = k / n
+                x, y, r = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, widths[i] + (widths[i + 1] - widths[i]) * t
+                pygame.draw.circle(s, straw[0], (x, y), r * 0.8)
+                for _ in range(7):
+                    q = rng.uniform(-1, 1)
+                    px, py = x - math.sin(along) * q * r, y + math.cos(along) * q * r
+                    a, m = along + rng.gauss(0, 0.35), rng.uniform(5, 12)
+                    low = 0.5 + 0.5 * q * (1 if math.cos(along) > 0 else -1)                     # lit from below
+                    c = straw[min(3, max(0, int(low * 3 + rng.uniform(0, 1.2))))]
+                    pygame.draw.line(s, c, (px - math.cos(a) * m / 2, py - math.sin(a) * m / 2), (px + math.cos(a) * m / 2, py + math.sin(a) * m / 2), 1)
+
+    def rope(s, x, y, r, a) -> None:
+        dx, dy = -math.sin(a) * r, math.cos(a) * r
+        pygame.draw.line(s, (92, 58, 32), (x - dx, y - dy), (x + dx, y + dy), 3)
+        pygame.draw.line(s, (170, 120, 70), (x - dx, y - dy), (x + dx, y + dy), 1)
+
+    if crushed:
+        s = _surf(240, 70)
+        pygame.draw.polygon(s, sack_dark, [(120, 60), (170, 22), (232, 40), (214, 62)])
+        pygame.draw.polygon(s, sack, [(126, 62), (172, 30), (222, 44), (206, 62)])
+        for x0, y0, x1, y1 in ((60, 60, 128, 24), (150, 62, 92, 34), (176, 60, 214, 18)):
+            pygame.draw.line(s, wood, (x0, y0), (x1, y1), 6)
+            pygame.draw.line(s, wood_light, (x0, y0 - 1), (x1, y1 - 1), 2)
+        bundle(s, [(28, 56), (90, 50), (150, 54), (200, 60)], [8, 15, 13, 5])
+        head = (22, 40)
+    else:
+        s = _surf(260, 280)
+        pygame.draw.line(s, wood, (134, 280), (134, 110), 9)
+        pygame.draw.line(s, wood_light, (132, 280), (132, 110), 3)
+        for x in (104, 166):                                 # stays
+            pygame.draw.line(s, wood, (x, 280), (134, 196), 6)
+            pygame.draw.line(s, wood_light, (x - 1, 280), (133, 196), 2)
+        for side in (-1, 1):                                 # wings: sacking on sticks, patched
+            root, tip = (134 + side * 10, 118), (134 + side * 118, 30)
+            fingers = [tip, (134 + side * 122, 92), (134 + side * 92, 126), (134 + side * 54, 146)]
+            pygame.draw.polygon(s, sack_dark, [root, *fingers, (134 + side * 16, 150)])
+            for f0, f1 in zip(fingers, fingers[1:]):
+                pygame.draw.polygon(s, _lerp(sack, sack_dark, rng.random() * 0.5), [root, f0, f1])
+            for f in fingers:
+                pygame.draw.line(s, wood, root, f, 4)
+                pygame.draw.line(s, wood_light, root, f, 1)
+            px, py = 134 + side * 78, 92
+            pygame.draw.polygon(s, (134, 52, 40), [(px - 11, py - 9), (px + 10, py - 11), (px + 12, py + 9), (px - 9, py + 11)])
+            for k in range(4):
+                pygame.draw.line(s, (226, 200, 150), (px - 11 + 6 * k, py - 12), (px - 11 + 6 * k, py - 7), 1)
+        bundle(s, [(190, 204), (222, 226), (246, 216), (254, 196)], [11, 8, 5, 2])
+        bundle(s, [(112, 130), (134, 152), (158, 178), (190, 204)], [18, 27, 24, 11])
+        bundle(s, [(112, 130), (92, 100), (84, 70), (70, 52)], [18, 13, 11, 11])
+        for x, y, r, a in ((122, 142, 25, 0.8), (148, 168, 27, 0.8), (98, 110, 15, 1.0), (86, 80, 12, 1.4), (186, 200, 14, 0.7), (222, 224, 9, 0.2)):
+            rope(s, x, y, r, a)
+        for x, y in ((116, 178), (160, 206)):                # stumps of legs
+            bundle(s, [(x, y - 18), (x - 6, y + 14)], [8, 6])
+        head = (58, 44)
+    x, y = head                                              # a sack, a grin of nails, one eye bigger than the other
+    pygame.draw.polygon(s, sack_dark, [(x + 24, y - 14), (x + 8, y - 20), (x - 26, y - 6), (x - 34, y + 6), (x - 10, y + 16), (x + 22, y + 16)])
+    pygame.draw.polygon(s, _lerp(sack, (240, 180, 110), 0.35), [(x + 20, y - 10), (x + 6, y - 15), (x - 24, y - 3), (x - 30, y + 5), (x - 10, y + 12), (x + 18, y + 12)])
+    pygame.draw.polygon(s, (74, 26, 20), [(x - 28, y + 6), (x + 6, y + 6), (x - 8, y + 15)])
+    for k in range(6):
+        pygame.draw.line(s, (236, 228, 206), (x - 25 + 5 * k, y + 5), (x - 24 + 5 * k, y + 10), 2)
+    for ex, r in ((x - 6, 6), (x + 9, 4)):
+        pygame.draw.circle(s, (240, 232, 210), (ex, y - 3), r)
+        pygame.draw.circle(s, (30, 20, 16), (ex - 1, y - 3), r // 2)
+    for hx in (x + 6, x + 18):
+        pygame.draw.line(s, wood_light, (hx, y - 14), (hx + 10, y - 30), 4)
     return s
 
 
@@ -526,7 +652,9 @@ def build_prop_images() -> dict:
         "wheelbarrow": [SpriteImage.from_surface(draw_wheelbarrow())],
         "bones": [SpriteImage.from_surface(draw_bones(i)) for i in range(3)],
         "skull": [SpriteImage.from_surface(draw_skull())],
-        "dragon_egg": [SpriteImage.from_surface(draw_dragon_egg())],
+        "dragon_egg": [SpriteImage.from_surface(draw_dragon_egg(i)) for i in range(4)],
+        "open_egg": [SpriteImage.from_surface(draw_open_egg(i)) for i in range(2)],
+        "straw_dragon": [SpriteImage.from_surface(draw_straw_dragon(bool(i))) for i in range(2)],
         "egg_shell": [SpriteImage.from_surface(draw_egg_shell(i)) for i in range(3)],
         "water_butt": [SpriteImage.from_surface(draw_water_butt())],
         "ribs": [SpriteImage.from_surface(draw_ribs())],
