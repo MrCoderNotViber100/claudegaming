@@ -79,6 +79,7 @@ class Vengeance:
             g.toasts.clear()
             g.shake = 0.0
             if stage >= 3:
+                self.ground.recall(g.state)
                 ruin(g.town, self.ground, days=3 if stage == OVER else 0, bakery=g.state.flag("bakery_fell"))
             g.set_light(self.chapter.light)
             g.audio.play_music(self.chapter.music)

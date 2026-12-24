@@ -25,7 +25,7 @@ from .config import FOG_START, MAX_DIST, PLANE_LEN
 from .light import DAY, Light
 from .materials import M, VSCALE
 from .sprites import G, RB, ScreenSprite, SpriteList, blend, draw_picture, draw_sprites, pack
-from .textures import SKY_ELEV_BOTTOM, SKY_ELEV_TOP, SKY_HORIZON_FRAC, lamplight
+from .textures import SKY_ELEV_BOTTOM, SKY_ELEV_TOP, SKY_HORIZON_FRAC, lamplight, sky_row_elevation
 from .visibility import CEIL, FACE_X, FACE_Y, SKY, TOP, Grid, arctan, look_around
 
 F4, I4, U4 = np.float32, np.int32, np.uint32
@@ -35,6 +35,7 @@ SHIFT = 16384                    # keeps texture coordinates positive; a multipl
 GLOW = 1.4                       # lava and embers outshine the sun: their textures are stored brighter
 AO_FOOT, AO_RISE = 0.72, 0.28 / 0.6      # walls darken towards their foot
 SHADED = np.array((0.92, 1.0, 1.07))     # tint of what lies in the shade ...
+EMBERS = (134, 52, 20)           # what a burning town makes of the sky just above it
 INDOORS = np.array((1.06, 0.98, 0.86))   # ... and of candle light
 MASKS = (0xFF0000, 0xFF00, 0xFF, 0)      # how colours are packed, for pygame surfaces
 
@@ -147,8 +148,8 @@ class Renderer:
         self.light = light
         self._pack_textures(textures, light)
         self.sky_shape = sky.shape[:2]
-        self.sky = np.tile(pack(sky), (3, 1)).ravel()                   # thrice, so that no column is out of range
-        self.haze = pack(haze[0])
+        self._plain_sky, self.embers = (sky, haze[0]), 0.0
+        self._pack_sky(sky, haze[0])
         # face brightness by normal id (W, E, N, S) for sunlit / shadowed faces
         sx, sy = math.cos(light.azimuth), math.sin(light.azimuth)
         facing = [nx * sx + ny * sy for nx, ny in ((-1, 0), (1, 0), (0, -1), (0, 1))]
@@ -156,6 +157,25 @@ class Renderer:
         self.face_lit = np.asarray([away + toward * max(0.0, f) * math.cos(light.elevation) for f in facing], F4)
         self.face_dark = np.asarray([light.dark_wall + 0.07 * f for f in facing], F4)
         self._view_key = None                                           # it holds the old haze
+
+    def _pack_sky(self, sky: np.ndarray, haze: np.ndarray) -> None:
+        self.sky = np.tile(pack(sky), (3, 1)).ravel()                   # thrice, so that no column is out of range
+        self.haze = pack(haze)
+
+    def set_embers(self, k: float) -> None:
+        """A town burns below this sky: how much of it (0..1) shines on the clouds and in the haze."""
+        k = round(min(1.0, max(0.0, k)) * 8) / 8                        # in steps: this takes some milliseconds
+        if k == self.embers:
+            return
+        self.embers = k
+        low = np.exp(-np.maximum(sky_row_elevation(self.sky_shape[1]), 0.0) / 0.32).astype(F4)[:, None] * F4(k)
+        glow = low * np.asarray(EMBERS, F4)
+
+        def lit(rgb: np.ndarray) -> np.ndarray:
+            return np.minimum(rgb * (1 - F4(0.45) * low) + glow, 255).astype(np.uint8)
+        sky, haze = self._plain_sky
+        self._pack_sky(*(self._plain_sky if k == 0 else (lit(sky), lit(haze))))
+        self._view_key = None
 
     def _pack_textures(self, textures: np.ndarray, light: Light) -> None:
         """One flat atlas: every texture as it is, in the shade, and indoors."""

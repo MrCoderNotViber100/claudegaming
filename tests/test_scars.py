@@ -44,7 +44,7 @@ def burnt(g):
     """How many cells of roof are charred near each of the twelve fires."""
     w = g.world
     return [sum(w.top[x, y] == M.CHARRED for x in range(int(f.x) - 2, int(f.x) + 3) for y in range(int(f.y) - 2, int(f.y) + 3))
-            for f in g.tale.ground.fires]
+            for _, f in g.tale.ground.roofs()]
 
 
 def test_the_town_shows_where_it_burned(shared):

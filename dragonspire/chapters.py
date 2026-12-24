@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import math
 
+from . import flames
 from . import vengeance_story as words
 from .blaze import Blaze
 from .cindrath import Cindrath, Duel, Raid, Watch, way_out
 from .combat import FirePatch
-from .cutscene import FLAME_RATE
 from .dragon import STUN_BREAK
 from .lair import ARENA, ARENA_FLOOR, ARENA_R, NEST, NEST_FLOOR, PASS
 from .light import GLOAM, NIGHT, SUNRISE
@@ -222,6 +222,7 @@ class NightOfFire(Chapter):
             "A hard landing spills the bucket. Crouch just before you land to roll.",
             "Every fire you put out buys the others time. Rain butts stand on the roofs.",
             "The compass shows who is still up there. The rooftops are the shortest way.")
+    IDLE = 7.0                                                   # so long somebody may stand on the wall before she comes for them
     sounds = (("bell", 0.5), ("bell", 0.4), ("scream", 0.3))
 
     def enter(self, data: dict) -> None:
@@ -232,6 +233,8 @@ class NightOfFire(Chapter):
         self.told = 0
         self.hint_in = 7.0
         self.taken = False
+        self.step, self.idle = 0, 0.0                            # which scrap of red cloth comes next
+        self.leapt = 0
         self.tale.cast(words.FOLK_NIGHT)
         for s in self.blaze.souls:
             if s.safe:
@@ -268,12 +271,15 @@ class NightOfFire(Chapter):
             g.add_toast("Get them down from the burning roofs!", GOLD, 5.0)
         elif stage == 2:
             self.blaze.chains = True
-            g.dragon.mind.pause = 12.0
+            self.blaze.spill()
+            mind = g.dragon.mind
+            mind.pause, mind.cx, mind.cy, mind.radius = 12.0, 56.0, 56.0, 30.0       # round the keep: she has seen him too
             x, y = self.tale.ground.pip
             if g.npc("pip") is None:
                 self.tale.add("pip", (x, y), z=g.world.height_at(x, y), job="gaze", face=math.pi / 2)
             g.add_toast("That is everyone. The whole town is passing buckets.", GOLD, 5.0)
             g.add_toast("\"Pip! He's on top of the keep! He's got his KITE!\"", ALARM, 7.0)
+            g.add_toast("He has tied scraps of red cloth along his way up. The first is by the chapel.", CREAM, 7.0)
 
     # ------------------------------------------------------------- playing
     def update(self, dt: float) -> None:
@@ -288,13 +294,15 @@ class NightOfFire(Chapter):
                 g._event_effects(what[0])
             elif kind == "out":
                 self._hiss(what[0])
+            elif kind == "caught":
+                self._leapt(what[0])
         g.state.stats["saved"] = b.saved
         for f in b.burning:
             if (f.x - p.x) ** 2 + (f.y - p.y) ** 2 < 60 * 60:
-                self.smoke(dt, f.x, f.y, f.z + f.size * 0.8, f.size)
                 if g.rng.random() < dt * 5:
                     g.particles.emit(f.x, f.y, f.z + f.size * 0.6, 1, (255, 190, 80), color_end=(150, 40, 10), speed=0.9,
                                      life=1.8, spread=f.size * 0.3, up=2.0, size=0.05)
+        g.renderer.set_embers(max(b.level / 90.0, len(b.burning) / 24.0))
         for r in self.rescues.values():
             if not r.soul.safe:
                 r.update(dt)
@@ -302,6 +310,8 @@ class NightOfFire(Chapter):
         self._cries(dt)
         if self.tale.stage == 1 and b.all_safe:
             self.tale.go(2)
+        elif self.tale.stage == 2 and p.alive:
+            self._up_the_keep(dt)
         pip = g.npc("pip")
         if (self.tale.stage == 2 and not self.taken and pip is not None and p.alive and abs(p.z - pip.z) < 2.0
                 and math.hypot(p.x - pip.x, p.y - pip.y) < 4.0 and g.top_scene() is None):
@@ -319,6 +329,50 @@ class NightOfFire(Chapter):
         if left:
             n = min(left, key=lambda n: math.hypot(n.x - p.x, n.y - p.y))
             n.say(self.rescues[n.id].call(), 4.0)
+
+    def _leapt(self, fire) -> None:
+        """Another roof has caught."""
+        g = self.game
+        self.leapt += 1
+        g.sfx_at("breath", fire.x, fire.y, 0.9)
+        g.particles.emit(fire.x, fire.y, fire.z + 0.8, 40, (255, 190, 80), color_end=(150, 40, 10), speed=2.4, life=1.6, spread=1.2, up=2.6, size=0.09)
+        if self.leapt <= 3:
+            g.add_toast("The fire has leapt to another roof!", ALARM, 3.5)
+
+    def _up_the_keep(self, dt: float) -> None:
+        """From one scrap of cloth to the next, with her fire at one's heels."""
+        p, way, mind = self.game.player, self.tale.ground.climb, self.game.dragon.mind
+        at = next((i for i in reversed(range(len(way))) if math.hypot(way[i][0] - p.x, way[i][1] - p.y) < 3.4 and abs(way[i][2] - p.z) < 1.3), None)
+        if p.z < 2.5:
+            if p.on_ground:                                      # down in the street: from the beginning
+                self.step = 1 if at == 0 else 0
+            return
+        self.idle += dt
+        if at is not None and at >= self.step and at > 0:
+            self.step, self.idle = at + 1, 0.0
+            x, y, z = way[at]
+            nx, ny = self._next()
+            self.remember(x, y, math.atan2(ny - y, nx - x), z)
+            if at > 1:
+                mind.lure(x, y, 0.0, along=(y - ny, nx - x))
+        elif self.step > 1 and self.idle > self.IDLE:
+            nx, ny = self._next()
+            self.idle = 0.0
+            mind.lure(p.x, p.y, 0.0, along=(p.y - ny, nx - p.x + 1e-6))
+        if self.step > 1 and mind.plan == "circle" and not mind.lured:
+            mind.wait = max(mind.wait, 1.0)                      # she comes when somebody has passed, or lingers
+
+    def danger(self):
+        way = super().danger()
+        if way is not None and self.tale.stage == 2 and self.step > 1:
+            x, y = self._next()                                  # on the wall there is one way out, and that is on
+            return x - self.game.player.x, y - self.game.player.y
+        return way
+
+    def _next(self) -> tuple:
+        """Where the way goes on: the next scrap of cloth, and at last the boy himself."""
+        way = self.tale.ground.climb
+        return way[self.step][:2] if self.step < len(way) else self.tale.ground.pip
 
     def _hiss(self, fire) -> None:
         g = self.game
@@ -381,7 +435,7 @@ class NightOfFire(Chapter):
     # ------------------------------------------------------------- showing
     def targets(self):
         from .game import Interactable
-        if self.hands_full:
+        if self.hands_full or self.tale.stage == 2:
             return
         p, b = self.game.player, self.blaze
         fire, water = b.fire_near(p), b.water_near(p)
@@ -408,7 +462,9 @@ class NightOfFire(Chapter):
         g, p = self.game, self.game.player
         if self.tale.stage == 2:
             x, y = self.tale.ground.pip
-            return [(x, y, GOLD, "Pip"), *self.her_mark()]
+            if self.step >= len(self.tale.ground.climb):
+                return [(x, y, GOLD, "Pip"), *self.her_mark()]
+            return [(*self._next(), GOLD, "The way up to Pip" if self.step == 0 else "The way up"), (x, y, (240, 90, 80), ""), *self.her_mark()]
         left = sorted((s for s in self.blaze.souls if not s.safe), key=lambda s: math.hypot(s.x - p.x, s.y - p.y))
         out = []
         for i, s in enumerate(left):
@@ -428,12 +484,16 @@ class NightOfFire(Chapter):
 
     def sprites(self, cam, visible) -> list:
         g, out = self.game, []
-        flames = g.flame_images
         for i, f in enumerate(self.blaze.fires):
             if f.burning and visible(f.x, f.y):
-                img = flames[int(self.time * FLAME_RATE + i * 3) % len(flames)]
-                k = min(1.0, 0.2 + f.age)
-                out.append(SpriteInstance(f.x, f.y, f.z - 0.1, f.size * k, img, fullbright=True))
+                k = min(1.0, 0.2 + 0.4 * f.age)
+                out += flames.fire(g, f, i, self.time, cam, k)
+                if (f.x - cam.x) ** 2 + (f.y - cam.y) ** 2 < 45 * 45:
+                    out += flames.licks(g, f, i, self.time, k)
+                out.append(flames.smoke(g, f.x, f.y, f.z + 0.5 * f.size, 3.4 * f.size * k, i, self.time))
+        if self.tale.stage == 2:
+            cloth = g.fx_images["red_cloth"]
+            out += [SpriteInstance(x, y, z, 1.5, cloth, fullbright=True) for x, y, z in self.tale.ground.climb if visible(x, y)]
         return out + self.straw(visible) + [s for r in self.rescues.values() for s in r.sprites() if visible(s.x, s.y)]
 
     def decals(self) -> list:
@@ -442,11 +502,15 @@ class NightOfFire(Chapter):
 
     def bars(self) -> list:
         b = self.blaze
+        if self.tale.stage == 2:
+            return []
         out = [("The blaze", b.level / 100.0, (230, 96, 24) if b.level < 75 else (240, 40, 20),
                 "The town is burning down!" if b.level >= 75 else f"{len(b.burning)} fires burning")]
         return out + [bar for r in self.rescues.values() if not r.soul.safe for bar in r.bars()]
 
     def held(self):
+        if self.tale.stage == 2:
+            return None                                          # both hands for the wall
         return ("tomas", 0.0) if self.back is not None else ("bucket", float(self.blaze.bucket))
 
     def to_dict(self) -> dict:
@@ -476,7 +540,7 @@ class QuietHour(Chapter):
     def update(self, dt: float) -> None:
         super().update(dt)
         g, p = self.game, self.game.player
-        for f in self.tale.ground.fires:
+        for _, f in self.tale.ground.roofs():
             if (f.x - p.x) ** 2 + (f.y - p.y) ** 2 < 55 * 55:
                 self.smoke(dt, f.x, f.y, f.z + 0.3, 2.0, 4.0)
         if g.rng.random() < dt * 5:

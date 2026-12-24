@@ -15,7 +15,7 @@ from typing import Callable
 
 import pygame
 
-from . import story
+from . import flames, story
 from .config import MAX_DIST
 from .dragon import Dragon
 from .dragon_anim import DragonAnimator
@@ -30,7 +30,6 @@ from .ui.theme import CREAM, GOLD, font, wrap
 
 SKIP_KEYS = (pygame.K_SPACE, pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_ESCAPE)
 SKIP_GRACE = 0.5               # the click that started the game must not skip its opening
-FLAME_RATE = 11.0              # pictures per second
 
 
 def smooth(t: float) -> float:
@@ -389,12 +388,9 @@ class Stage:
             out[-1].fullbright = a.lit
         self.cut = False
         out += [g.beast_sprite(a, cam) for a in self.animals if nearby(a.x, a.y)]
-        flames = g.flame_images
         for i, f in enumerate(self.fires):
             if visible(f.x, f.y):
-                k = smooth(f.age / 0.8)
-                img = flames[int(self.time * FLAME_RATE + i * 3) % len(flames)]
-                out.append(SpriteInstance(f.x, f.y, f.z, f.size * k + 0.05, img, fullbright=True))
+                out += flames.fire(g, f, i, self.time, cam, smooth(f.age / 0.8))
         if self.sword_stuck:
             x, y, z = self.sword_stuck
             out.append(SpriteInstance(x, y, z, 0.62, g.fx_images["stuck_sword"], fullbright=True))

@@ -222,6 +222,86 @@ def draw_stuck_sword() -> pygame.Surface:
     return s
 
 
+def _tongues(x, y, k: int, tongues) -> np.ndarray:
+    """How hot it is at (x, y) in picture ``k`` of a loop, for tongues (middle, half width, height, phase)."""
+    ph, heat = 2 * math.pi * k / FLAME_FRAMES, np.full(np.broadcast(x, y).shape, -1.0)
+    for mid, half, tall, at in tongues:
+        u, v = (x - mid) / half, y / (tall * (1.0 + 0.10 * math.sin(ph + at)))
+        lean = 0.24 * v * np.sin(4.0 * v - ph + at) + 0.10 * v * np.sin(8.0 * v - 2 * ph + 2 * at)
+        wide = 1.4 * np.sqrt(v + 0.12) * np.clip(1.0 - v, 0, 1) ** 0.8
+        ragged = 0.30 * v * np.sin(7.0 * u + 7.0 * v - 2 * ph + at) + 0.16 * v * np.sin(13.0 * u - ph + at)
+        heat = np.maximum(heat, 1.0 - np.abs(u - lean) / np.maximum(wide, 1e-3) + ragged - 0.25 * v)
+    return heat
+
+
+def draw_bank(k: int) -> pygame.Surface:
+    """A roof on fire from end to end, picture ``k`` of a loop."""
+    w, h = 124, 72
+    x = np.linspace(-1.0, 1.0, w)[:, None]
+    y = np.linspace(1.0, 0.0, h)[None, :]
+    heat = _tongues(x, y, k, ((-0.80, 0.21, 0.52, 0.0), (-0.48, 0.27, 0.86, 2.1), (-0.14, 0.24, 0.62, 4.0), (0.16, 0.28, 1.0, 1.0),
+                              (0.50, 0.25, 0.70, 5.2), (0.80, 0.22, 0.50, 3.1), (0.0, 0.95, 0.30, 0.4)))
+    s = _surf(w, h)
+    rgb, alpha = pygame.surfarray.pixels3d(s), pygame.surfarray.pixels_alpha(s)
+    for least, colour in ((0.02, (188, 42, 14)), (0.22, (238, 98, 22)), (0.46, (255, 170, 44)), (0.74, (255, 234, 146))):
+        rgb[heat > least] = colour
+    alpha[:] = np.where(heat > 0.02, 255, 0)
+    del rgb, alpha
+    return s
+
+
+def build_bank_images() -> list:
+    return [SpriteImage.from_surface(draw_bank(k)) for k in range(FLAME_FRAMES)]
+
+
+SMOKE_FRAMES = 24
+
+
+def build_smoke_images() -> list:
+    """A column of smoke that rises for ever, lit from below, as pictures one can see through."""
+    w, h, rng = 48, 128, np.random.default_rng(31)
+    x, y = np.linspace(-1.0, 1.0, w)[:, None], np.linspace(1.0, 0.0, h)[None, :]
+    col, row = np.arange(w)[:, None], np.arange(h)[None, :]
+
+    def puffs(k: float, cells: int, tall: int) -> np.ndarray:
+        """Soft noise that repeats itself every ``tall`` rows, ``k`` of the way round."""
+        lattice = rng_tables[cells]
+        u, v = col / w * cells, ((row + k * tall) % tall) / tall * cells
+        i, j = u.astype(int), v.astype(int)
+        fu, fv = u - i, v - j
+        fu, fv = fu * fu * (3 - 2 * fu), fv * fv * (3 - 2 * fv)
+
+        def at(a, b):
+            return lattice[a % (cells + 1), b % cells]
+        return (at(i, j) * (1 - fu) + at(i + 1, j) * fu) * (1 - fv) + (at(i, j + 1) * (1 - fu) + at(i + 1, j + 1) * fu) * fv
+    rng_tables = {n: rng.random((n + 1, n)) for n in (3, 6, 11)}
+    out = []
+    for k in range(SMOKE_FRAMES):
+        t = k / SMOKE_FRAMES
+        n = 0.5 * puffs(t, 3, 64) + 0.32 * puffs(t, 6, 64) + 0.18 * puffs(t, 11, 64)
+        lean = 0.18 * y * np.sin(3.0 * y - 2 * math.pi * t)
+        half = 0.40 + 0.46 * y ** 0.8
+        body = np.clip(1.0 - ((x - lean) / half) ** 2, 0, 1)
+        fade = np.clip(y / 0.10, 0, 1) * np.clip((1.0 - y) / 0.55, 0, 1)
+        alpha = np.clip((n - 0.26) * 3.0, 0, 1) * np.sqrt(body) * fade * 196
+        lit = np.exp(-y / 0.20)[..., None]
+        shade = (0.75 + 0.6 * n)[..., None]
+        rgb = np.asarray((84, 70, 74)) * shade * (1 - lit) + np.asarray((216, 104, 44)) * shade * lit
+        out.append(SpriteImage.soft(np.clip(np.broadcast_to(rgb, (w, h, 3)), 0, 255).astype(np.uint8), alpha.astype(np.uint8)))
+    return out
+
+
+def draw_red_cloth() -> pygame.Surface:
+    """A scrap of kite silk that a boy has tied to a stick, so that he finds his way down again."""
+    s = _surf(34, 48)
+    pygame.draw.line(s, (72, 50, 32), (8, 6), (8, 47), 3)
+    pygame.draw.line(s, (120, 88, 56), (7, 6), (7, 47))
+    pygame.draw.polygon(s, (196, 30, 34), [(8, 7), (32, 4), (24, 12), (33, 20), (8, 21)])
+    pygame.draw.polygon(s, (240, 74, 62), [(8, 7), (32, 4), (26, 10), (8, 13)])
+    pygame.draw.polygon(s, (214, 40, 40), [(8, 20), (18, 26), (14, 29), (20, 36), (8, 26)])
+    return s
+
+
 def build_flame_images() -> list:
     return [SpriteImage.from_surface(draw_flame(k)) for k in range(FLAME_FRAMES)]
 
@@ -239,6 +319,7 @@ def build_fx_images() -> dict:
         "dragon_scale": SpriteImage.from_surface(draw_scale()),
         "page": SpriteImage.from_surface(draw_page()),
         "kite": SpriteImage.from_surface(draw_kite()),
+        "red_cloth": SpriteImage.from_surface(draw_red_cloth()),
         "coin": SpriteImage.from_surface(draw_coin()),
         "beam": _add_image(draw_beam()),
         "beam_blue": _add_image(draw_beam((90, 170, 255))),

@@ -7,6 +7,7 @@ from dragonspire.cutscene import Cutscene
 from dragonspire.game import Game
 from dragonspire.player import InputState
 from dragonspire.ui import screens
+from dragonspire.vengeance_story import REFUGE
 
 DT = 1 / 30
 
@@ -86,6 +87,14 @@ def test_greta_will_not_walk_through_fire(game):
     assert r.soul.safe
 
 
+def test_water_for_greta_stands_in_the_street(game):
+    """It has to be carried up to her: a hard landing, or a dragon, and one starts again."""
+    ch = game.tale.chapter
+    s = ch.rescues["greta"].soul
+    near = [w for w in ch.blaze.water if math.dist(w[:2], (s.x, s.y)) < 9.0]
+    assert near and all(w[2] < 1.0 for w in near)
+
+
 def test_finn_wants_his_lute(game):
     ch = game.tale.chapter
     r, _ = beside(game, "finn")
@@ -136,7 +145,7 @@ def test_there_is_time_to_leave_the_bell_tower(game):
     assert 2 * r.SWING + 1.5 < t < 2 * r.SWING + 6.0, t
 
 
-def test_old_tomas_is_carried(game):
+def test_old_tomas_is_carried_to_the_chapel(game):
     ch = game.tale.chapter
     r, target = beside(game, "tomas")
     target.action()
@@ -147,10 +156,32 @@ def test_old_tomas_is_carried(game):
     stand(game, x + 0.8, y, z, at=(x, y))
     assert game.interact_target() is None                      # no hand free for a bucket
     run(game, 1.0)
-    assert not r.soul.safe
+    assert [m[3] for m in ch.markers()][0] == "The way down"
     stand(game, 104.6, 72.5)
     run(game, 1.0)
+    assert not r.soul.safe                                      # the street burns too
+    assert "chapel" in [m[3] for m in ch.markers()][0].lower()
+    stand(game, REFUGE[0] + 4.0, REFUGE[1])
+    run(game, 1.0)
     assert r.soul.safe and not ch.hands_full and game.npc("tomas") is not None
+
+
+def test_tomas_tells_his_story_on_the_way(game):
+    """The three things he has to say come one after the other, all of them before the door."""
+    ch = game.tale.chapter
+    r, target = beside(game, "tomas")
+    target.action()
+    ch.thoughts.clear()
+    road = math.dist((r.soul.x, r.soul.y), REFUGE)
+    told = []
+    for k in range(1, 20):
+        a = k / 20
+        x, y = r.soul.x + (REFUGE[0] - r.soul.x) * a, r.soul.y + (REFUGE[1] - r.soul.y) * a
+        before = r.told
+        game.player.respawn(x, y, 12.0)
+        r.update(DT)
+        told += [a * road] * (r.told - before)
+    assert len(told) == 3 and told[0] > 3.0 and told[1] - told[0] > 8.0 and told[2] - told[1] > 8.0
 
 
 def test_who_falls_with_tomas_finds_him_on_the_roof_again(game):
@@ -204,9 +235,34 @@ def test_who_comes_too_late_finds_nell_under_the_beams(game):
     assert r.soul.safe
 
 
+def test_burning_hay_lies_in_the_way_of_the_cart(game):
+    ch = game.tale.chapter
+    r, b = ch.rescues["rosalind"], ch.blaze
+    f = r.hay
+    assert f.burning and f.z < 0.5 and r.cart[0] > f.x + 1.0
+    for _ in range(8):
+        r.shove()
+        run(game, 1.1)
+    assert not r.there and r.cart[0] > f.x + 0.8
+    x, y = r.cart
+    stand(game, x + 1.9, y, 0.0, at=(x, y))
+    b.bucket = False
+    target = game.interact_target()
+    assert "cart" in target.prompt and "fire" in target.title.lower()
+    assert any(math.dist(w[:2], (f.x, f.y)) < 9.0 and w[2] < 1.0 for w in b.water)     # and water is not far
+    b.fill()
+    assert b.douse(f)
+    for _ in range(8):
+        r.shove()
+        run(game, 1.1)
+    assert r.there
+
+
 def test_rosalind_jumps_into_the_hay(game):
     ch = game.tale.chapter
     r = ch.rescues["rosalind"]
+    ch.blaze.fill()
+    ch.blaze.douse(r.hay)
     shoves = 0
     while not r.there and shoves < 12:
         x, y = r.cart

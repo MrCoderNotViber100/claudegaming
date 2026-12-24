@@ -195,11 +195,18 @@ class Raid:
     def begin(self, d) -> None:
         self.plan, self.a = "circle", math.atan2(d.y - self.cy, d.x - self.cx)
 
-    def lure(self, x: float, y: float, within: float = 1.0) -> None:
-        """Something loud over there: that is where she goes next, ``within`` seconds."""
-        self._lure = (x, y)
+    def lure(self, x: float, y: float, within: float = 1.0, along: tuple | None = None) -> None:
+        """Something loud over there: that is where she goes next, ``within`` seconds.
+
+        ``along``: which way the stripe is to run, or the other way round.
+        """
+        self._lure = (x, y, along)
         if self.plan == "circle":
             self.wait = min(self.wait, within)
+
+    @property
+    def lured(self) -> bool:
+        return self._lure is not None
 
     def think(self, d, dt: float, world, player, ev: list) -> None:
         if self.plan == "circle":
@@ -220,14 +227,18 @@ class Raid:
 
     def warn(self, d, world, player, ev: list) -> None:
         """Choose a stripe, show it, and come."""
+        along = None
         if self._lure is not None:
-            tx, ty = self._lure
+            tx, ty, along = self._lure
             self._lure = None
         else:
             tx, ty = player.x + getattr(player, "vx", 0.0) * 0.9, player.y + getattr(player, "vy", 0.0) * 0.9
         tx, ty = min(max(tx, 4.0), world.w - 4.0), min(max(ty, 4.0), world.h - 4.0)
         n = math.hypot(tx - d.x, ty - d.y)
         ux, uy = ((tx - d.x) / n, (ty - d.y) / n) if n > 1 else (math.cos(d.yaw), math.sin(d.yaw))
+        if along is not None:
+            k = math.copysign(1.0 / math.hypot(*along), along[0] * ux + along[1] * uy)
+            ux, uy = along[0] * k, along[1] * k
         half = self.LENGTH / 2
         self.u = ux, uy
         self.stripe = (tx - ux * half, ty - uy * half, tx + ux * half, ty + uy * half, self.HALF)

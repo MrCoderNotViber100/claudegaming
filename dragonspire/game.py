@@ -11,20 +11,21 @@ os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 import numpy as np  # noqa: E402
 import pygame  # noqa: E402
 
-from . import story  # noqa: E402
+from . import flames, story  # noqa: E402
+from .blaze import Fire  # noqa: E402
 from .animals import Animal, build_animal_art  # noqa: E402
 from .audio import Audio  # noqa: E402
 from .challenges import RooftopRun  # noqa: E402
 from .combat import Ballista, FirePatch, sword_strike, update_fire, update_projectiles  # noqa: E402
 from .config import (DEFAULT_QUALITY, MAX_DIST, QUALITY_PRESETS, TEX_SIZE,  # noqa: E402
                      TITLE, WINDOW_SIZE)
-from .cutscene import FLAME_RATE, Cutscene, firework  # noqa: E402
+from .cutscene import Cutscene, firework  # noqa: E402
 from .cutscenes import HERO_SPOT, ending, opening  # noqa: E402
 from .dialogue import DialogueRunner  # noqa: E402
 from .dragon import Dragon  # noqa: E402
 from .dragon_anim import DragonAnimator  # noqa: E402
 from .dragon_art import build_dragon_portrait, paint_dragon  # noqa: E402
-from .fx_art import build_flame_images, build_fx_images  # noqa: E402
+from .fx_art import build_bank_images, build_flame_images, build_fx_images, build_smoke_images  # noqa: E402
 from .items import item_name  # noqa: E402
 from .light import DAY  # noqa: E402
 from .npc import NPC  # noqa: E402
@@ -107,7 +108,7 @@ class Game:
         self.skies: dict = {}            # name of a light -> (sky, haze)
         self.prop_images = build_prop_images()
         self.fx_images = build_fx_images()
-        self.flame_images = build_flame_images()
+        self.flame_images, self.bank_images, self.smoke_images = build_flame_images(), build_bank_images(), build_smoke_images()
         self.animal_art = build_animal_art()
         self.sail_images = build_sail_images()
         self.audio = Audio(enabled=not headless, warm=not headless)
@@ -960,8 +961,7 @@ class Game:
                 out.append(SpriteInstance(b.x, b.y, b.z, 1.4, fx_img["ballista"]))
         for i, f in enumerate(self.fire_patches):
             if visible(f.x, f.y):
-                img = self.flame_images[int(self.time * FLAME_RATE + i * 5) % len(self.flame_images)]
-                out.append(SpriteInstance(f.x, f.y, f.z - 0.1, 1.2 * f.r * min(1.0, 0.25 + f.life), img, fullbright=True))
+                out += flames.fire(self, Fire(f.x, f.y, f.z - 0.1, 1.2 * f.r), i, self.time, cam, min(1.0, 0.25 + f.life))
         for s in self.projectiles:
             if visible(s.x, s.y):
                 if s.kind == "fireball":

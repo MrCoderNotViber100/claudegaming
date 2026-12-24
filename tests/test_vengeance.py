@@ -9,6 +9,7 @@ from dragonspire.cindrath import Cindrath, Duel, Raid, Watch
 from dragonspire.cutscene import Cutscene
 from dragonspire.game import Game
 from dragonspire.light import DAY, GLOAM, NIGHT, SUNRISE
+from dragonspire.materials import M
 from dragonspire.npc import NPC
 from dragonspire.quests import objective
 from dragonspire.ui import screens
@@ -205,12 +206,120 @@ def test_when_all_are_down_one_is_missing(game):
     frames(game, 5)
     assert t.stage == 2 and t.chapter.blaze.chains
     assert game.npc("pip") is not None and game.npc("pip").z > 14
-    assert game.compass_markers()[0][:2] == pytest.approx((game.npc("pip").x, game.npc("pip").y))
+    marks = game.compass_markers()
+    assert marks[0][:2] == pytest.approx(t.ground.climb[0][:2]) and "up" in marks[0][3].lower()
+    assert any(m[:2] == pytest.approx((game.npc("pip").x, game.npc("pip").y)) for m in marks)
     put(game, t.ground.pip[0] + 1.5, t.ground.pip[1] + 1.0)
     frames(game, 3)
     assert isinstance(game.top_scene(), Cutscene)
     skip(game)
     assert t.stage == 3 and game.light is GLOAM
+
+
+def climbing(g):
+    """Everybody is down but Pip."""
+    t = begin(g)
+    for s in t.chapter.blaze.souls:
+        t.chapter.rescue(s)
+    frames(g, 3)
+    assert t.stage == 2
+    return t
+
+
+def test_red_cloth_shows_the_way_up_the_keep(game):
+    t = climbing(game)
+    way = t.ground.climb
+    cam = game.player.camera()
+    seen = [s for s in t.chapter.sprites(cam, lambda x, y: True) if s.image is game.fx_images["red_cloth"]]
+    assert len(seen) == len(way)
+    for i, (x, y, z) in enumerate(way[:-1]):
+        put(game, x, y, z)
+        frames(game, 2)
+        assert game.compass_markers()[0][:2] == pytest.approx(way[i + 1][:2])
+        if z > 3:
+            assert game.respawn_point[2] > 3.0                                 # a fall does not cost the whole climb
+    put(game, *way[-1])
+    frames(game, 2)
+    assert game.compass_markers()[0][3] == "Pip"
+    put(game, 64.0, 82.0)                                                      # back in the street: from the beginning
+    frames(game, 2)
+    assert game.compass_markers()[0][:2] == pytest.approx(way[0][:2])
+
+
+def test_she_burns_the_wall_behind_whoever_climbs(game):
+    t = climbing(game)
+    way, mind, p = t.ground.climb, game.dragon.mind, game.player
+    put(game, *way[1])
+    frames(game, 2)
+    put(game, *way[2])
+    stripe = None
+    for _ in range(int(6 / DT)):
+        frames(game)
+        if mind.stripe is not None:
+            stripe = mind.stripe
+            break
+    assert stripe is not None
+    x0, y0, x1, y1, half = stripe
+    assert math.dist(((x0 + x1) / 2, (y0 + y1) / 2), way[2][:2]) < 1.0         # where one is now ...
+    x, y, z = way[3]
+    ux, uy = (x1 - x0) / 30.0, (y1 - y0) / 30.0
+    assert abs(-(x - x0) * uy + (y - y0) * ux) > half + 1.5                    # ... and whoever goes on is out of it
+    put(game, x, y, z)
+    p.god, health = False, p.health
+    run = False
+    for _ in range(int(5 / DT)):
+        frames(game)
+        run |= mind.plan == "run"
+        if run and mind.plan == "circle":
+            break
+    p.god = True
+    assert run and p.health == health
+
+
+def test_who_dawdles_on_the_wall_is_burnt_out_of_there(game):
+    t = climbing(game)
+    way, mind, p = t.ground.climb, game.dragon.mind, game.player
+    put(game, *way[4])
+    warned = 0
+    for _ in range(int(25 / DT)):
+        frames(game)
+        p.health = p.max_health
+        if mind.stripe is not None and math.dist(((mind.stripe[0] + mind.stripe[2]) / 2, (mind.stripe[1] + mind.stripe[3]) / 2), (p.x, p.y)) < 2.0:
+            warned += 1
+            nx, ny = way[5][0] - p.x, way[5][1] - p.y
+            n = math.hypot(nx, ny)
+            along = abs(((mind.stripe[2] - mind.stripe[0]) * nx + (mind.stripe[3] - mind.stripe[1]) * ny) / (30.0 * n))
+            assert along < 0.35                                                # across the wall: running on is the way out
+            wx, wy = t.chapter.danger()
+            assert (wx * nx + wy * ny) / (math.hypot(wx, wy) * n) > 0.95       # and that is where the arrow points
+    assert warned > 20
+
+
+def test_no_bucket_and_no_bar_on_the_way_up(game):
+    t = climbing(game)
+    assert t.chapter.bars() == [] and t.chapter.held() is None
+    x, y, z = t.chapter.blaze.water[0]
+    put(game, x + 1.6, y + 1.0)
+    frames(game, 2)
+    assert not any("bucket" in (i.prompt or "") for i in t.chapter.targets())
+
+
+def test_a_roof_that_caught_is_a_ruin_in_the_morning(game):
+    t = begin(game)
+    b = t.chapter.blaze
+    b.level = 60.0
+    frames(game, int(12 / DT))
+    caught = [f for f in t.ground.fires if not f.fresh and f.z > 1]
+    spared = [f for f in t.ground.fires if f.fresh]
+    assert len(caught) > 12 and spared
+    t.go(3)
+    if isinstance(game.top_scene(), Cutscene):
+        skip(game)
+
+    def charred(f):
+        x, y = int(f.x), int(f.y)
+        return any(int(game.world.top[x + i, y + j]) == int(M.CHARRED) for i in (-1, 0, 1) for j in (-1, 0, 1))
+    assert all(charred(f) for f in caught) and not any(charred(f) for f in spared)
 
 
 def test_losing_the_town_gives_another_chance(game):
@@ -936,6 +1045,9 @@ def test_the_chapters_look_different(game):
         begin(game, stage)
         if game.dragon is not None:
             game.dragon.z = 400.0
+        for f in game.tale.ground.fires:                         # the hour itself, without the light of the fires
+            f.burning = False
+        game.renderer.set_embers(0.0)
         put(game, 64.0, 80.0)
         game.player.yaw = -math.pi / 2
         game.particles.clear()

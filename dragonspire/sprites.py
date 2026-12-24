@@ -20,6 +20,7 @@ from .config import SHADOW_DARKEN
 
 F4 = np.float32
 RB, G, OPAQUE = np.uint32(0xFF00FF), np.uint32(0x00FF00), np.uint32(0xFF000000)
+SOFT = np.uint32(6 << 24)               # smoke thinner than this is not to be seen
 SMALL = 1500                    # pixels up to which a sprite is drawn together with the others
 ATLAS_LIMIT = 12_000_000        # pixels kept in the atlas before it is started afresh
 WHITE = (1.0, 1.0, 1.0)
@@ -71,6 +72,13 @@ class SpriteImage:
             mask = np.ones(rgb.shape[:2], bool)
         return cls(rgb, mask)
 
+    @classmethod
+    def soft(cls, rgb: np.ndarray, alpha: np.ndarray) -> "SpriteImage":
+        """A picture one can see through, for ``blend="soft"``: the top byte says how thick it is."""
+        out = cls(rgb, np.zeros(alpha.shape, bool))
+        out.packed = np.ascontiguousarray(pack(np.asarray(rgb, np.uint8)) & np.uint32(0xFFFFFF) | np.asarray(alpha, np.uint32) << np.uint32(24))
+        return out
+
     def flipped(self) -> "SpriteImage":
         out = object.__new__(SpriteImage)
         out.packed = np.ascontiguousarray(self.packed[::-1])
@@ -103,7 +111,7 @@ class SpriteInstance:
     width: float | None = None    # world width (default: from the image aspect)
     shade: float = 1.0
     flash: float = 0.0            # 0..1 whiteness (hit flash)
-    blend: str = "normal"         # normal | add
+    blend: str = "normal"         # normal | add | soft
     fullbright: bool = False      # ignore sun shadows (fire, magic)
     tag: object = None
 
@@ -324,8 +332,16 @@ def _draw_alone(px, depth, view, s: SpriteInstance, img: SpriteImage, geo) -> No
         tx[off] = 0
         c = img.packed.ravel()[tx * img.h + ty]
         c[off] = 0
-    on = (c >= OPAQUE) & (d[None, :] < zbuf)
     region = px[x0:x1, y0:y1]
+    if s.blend == "soft":                                               # hides nothing: smoke has no depth
+        i = np.flatnonzero((c >= SOFT) & (d[None, :] < zbuf))
+        c = c.ravel()[i]
+        k = c >> np.uint32(24)
+        haze = view["haze2"][x0:x1, y0:y1].ravel()[i] if fog else np.uint32(0)
+        i, j = np.divmod(i, y1 - y0)
+        region[i, j] = blend(region[i, j], np.uint32(256) - k, blend(c, lit, haze, fog), k)
+        return
+    on = (c >= OPAQUE) & (d[None, :] < zbuf)
     if s.blend == "add":
         a = region[on]
         add = c[on]

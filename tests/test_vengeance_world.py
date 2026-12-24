@@ -47,6 +47,46 @@ def test_fires_burn_on_roofs_near_the_people_and_can_be_reached(made, reach):
     assert sum(any(math.hypot(f.x - s.x, f.y - s.y) < 9 for f in g.fires) for s in g.souls) >= 5
 
 
+def test_the_fire_has_roofs_left_to_jump_to(made):
+    town, g = made
+    fresh = [f for f in g.fires if f.fresh]
+    assert len(fresh) >= 6 and not any(f.burning for f in fresh)
+    for f in fresh:
+        assert f.z > 3.0
+        assert min(math.hypot(f.x - o.x, f.y - o.y) for o in g.fires if o is not f) > 6.0
+        assert min(math.hypot(f.x - s.x, f.y - s.y) for s in g.souls) > 3.0
+    assert sum(f.burning for f in g.fires) >= 12
+
+
+def test_flames_lick_out_of_the_walls_of_a_burning_house(made):
+    town, g = made
+    w = town.world
+    some = 0
+    for f in g.fires:
+        some += len(f.licks) >= 3
+        for x, y, z, size in f.licks:
+            assert math.hypot(x - f.x, y - f.y) < 4.5
+            assert w.height_at(x, y) < f.z - 1.5                               # outside, over the street
+            assert w.height_at(x, y) - 0.1 < z < f.z
+            assert min(abs(x - round(x)), abs(y - round(y))) < 0.25            # and close to the wall
+    assert some >= len(g.fires) - 5
+    assert g.hay.licks == ()
+
+
+def test_the_way_up_the_keep_can_be_climbed(made):
+    """From one scrap of red cloth to the next, without going back down to the street."""
+    town, g = made
+    w = town.world
+    assert len(g.climb) >= 6
+    for x, y, z in g.climb:
+        assert z == pytest.approx(w.height_at(x, y), abs=0.01)
+        assert w.max_height_in_circle(x, y, 0.4) == pytest.approx(z, abs=0.01)          # there is room to stand
+    assert g.climb[0][2] < 0.5 and math.dist(g.climb[-1][:2], g.pip) < 9 and g.climb[-1][2] >= 9.0
+    for a, b in zip(g.climb, g.climb[1:]):
+        assert 5 < math.dist(a[:2], b[:2]) < 24
+        assert reachable(w, a[:2])[int(b[0]), int(b[1])]
+
+
 def test_there_is_water_within_reach_of_every_fire(made, reach):
     town, g = made
     b = Blaze(g.fires, g.souls, g.water)

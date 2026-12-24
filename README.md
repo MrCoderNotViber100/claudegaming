@@ -150,8 +150,9 @@ from his nest before that. She has come to do to the town what the town did to h
 
 - **The Night of Fire.** Six people are stuck on the roofs and the fire is spreading. Each of them
   needs something else: one will not walk through flames, one is too old to climb, one stands on
-  a roof that is giving way, one will not stop ringing the bell. Carry water, and get off the
-  ground that glows: that is where her fire falls next.
+  a roof that is giving way, one will not stop ringing the bell. Carry water: the worse it gets, the
+  more roofs catch. And get off the ground that glows, because that is where her fire falls next.
+  Then somebody asks where the smallest of them is, and there is one more climb to make.
 - **The Quiet Hour.** Smoke, embers, and a town that cannot agree on what you should do. Everyone
   has something to say about it, and some of them know how to fight her.
 - **The Ashen Pass.** Carry something fragile up the mountain while she searches the road for

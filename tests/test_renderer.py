@@ -122,3 +122,51 @@ def test_project_point_ahead_is_screen_centre(assets):
     assert abs(sy - H / 2) < 1e-6
     assert abs(depth - 5.0) < 1e-6
     assert r.project(cam, 5.0, 10.0, 1.6) is None     # behind the camera
+
+
+def test_soft_pictures_let_through_what_is_behind(assets):
+    """Smoke: half of it is the wall behind, and it hides nothing that is drawn later."""
+    w = World(32, 32)
+    w.set_rect(24, 0, 25, 32, 6.0)
+    r = make(w, assets)
+    cam = Camera(16.5, 16.5, 1.6, 0.0, 0.0)
+    plain = r.render(cam, [], 0.0)[W // 2, H // 2].astype(int)
+    grey = np.full((8, 8, 3), 40, np.uint8)
+    img = SpriteImage.soft(grey, np.full((8, 8), 128, np.uint8))
+    puff = SpriteInstance(20.5, 16.5, 0.0, 4.0, img, blend="soft", fullbright=True)
+    out = r.render(cam, [puff], 0.0)[W // 2, H // 2].astype(int)
+    assert np.all(np.abs(out - (plain + 40) / 2) < 14)
+    assert r.depth[W // 2, H // 2] > 6.0                                       # the smoke has left no depth
+    clear = SpriteInstance(20.5, 16.5, 0.0, 4.0, SpriteImage.soft(grey, np.zeros((8, 8), np.uint8)), blend="soft")
+    assert np.array_equal(r.render(cam, [clear], 0.0)[W // 2, H // 2].astype(int), plain)
+
+
+def test_embers_redden_the_sky_and_the_haze(assets):
+    w = World(32, 32)
+    r = make(w, assets)
+    cam = Camera(16.5, 16.5, 1.6, 0.0, 0.25)
+    before = r.render(cam, [], 0.0).astype(int)
+    r.set_embers(1.0)
+    after = r.render(cam, [], 0.0).astype(int)
+    low = before[W // 2, H // 2 - 4], after[W // 2, H // 2 - 4]
+    assert low[1][0] - low[0][0] > 15 or low[1][0] == 255                      # redder near the horizon
+    r.set_embers(0.0)
+    assert np.array_equal(r.render(cam, [], 0.0).astype(int), before)
+
+
+def test_a_bank_of_fire_is_wider_than_one_tongue():
+    from dragonspire.fx_art import build_bank_images, build_flame_images, build_smoke_images
+    bank, tongue = build_bank_images(), build_flame_images()
+    assert len(bank) == len(tongue)
+    for img in bank:
+        cols = img.mask.any(axis=1)
+        assert img.aspect > 1.3 and cols.mean() > 0.9                          # it burns from end to end
+        tops = img.h - img.mask.sum(axis=1)
+        assert tops.std() > 4                                                  # in tongues of different height
+    assert not np.array_equal(bank[0].packed, bank[3].packed)
+    smoke = build_smoke_images()
+    a = np.concatenate([(s.packed >> 24).ravel() for s in smoke])
+    assert 6 <= len(smoke) and a.max() < 200 and 0.1 < (a > 8).mean() < 0.9
+    for s in smoke:                                                            # no hard edge anywhere
+        alpha = (s.packed >> 24).astype(int)
+        assert alpha[0].max() < 12 and alpha[-1].max() < 12 and alpha[:, 0].max() < 12

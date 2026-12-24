@@ -36,17 +36,21 @@ About 15 to 25 minutes. Every chapter plays differently from the others and from
 
 - **The blaze**: a number from 0 to 100, shown as a bar. It grows with every burning site. At 100 the town is lost and
   the chapter restarts from the last rescue with the blaze at 50. Saving somebody or dousing a site lowers it.
-- **Sites**: about ten fires on roofs and at doors. They hurt to touch. *E* at a well, fountain or water butt fills
+- **Sites**: a dozen burning roofs, and eight more that catch one by one as the number rises, so that the town itself
+  shows how bad it is; so do the sky and the haze, which redden with it. They hurt to touch. *E* at a well, fountain or water butt fills
   the bucket, *E* at a fire empties it on the flames. A hard landing or a hit spills it, so roll. Wet thatch does not
   catch again for a minute, or carrying water would be pointless.
 - **People**: six on roofs, marked on the compass with the way up, crates and all. Each is a problem of its own
   (`rescues.py`): Greta will not walk through fire, so the flames on her roof have to be out first; Finn wants his
   lute, which slid down to the next roof; Brother Anselm rings the bell until the farms have heard, and so has she;
-  Old Tomas has to be carried down; the bakery roof gives way half a minute after somebody comes near Nell, and if it
-  falls she is inside, under the beams; Rosalind jumps once the hay cart has been pushed below her.
+  Old Tomas has to be carried all the way to the chapel, and talks; the bakery roof gives way half a minute after somebody comes near Nell, and if it
+  falls she is inside, under the beams; Rosalind jumps once the hay cart has been pushed below her, and
+  burning hay lies in its way.
 - **Her runs**: every ten seconds or so she roars and a glowing stripe across the roofs shows where the fire will
   fall. Leave the stripe or get under a roof.
-- With all six safe the town forms bucket chains. Pip is missing: he is on top of the keep with his kite. Climb.
+- With all six safe the town forms bucket chains. Pip is missing: he is on top of the keep with his kite. He has tied
+  scraps of red cloth along his way up: the chapel's scaffolding, the town walls, the roof of the hall. She burns every
+  place one stops at, always across the way, so that going on is the way out. Each scrap is a checkpoint.
 
 ### II. The Quiet Hour
 
@@ -114,6 +118,7 @@ The same place in the first game holds a covered basket. Lift the cloth and Aldr
 - Two new decals: `Stripe` (a warning on the ground) and `Glow` (firelight that warms walls and ground).
 - `cindrath.py`: the young dragon. It is a `Dragon` with its own size and hide and one of three minds: `Raid`, `Watch`
   and `Duel`. Pure logic, no pygame.
+- `flames.py`: how a fire is put together from pictures. Smoke is a picture one can see through (`blend="soft"`).
 - `blaze.py`: sites, bucket, people, the number. Pure logic. `rescues.py`: what each of the six needs.
 - `vengeance.py`: the tale itself: chapters, world changes, markers, HUD, saving. `Game.tale` is `None` in the first
   game; where the two differ the game asks the tale.

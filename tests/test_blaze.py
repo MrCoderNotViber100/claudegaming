@@ -150,3 +150,56 @@ def test_what_was_just_put_out_is_too_wet_to_burn():
     run(b, 61)
     b.scorch(f.x, f.y)
     assert f.burning
+
+
+def spreading():
+    """Three roofs on fire, and three that are not yet."""
+    fires = [Fire(20.0 * i + 10, 50.0, 4.0) for i in range(3)] + [Fire(20.0 * i + 80, 50.0, 4.0, burning=False, fresh=True) for i in range(3)]
+    return Blaze(fires, [Soul("greta", 5, 5, 5.0)], [(0.0, 0.0, 0.0)])
+
+
+def test_the_worse_it_gets_the_more_roofs_catch():
+    b = spreading()
+    assert run(b, 5) == [] and len(b.burning) == 3
+    b.level = 50.0
+    ev = run(b, 10)
+    assert ev[0][0] == "caught" and ev[0][1] is b.fires[3]                 # the one next to the flames comes first
+    assert 4 <= len(b.burning) < 6 or len(ev) == 3
+    b.level = 80.0
+    run(b, 20)
+    assert len(b.burning) == 6
+    b.fill()
+    assert b.douse(b.fires[3])
+    run(b, 5)
+    assert not b.fires[3].burning                                          # what was put out does not simply catch again
+
+
+def test_nothing_catches_while_people_talk_or_when_all_pass_buckets():
+    b = spreading()
+    b.level = 80.0
+    for _ in range(300):
+        assert not [e for e in b.update(DT, Hero(-50, -50), calm=True) if e[0] == "caught"]
+    b.chains = True
+    assert not [e for e in run(b, 10) if e[0] == "caught"]
+
+
+def test_which_roofs_have_caught_is_remembered():
+    b = spreading()
+    b.level = 50.0
+    run(b, 10)
+    b.fill()
+    b.douse(b.fires[0])
+    c = spreading()
+    c.load(b.to_dict())
+    assert [f.burning for f in c.fires] == [f.burning for f in b.fires]
+    assert [f.fresh for f in c.fires] == [f.fresh for f in b.fires]
+    old = spreading()
+    old.load({"level": 30.0, "safe": [], "out": [1]})                       # from before fire could spread
+    assert [f.burning for f in old.fires] == [True, False, True, False, False, False]
+
+
+def test_all_the_town_fetching_water_still_takes_its_time():
+    b = blaze(12)
+    b.chains = True
+    run(b, 25)
+    assert len(b.burning) >= 5                                             # something burns below, whoever climbs the keep now

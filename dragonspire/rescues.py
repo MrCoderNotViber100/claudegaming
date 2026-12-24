@@ -197,22 +197,26 @@ class TheBell(Rescue):
 
 
 class OnOnesBack(Rescue):
-    """Old Tomas does not climb.  He weighs next to nothing, but he takes both hands."""
-    STORY = (3.0, 9.5, 17.0)                  # when he says something, up there
+    """Old Tomas does not climb, and he does not run: he is carried all the way to the chapel.
+
+    He weighs next to nothing, but he takes both hands.
+    """
+    STORY = (4.0, 19.0, 36.0)                 # after so many metres he says something
+    DOOR = 6.0                                # so near the chapel he can be set down
 
     def __init__(self, chapter, soul):
         super().__init__(chapter, soul)
-        self.carried, self.told, self.time, self.down = False, 0, 0.0, 0.0
+        self.carried, self.told, self.down = False, 0, 0.0
 
     def take(self) -> None:
         g = self.game
-        self.carried, self.time, self.down, self.told = True, 0.0, 0.0, 0
+        self.carried, self.down, self.told = True, 0.0, 0
         self.chapter.blaze.spill()
         self.chapter.back = self
         self.chapter.tale.dismiss(self.person)
         self.chapter.tale.blink = 0.5
         g.sfx("strain", 0.6)
-        g.add_toast("Down by the crates, and mind his knees.", CREAM, 4.0)
+        g.add_toast("To the chapel with him, and mind his knees.", CREAM, 4.0)
 
     def again(self) -> None:
         if self.carried:
@@ -226,18 +230,21 @@ class OnOnesBack(Rescue):
     def update(self, dt: float) -> None:
         if not self.carried:
             return
-        g, p = self.game, self.game.player
-        self.time += dt
-        if self.told < len(self.STORY) and self.time > self.STORY[self.told]:
+        p = self.game.player
+        if self.told < len(self.STORY) and self.near() > self.STORY[self.told]:
             self.chapter.think(self.lines["story"][self.told], seconds=5.0)
             self.told += 1
-        self.down = self.down + dt if p.alive and p.on_ground and p.z < 1.0 and g.world.liquid_at(p.x, p.y) is None else 0.0
+        there = math.hypot(p.x - words.REFUGE[0], p.y - words.REFUGE[1]) < self.DOOR
+        self.down = self.down + dt if there and p.alive and p.on_ground and p.z < 1.0 else 0.0
         if self.down > 0.35:
             self.carried, self.chapter.back = False, None
             self.bring()
 
     def marks(self) -> list:
-        return [(*self.soul.foot, "The way down")] if self.carried else []
+        if not self.carried:
+            return []
+        up_there = self.game.player.z > self.soul.z - 2.0 and self.near() < 12.0
+        return [(*self.soul.foot, "The way down")] if up_there else [(*words.REFUGE, "The chapel")]
 
     def reach(self) -> list:
         s = self.soul
@@ -318,6 +325,7 @@ class GivingWay(Rescue):
 class IntoTheHay(Rescue):
     """Rosalind will not climb, but she will jump, if the hay cart stands below her."""
     SHOVE, ROLL = 1.75, 2.0                   # metres for one shove, and how fast it rolls
+    HOT = 2.3                                 # nobody pushes a cart of hay any nearer to a fire
     LEAP, HEIGHT = 1.0, 2.2                   # seconds in the air, and how far up
 
     def __init__(self, chapter, soul):
@@ -328,12 +336,18 @@ class IntoTheHay(Rescue):
         self.wait = 0.7
         self.leap = None                      # seconds since she jumped
         self.collider = None
+        self.hay = chapter.tale.ground.hay    # some of it has fallen in the lane, and burns
 
     @property
     def cart(self) -> tuple:
         (x0, y0), (x1, y1) = CART
         k = self.way / self.length
         return x0 + (x1 - x0) * k, y0 + (y1 - y0) * k
+
+    @property
+    def blocked(self) -> bool:
+        """Is there fire just ahead?"""
+        return self.hay.burning and 0.0 < self.cart[0] - self.hay.x < self.HOT
 
     @property
     def there(self) -> bool:
@@ -352,6 +366,10 @@ class IntoTheHay(Rescue):
         if self.aim > self.way + 0.3:
             return
         self.asked = True
+        if self.blocked:
+            g.sfx("deny", 0.5)
+            g.add_toast("Not through the fire. The whole cart would go up.", CREAM, 3.0)
+            return
         self.aim = min(self.length, self.aim + self.SHOVE)
         g.sfx("strain", 0.45)
         g.sfx_at("stomp", x, y, 0.3)
@@ -362,6 +380,9 @@ class IntoTheHay(Rescue):
             x, y = self.cart
             if p.z < 1.2 and x - 1.9 < p.x < x and abs(p.y - y) < 1.0:
                 self.aim = self.way                              # somebody stands before it
+                return
+            if self.blocked:
+                self.aim = self.way
                 return
             self.way = min(self.aim, self.way + self.ROLL * dt)
             x, y = self.cart
@@ -401,7 +422,8 @@ class IntoTheHay(Rescue):
         if self.there:
             return []
         x, y = self.cart
-        how = "Under Rosalind's eaves with it" if self.push_from() else "Push from the other side"
+        how = ("Push from the other side" if not self.push_from() else "Burning hay lies in the lane. Put out the fire first" if self.blocked
+               else "Under Rosalind's eaves with it")
         return [(x, y, 0.0, 2.6, "Put your shoulder to the hay cart", how, self.shove if self.push_from() else self.wrong_side)]
 
     def wrong_side(self) -> None:
@@ -412,7 +434,9 @@ class IntoTheHay(Rescue):
         return [] if self.there else [(s.x, s.y, s.z, 2.4, self.lines["why"], self.lines["how"], self.refuse)]
 
     def marks(self) -> list:
-        return [] if self.there else [(*self.cart, "Hay cart")]
+        if self.there:
+            return []
+        return [(*self.cart, "Hay cart")] + ([(self.hay.x, self.hay.y, "")] if self.hay.burning and self.hay.x < self.cart[0] else [])
 
     def sprites(self) -> list:
         x, y = self.cart

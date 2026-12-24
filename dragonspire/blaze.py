@@ -7,12 +7,13 @@ from dataclasses import dataclass
 
 START, LOST = 25.0, 100.0      # how bad it is when it begins, and when the town cannot be saved
 AGAIN = 50.0                   # ... and when somebody tries once more
-SPREAD = 0.02                  # added every second by each fire
+SPREAD = 0.016                 # added every second by each fire
+JUMP, JUMP_WAIT = 6.0, 4.0     # so much worse, and it leaps to another roof; seconds between two of them
 RESCUE = 4.0                   # taken off by bringing somebody down
 DOUSE = 3.0                    # ... and by putting out a fire
 SOAKED = 60.0                  # seconds that wet thatch does not catch again
 FLAME_R, FLAME_DPS = 1.15, 15.0
-CHAIN_EVERY = 1.6              # seconds a bucket chain needs for a fire
+CHAIN_EVERY = 5.0              # seconds a bucket chain needs for a fire
 
 
 @dataclass(eq=False)
@@ -24,6 +25,8 @@ class Fire:
     burning: bool = True
     age: float = 9.0           # seconds since it was lit
     wet: float = 0.0           # seconds until it can burn again
+    fresh: bool = False        # a roof that has not caught yet
+    licks: tuple = ()          # (x, y, z, size) of the flames that come out below the roof
 
 
 @dataclass(eq=False)
@@ -51,11 +54,13 @@ class Blaze:
     def __init__(self, fires, souls, water):
         self.fires: list[Fire] = list(fires)
         self.souls: list[Soul] = list(souls)
+        self.spots = sum(f.fresh for f in self.fires)   # roofs it can still leap to
         self.water = [tuple(w) for w in water]          # (x, y, z) of wells and butts
         self.level = START
         self.bucket = False                             # full?
         self.chains = False                             # the whole town is fetching water
         self.wait = CHAIN_EVERY
+        self.jump_in = 0.0                              # seconds until fire can leap again
 
     # ------------------------------------------------------------ questions
     @property
@@ -106,7 +111,23 @@ class Blaze:
         self._change(0.12)
         for f in self.fires:
             if not f.burning and f.wet <= 0 and math.hypot(f.x - x, f.y - y) < 2.4:
-                f.burning, f.age = True, 0.0
+                self._light(f)
+
+    @staticmethod
+    def _light(f: Fire) -> None:
+        f.burning, f.age, f.fresh = True, 0.0, False
+
+    def _leap(self, dt: float):
+        """The worse it is, the more roofs have caught.  Returns the one that catches now, if any."""
+        self.jump_in -= dt
+        fresh, lit = [f for f in self.fires if f.fresh], self.burning
+        caught = self.spots - len(fresh)
+        if not fresh or not lit or self.jump_in > 0 or self.level < START + JUMP * (caught + 1):
+            return None
+        self.jump_in = JUMP_WAIT
+        f = min(fresh, key=lambda f: min(math.hypot(f.x - o.x, f.y - o.y) for o in lit))
+        self._light(f)
+        return f
 
     def relieve(self, by: float) -> None:
         """Help has come from outside; or, below nothing, a new misfortune."""
@@ -120,7 +141,7 @@ class Blaze:
         self.level = min(LOST, max(0.0, self.level + by))
 
     def update(self, dt: float, player, calm: bool = False) -> list:
-        """Events: ("lost",), ("out", fire), ("burnt", player events).  ``calm``: it grows no worse for now."""
+        """Events: ("lost",), ("out", fire), ("caught", fire), ("burnt", player events).  ``calm``: it grows no worse for now."""
         events = []
         for f in self.fires:
             f.age += dt
@@ -135,6 +156,9 @@ class Blaze:
                 events.append(("out", fire))
         elif self.level < LOST and not calm:
             self._change(SPREAD * len(self.burning) * dt)
+            new = self._leap(dt)
+            if new is not None:
+                events.append(("caught", new))
             if self.level >= LOST:
                 events.append(("lost",))
         if getattr(player, "alive", True):
@@ -147,11 +171,13 @@ class Blaze:
     # -------------------------------------------------------------- saving
     def to_dict(self) -> dict:
         return {"level": self.level, "safe": [s.id for s in self.souls if s.safe],
-                "out": [i for i, f in enumerate(self.fires) if not f.burning], "chains": self.chains}
+                "out": [i for i, f in enumerate(self.fires) if not f.burning and not f.fresh],
+                "fresh": [i for i, f in enumerate(self.fires) if f.fresh], "chains": self.chains}
 
     def load(self, data: dict) -> None:
         try:
             level, safe, out = float(data["level"]), set(data["safe"]), set(data["out"])
+            fresh = set(data["fresh"]) if "fresh" in data else {i for i, f in enumerate(self.fires) if f.fresh}
         except (KeyError, TypeError, ValueError, OverflowError):
             return
         if not math.isfinite(level):
@@ -161,4 +187,5 @@ class Blaze:
         for s in self.souls:
             s.safe = s.id in safe
         for i, f in enumerate(self.fires):
-            f.burning = i not in out
+            f.fresh = f.fresh and i in fresh
+            f.burning = i not in out and not f.fresh
