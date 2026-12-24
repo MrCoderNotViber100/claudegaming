@@ -146,18 +146,21 @@ A year later the town is dancing round a straw dragon when one of the stars turn
 a star. **Cindrath, Daughter of Ash**, saw what happened to her father, and what Eldmoor took
 from his nest before that. She has come to do to the town what the town did to her.
 
-- **The Night of Fire.** Six people are stuck on burning roofs and the fire is spreading. Find a
-  way up, bring them down, carry water, and get off the ground that glows: that is where her
-  fire falls next.
+- **The Night of Fire.** Six people are stuck on the roofs and the fire is spreading. Each of them
+  needs something else: one will not walk through flames, one is too old to climb, one stands on
+  a roof that is giving way, one will not stop ringing the bell. Carry water, and get off the
+  ground that glows: that is where her fire falls next.
 - **The Quiet Hour.** Smoke, embers, and a town that cannot agree on what you should do. Everyone
   has something to say about it, and some of them know how to fight her.
 - **The Ashen Pass.** Carry something fragile up the mountain while she searches the road for
-  you. Move from shelter to shelter, and keep out of the light.
+  you. Move from shelter to shelter, not all of which can be trusted, and keep out of the light.
+  The people who came this way before you left something to read.
 - **Father's Bones.** The ballistae are ash. Stand in front of a tower, let her charge, and be
-  somewhere else when she arrives.
+  somewhere else when she arrives. She may stop, once. What you do then is up to you.
 
-It has three cutscenes, its own save, a night with stars and firelight, and two endings. The
-last blow is a choice, and the title screen remembers which ones you have seen.
+It has three cutscenes, its own save, a night with stars and firelight, a town that shows where
+it burned, and two endings. You choose with your hands, not from a menu, and the title screen
+remembers which ending you have seen.
 
 ![The night of fire](docs/screenshots/16_night_of_fire.png)
 ![The Ashen Pass](docs/screenshots/17_ashen_pass.png)
@@ -180,7 +183,8 @@ last blow is a choice, and the title screen remembers which ones you have seen.
 | `dragonspire/dragon.py`, `combat.py` | the dragon's behaviour, projectiles, ballistae, sword |
 | `dragonspire/dragon_anim.py` | how the dragon moves: key poses and procedural motion |
 | `dragonspire/vengeance.py`, `chapters.py` | Dragon's Vengeance: the tale and its four chapters |
-| `dragonspire/cindrath.py`, `blaze.py` | the young dragon's three minds; the burning town |
+| `dragonspire/cindrath.py`, `blaze.py`, `rescues.py` | the young dragon's three minds; the burning town; six people to bring down |
+| `dragonspire/keepsakes.py` | something by the fire of the great hall |
 | `dragonspire/vengeance_story.py`, `vengeance_scenes.py`, `vengeance_world.py` | its words, cutscenes and changes to the world |
 | `dragonspire/light.py` | day, night, the hour before dawn and sunrise |
 | `dragonspire/textures.py`, `npc_art.py`, `dragon_art.py`, `fx_art.py` | procedural art |

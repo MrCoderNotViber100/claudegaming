@@ -231,7 +231,7 @@ def night_of_fire(out):
         g.step(DT, InputState())
         if d.mind.plan == "run" and d.mind.burnt > 3 and d.x > p.x and d.y < p.y and 12 < math.hypot(d.x - p.x, d.y - p.y) < 30:
             break
-    look_at(g, d.x, d.y, 0.55 * d.z)
+    look_at(g, d.x, d.y, 0.72 * d.z)
     g.toasts.clear()
     save(g, out, "16_night_of_fire")
 
@@ -241,20 +241,24 @@ def ashen_pass(out):
     place(g, 126.5, 30.5, 0.0, 0.05, g.world.height_at(126.5, 30.5))
     for _ in range(30 * 40):
         g.step(DT, InputState())
-        if 6 < g.dragon.mind.gaze[0] - g.player.x < 10:
+        if 4 < g.dragon.mind.gaze[0] - g.player.x < 7:
             break
-    look_at(g, 136.5, 30.5, g.player.z + 2.2)
+    look_at(g, 136.5, 30.0, g.player.z + 1.0)
     g.toasts.clear()
     save(g, out, "17_ashen_pass")
 
 
 def fathers_bones(out):
     g = tale(5)
+    s = g.tale.ground.shelters[-1]
+    place(g, s.x, s.y, 0.0, 0.0, s.z)
+    g.tale.chapter.lay_down()
     place(g, 171.0, 39.0, -1.5, 0.0)
     d, p = g.dragon, g.player
-    for _ in range(30 * 40):
+    for _ in range(30 * 120):
         g.step(DT, InputState())
-        if d.mind.plan == "charge" and math.hypot(d.x - p.x, d.y - p.y) < 14:
+        if d.mind.plan == "charge" and math.hypot(d.x - p.x, d.y - p.y) < 13 and all(
+                g.world.line_of_sight(p.x, p.y, p.z + 1.6, d.x + k, d.y + k, d.z + 1.5) for k in (-2, 0, 2)):
             break
         if d.mind.plan == "burn":
             d.mind.runs = 0

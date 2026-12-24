@@ -39,7 +39,11 @@ About 15 to 25 minutes. Every chapter plays differently from the others and from
 - **Sites**: about ten fires on roofs and at doors. They hurt to touch. *E* at a well, fountain or water butt fills
   the bucket, *E* at a fire empties it on the flames. A hard landing or a hit spills it, so roll. Wet thatch does not
   catch again for a minute, or carrying water would be pointless.
-- **People**: six on roofs, marked on the compass. *E* brings them down.
+- **People**: six on roofs, marked on the compass with the way up, crates and all. Each is a problem of its own
+  (`rescues.py`): Greta will not walk through fire, so the flames on her roof have to be out first; Finn wants his
+  lute, which slid down to the next roof; Brother Anselm rings the bell until the farms have heard, and so has she;
+  Old Tomas has to be carried down; the bakery roof gives way half a minute after somebody comes near Nell, and if it
+  falls she is inside, under the beams; Rosalind jumps once the hay cart has been pushed below her.
 - **Her runs**: every ten seconds or so she roars and a glowing stripe across the roofs shows where the fire will
   fall. Leave the stripe or get under a roof.
 - With all six safe the town forms bucket chains. Pip is missing: he is on top of the keep with his kite. Climb.
@@ -54,7 +58,12 @@ north gate when the player is ready.
 
 Cindrath flies up and down over the road; a ring of light on the ground shows where she is looking. Wardens' shelters
 (stone roofs over the road) hide the player. In the ring without a roof an eye fills; when it is full she throws
-fire. Each shelter is a checkpoint. The egg slows the player to four fifths of walking speed, she recognises them in
+fire. Each shelter is a checkpoint, and no two are alike: the second has lost half its roof, the fourth comes down nine
+seconds after one steps under it, and before it the road has a gap to jump. Under a roof one can hum to the egg, once,
+and it will not knock for sixteen seconds: hum, wait for the light to pass, go. At every stop the wardens who stole
+the egg scratched a line on a stone. They wrote them coming down, so the player reads the theft backwards and ends
+with the small grey one who watched. Mirela's cloak gives half as much time again in the light, and shows on the arms.
+The egg slows the player to four fifths of walking speed, she recognises them in
 about half a second, fires four shots and lingers where she saw them. (Played by bots: running through costs a third
 to half of one's health, going from roof to roof costs none and takes three to four times as long.)
 
@@ -62,6 +71,8 @@ to half of one's health, going from roof to roof costs none and takes three to f
 
 The crater, with Vyrmathax' skeleton in it. The ballistae are burnt.
 
+- She will not fight somebody who holds the egg, and will not believe them either: she has seen one held up beside a
+  sword before. It has to be laid down in the last shelter first.
 - She circles, throws fire, then lands at the edge and **aims**: a stripe on the ground follows the player, then
   locks, then she charges along it. The stripe turns gold when it runs into a tower.
 - Step aside with a tower behind you and she hits it: the tower breaks down to a stump and she lies dazed. Strike.
@@ -70,7 +81,19 @@ The crater, with Vyrmathax' skeleton in it. The ballistae are burnt.
 - She throws the hero off after 200 damage, so it takes four falls. Each makes her faster; after the second she
   charges twice in a row. Once hurt she also burns a stripe or two across the crater before she lands, as she did in
   the town.
-- At 0 she cannot rise. A question, two answers, no way to pick one by accident.
+- Once, when she is hurt, the egg knocks down the road and she stops to listen. Wait and she fights with half a heart
+  from then on; strike and she will not stop again. Both endings remember which it was.
+- At 0 she cannot rise. There is no question on the screen: walk back for the egg and set it down before her, or raise
+  the sword and let it fall. Both take two deliberate acts and can be broken off after the first.
+
+### Afterwards
+
+From the quiet hour on the town shows where it burned: charred roofs, fallen beams, soot, the bakery if it fell, and
+the straw dragon she crushed. Three days later half of it is mended. After *Mercy* there is dancing, and two halves of
+a shell beside Pip. After *Vengeance* the straw is still there, Finn does not play, and the egg is back by the fire of
+the great hall, where one can knock on it and be answered. It will not open: that takes a dragon's breath.
+
+The same place in the first game holds a covered basket. Lift the cloth and Aldric changes the subject.
 
 ## Rules of the mode
 
@@ -88,7 +111,7 @@ The crater, with Vyrmathax' skeleton in it. The ballistae are burnt.
 - Two new decals: `Stripe` (a warning on the ground) and `Glow` (firelight that warms walls and ground).
 - `cindrath.py`: the young dragon. It is a `Dragon` with its own size and hide and one of three minds: `Raid`, `Watch`
   and `Duel`. Pure logic, no pygame.
-- `blaze.py`: sites, bucket, people, the number. Pure logic.
+- `blaze.py`: sites, bucket, people, the number. Pure logic. `rescues.py`: what each of the six needs.
 - `vengeance.py`: the tale itself: chapters, world changes, markers, HUD, saving. `Game.tale` is `None` in the first
   game; where the two differ the game asks the tale.
 - `vengeance_story.py`: people and words. `vengeance_scenes.py`: the three cutscenes, on the existing stage.
