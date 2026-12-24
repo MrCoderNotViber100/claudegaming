@@ -42,7 +42,8 @@ from .inventory import quick_use  # noqa: E402
 from .settings import Settings  # noqa: E402
 from .ui import hud, screens, weapon  # noqa: E402
 from .ui.dialogue_box import DialogueScene  # noqa: E402
-from .ui.theme import ALARM, CREAM, GOLD, font  # noqa: E402
+from .ui.theme import ALARM, CREAM, GOLD, rich  # noqa: E402
+from .ui.toasts import Toasts  # noqa: E402
 from .lair import ARENA_FLOOR, ARENA_R  # noqa: E402
 from .vengeance import Vengeance  # noqa: E402
 from .worldgen import MAP_VERSION, build_eldmoor, in_old_crags  # noqa: E402
@@ -147,7 +148,7 @@ class Game:
         self.entered = False          # past the title screen and the opening
         self.mouse_sens = 0.0026
         self.callouts: list = []      # [text, time_left]
-        self.toasts: list = []        # [text, time_left, colour]
+        self.toasts = Toasts()
         self.pending: list = []       # callables to run once the current dialogue closes
         self.dead_timer = 0.0
         self.fps = 0.0
@@ -192,7 +193,7 @@ class Game:
         self.sword_swing, self.sword_shown = None, 0.0
         self._spawn_animals()
         self.scenes = []
-        self.toasts = []
+        self.toasts = Toasts()
         self.callouts = []
         self.dead_timer = 0.0
         self._map_cache = None
@@ -652,12 +653,16 @@ class Game:
         else:
             self.world.shadow = None
         self.renderer.relight(self.textures, *self._sky(light), light)
-        self.scenery = SpriteList(self.world, self.scenery.items, light.tone)
+        self._build_prop_index()
 
     def _build_prop_index(self) -> None:
         """Everything that stands still, as one list for the renderer."""
         out = []
+        lit = self.light.lamps
         for i, p in enumerate(self.town.props):
+            if p.kind == "lamp":
+                out.append(SpriteInstance(p.x, p.y, p.z, p.height, self.prop_images[p.kind][0 if lit else 1], fullbright=lit))
+                continue
             variants = self.prop_images[p.kind]
             out.append(SpriteInstance(p.x, p.y, p.z, p.height, variants[i % len(variants)]))
         self.scenery = SpriteList(self.world, out, self.light.tone)
@@ -1023,7 +1028,7 @@ class Game:
         self.particles.update(dt, self.world)
         self._ambience(dt)
         self._drain_notices()
-        self.toasts = [[t, life - dt, c] for t, life, c in self.toasts if life - dt > 0]
+        self.toasts.update(dt)
         if not p.alive:
             self.dead_timer += dt
             if self.dead_timer > 1.3 and not any(isinstance(sc, screens.DeathScene) for sc in self.scenes):
@@ -1127,8 +1132,7 @@ class Game:
         self.sfx_at("explosion", x, y, 0.35)
 
     def add_toast(self, msg: str, color=CREAM, seconds: float = 3.5) -> None:
-        self.toasts.append([msg, seconds, color])
-        self.toasts = self.toasts[-6:]
+        self.toasts.add(msg, color, seconds)
 
     def _drain_notices(self) -> None:
         st = self.state
@@ -1154,12 +1158,14 @@ class Game:
                     if self.tale is None:                        # no fanfare for how that one ends
                         self.add_toast(f"Quest complete: {q['title']}", GOLD, 5.0)
                         self.sfx("fanfare")
-                elif stage == 1 and qid != "main":
-                    self.add_toast(f"New quest: {q['title']}", GOLD, 5.0)
-                    self.sfx("quest")
                 else:
-                    self.add_toast(objective(st, qid), CREAM, 5.0)
                     self.sfx("quest")
+                    if self.tale is not None:                    # there the chapters say it themselves
+                        pass
+                    elif stage == 1 and qid != "main":
+                        self.add_toast(f"New quest: {q['title']}", GOLD, 5.0)
+                    else:
+                        self.add_toast(objective(st, qid), CREAM, 5.0)
                 if self.autosave:
                     self.pending_autosave = True
             elif kind == "text":
@@ -1328,7 +1334,6 @@ class Game:
     def draw_barks(self) -> None:
         s = self.screen
         cam = self.player.camera()
-        f = font(18)
         for npc in self.npcs:
             if npc.bark is None or npc.talking:
                 continue
@@ -1343,7 +1348,7 @@ class Game:
                 continue
             sx, sy, _ = pr
             msg, life = npc.bark
-            img = f.render(msg, True, (40, 28, 18))
+            img = rich(msg, 18, (40, 28, 18))
             box = img.get_rect(midbottom=(int(sx), int(sy))).inflate(18, 10)
             alpha = int(255 * max(0.0, min(1.0, life * 2.0)))
             bubble = pygame.Surface(box.size, pygame.SRCALPHA)

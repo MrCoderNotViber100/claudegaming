@@ -223,3 +223,107 @@ def test_warnings_can_be_read_on_a_dark_scene():
         return sum(k * ((v / 255) ** 2.2) for k, v in zip((0.2126, 0.7152, 0.0722), c))
     for back in ((40, 32, 44), (62, 40, 34)):
         assert (lum(ALARM) + 0.05) / (lum(back) + 0.05) > 4.5
+
+
+def written(monkeypatch, scene):
+    """What a screen writes, and where: [(words, rect)]."""
+    from dragonspire.ui import screens
+    out, real = [], screens.text
+
+    def note(surf, s, *a, **k):
+        out.append((s, real(surf, s, *a, **k)))
+        return out[-1][1]
+    monkeypatch.setattr(screens, "text", note)
+    scene.draw(pygame.Surface((1280, 720)))
+    return out
+
+
+def test_nothing_on_the_controls_page_runs_into_anything_else(monkeypatch):
+    from dragonspire.game import Game
+    from dragonspire.ui import screens
+    scene = screens.ControlsScene(Game(headless=True, quality="low"))
+    lines = written(monkeypatch, scene)
+    page = pygame.Rect(scene.box).inflate(-24, -16)
+    for i, (words, r) in enumerate(lines):
+        assert page.contains(r), words
+        for other, q in lines[i + 1:]:
+            assert not r.colliderect(q), (words, other)
+    assert any("bucket" in words for words, _ in lines)
+
+
+def test_the_quest_log_counts_what_was_done(monkeypatch, tmp_path):
+    monkeypatch.setenv("DRAGONSPIRE_HOME", str(tmp_path))
+    from dragonspire.game import Game
+    from dragonspire.ui import screens
+    g = Game(headless=True, quality="low")
+    g.start_new_game()
+    g.state.set_stage("pages", 1)
+    g.state.give("page", 2)
+    log = screens.QuestLogScene(g)
+    log.sel = log.quests.index("pages")
+    said = " ".join(words for words, _ in written(monkeypatch, log))
+    assert "(2/5)" in said and "(5/5)" not in said
+    g.state.set_stage("pages", 2)                               # over and done: all of them
+    said = " ".join(words for words, _ in written(monkeypatch, log))
+    assert "(5/5)" in said
+
+
+def test_stars_round_words_mean_stress():
+    from dragonspire.ui.theme import plain, runs
+    said = "Look *forward*. No, *there*!"
+    assert plain(said) == "Look forward. No, there!"
+    assert runs(said) == [("Look ", False), ("forward", True), (". No, ", False), ("there", True), ("!", False)]
+    assert plain("2 * 3") == "2 * 3" and runs("2 * 3") == [("2 * 3", False)]           # one star is a star
+
+
+def test_no_stars_on_the_screen(monkeypatch, tmp_path):
+    monkeypatch.setenv("DRAGONSPIRE_HOME", str(tmp_path))
+    from dragonspire.game import Game
+    from dragonspire.ui import theme
+    g = Game(headless=True, quality="low")
+    g.start_new_game()
+    drawn, real = [], theme.rendered
+    monkeypatch.setattr(theme, "rendered", lambda f, s, c: (drawn.append(s), real(f, s, c))[1])
+    g.talk_to(g.npc("bram"))
+    box = g.top_scene()
+    whole = ""
+    for n in (3, 9, len(box.full)):                             # while it is being typed, too
+        drawn.clear()
+        box.shown = n
+        box.draw(g.screen)
+        whole = "".join(drawn)
+        assert "*" not in whole
+    assert "CLANG" in whole
+
+
+def test_messages_take_turns():
+    from dragonspire.ui.theme import ALARM, CREAM
+    from dragonspire.ui.toasts import Toasts
+    news = Toasts()
+    for i in range(5):
+        news.add(f"news {i}", CREAM, 2.0)
+    assert [t[0] for t in news.shown] == ["news 0", "news 1", "news 2"]
+    news.update(1.0)
+    news.add("news 1", CREAM, 2.0)                               # said twice, shown once
+    assert [t[0] for t in news.shown].count("news 1") == 1 and len(news) == 5
+    news.update(1.5)
+    assert [t[0] for t in news.shown] == ["news 1", "news 3", "news 4"]
+    assert news.shown[-1][1] == 2.0                              # its time begins when it is seen
+    news.add("Duck!", ALARM, 2.0)                                # what cannot wait does not
+    assert news.shown[0][0] == "Duck!"
+
+
+def test_a_prompt_can_be_read_against_a_fire(monkeypatch, tmp_path):
+    monkeypatch.setenv("DRAGONSPIRE_HOME", str(tmp_path))
+    from dragonspire.game import Game
+    from dragonspire.ui import hud
+    g = Game(headless=True, quality="low")
+    g.start_new_game()
+    n = g.npc("bram")
+    monkeypatch.setattr(Game, "interact_target", lambda self: n)
+    surf = pygame.Surface((1280, 720))
+    surf.fill((255, 190, 90))
+    hud.draw_hud(g, surf)
+    r = hud.prompt_rect(g, surf)
+    around = pygame.surfarray.array3d(surf)[r.left + 8:r.right - 8, r.top + 1:r.top + 4]
+    assert around.mean() < 90

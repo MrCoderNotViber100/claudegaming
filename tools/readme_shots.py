@@ -104,7 +104,7 @@ def rooftop_run(out):
     nx, ny, nz = t.checkpoints[t.next_index]
     p.yaw = math.atan2(ny - p.y, nx - p.x)
     p.pitch = math.atan2(nz - (p.z + 1.6), math.hypot(nx - p.x, ny - p.y)) + 0.12
-    g.toasts = []
+    g.toasts.clear()
     g.step(DT, InputState())
     save(g, out, "05_rooftop_run")
 
@@ -126,7 +126,7 @@ def boss(out):
             break
     p.yaw = math.atan2(d.y - p.y, d.x - p.x)
     p.pitch = math.atan2(d.z + 2 - (p.z + 1.6), math.hypot(d.x - p.x, d.y - p.y))
-    g.toasts = []
+    g.toasts.clear()
     save(g, out, "06_dragon_ballista")
     # on the ground, breathing fire at the player
     g.projectiles = []
@@ -140,7 +140,7 @@ def boss(out):
         if 0 < d.breathing < 1.2:
             break
     p.pitch = 0.05
-    g.toasts = []
+    g.toasts.clear()
     g.step(DT, InputState())
     save(g, out, "07_dragon_breath")
 
@@ -166,7 +166,7 @@ def farmland(out):
     for _ in range(30 * 8):
         g.step(DT, InputState())
     place(g, 36.0, 150.5, -2.3, -0.05, 4.5)
-    g.toasts = []
+    g.toasts.clear()
     save(g, out, "10_farmland")
 
 
@@ -175,7 +175,7 @@ def village(out):
     place(g, 87.0, 136.0, 2.6, 0.04)
     for _ in range(30 * 8):
         g.step(DT, InputState())
-    g.toasts = []
+    g.toasts.clear()
     save(g, out, "11_village_green")
 
 
@@ -232,7 +232,7 @@ def night_of_fire(out):
         if d.mind.plan == "run" and d.mind.burnt > 3 and d.x > p.x and d.y < p.y and 12 < math.hypot(d.x - p.x, d.y - p.y) < 30:
             break
     look_at(g, d.x, d.y, 0.55 * d.z)
-    g.toasts = []
+    g.toasts.clear()
     save(g, out, "16_night_of_fire")
 
 
@@ -244,7 +244,7 @@ def ashen_pass(out):
         if 6 < g.dragon.mind.gaze[0] - g.player.x < 10:
             break
     look_at(g, 136.5, 30.5, g.player.z + 2.2)
-    g.toasts = []
+    g.toasts.clear()
     save(g, out, "17_ashen_pass")
 
 
@@ -259,7 +259,7 @@ def fathers_bones(out):
         if d.mind.plan == "burn":
             d.mind.runs = 0
     look_at(g, d.x, d.y, d.z + 2)
-    g.toasts = []
+    g.toasts.clear()
     save(g, out, "18_fathers_bones")
 
 

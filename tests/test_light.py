@@ -265,3 +265,23 @@ def test_many_fires_do_not_wash_the_colours_out(tex):
     assert near.sum() > 500
     red, green, blue = lit[near].mean(0)
     assert red > 1.3 * green and green > blue
+
+
+def test_street_lamps_burn_by_night_and_not_by_day(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAGONSPIRE_HOME", str(tmp_path))
+    from dragonspire.game import Game
+    from dragonspire.light import DAY, GLOAM, NIGHT, SUNRISE
+    g = Game(headless=True, quality="low")
+    g.start_new_game()
+    i = next(i for i, p in enumerate(g.town.props) if p.kind == "lamp")
+
+    def pane():
+        img = g.scenery.images[i]
+        return int(img.rgb[img.mask].astype(int).sum(-1).max()) * g.scenery.data[5][i]
+    assert g.light is DAY
+    day = pane()
+    for light in (NIGHT, GLOAM):
+        g.set_light(light)
+        assert pane() > 550 > 1.4 * day                          # nothing of the night's blue on it
+    g.set_light(SUNRISE)
+    assert pane() < 400

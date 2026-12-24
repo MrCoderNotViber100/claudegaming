@@ -120,7 +120,7 @@ def draw_lamp(lit: bool = True) -> pygame.Surface:
     pygame.draw.rect(s, (46, 42, 40), (6, 12, 3, 44))
     pygame.draw.rect(s, (46, 42, 40), (2, 52, 11, 4))
     pygame.draw.rect(s, (40, 36, 34), (2, 2, 11, 12))
-    pygame.draw.rect(s, (255, 214, 120) if lit else (90, 80, 60), (4, 4, 7, 8))
+    pygame.draw.rect(s, (255, 214, 120) if lit else (122, 118, 100), (4, 4, 7, 8))
     pygame.draw.polygon(s, (40, 36, 34), [(1, 3), (13, 3), (7, 0)])
     return s
 
@@ -336,6 +336,22 @@ def draw_dragon_egg(seed: int = 0) -> pygame.Surface:
     return s
 
 
+def draw_egg_shell(seed: int = 0) -> pygame.Surface:
+    """What is left of an egg somebody has climbed out of: grey with age, open at the top."""
+    rng = random.Random(60 + seed)
+    s = _surf(46, 34)
+    outside, inside = [((116, 88, 82), (204, 184, 164)), ((92, 82, 90), (186, 176, 172)), ((128, 100, 76), (212, 192, 160))][seed % 3]
+    rim = [(2 + 42 * i / 10, 12 + rng.choice((-7, -3, 0, 3)) + (4 if i % 2 else 0)) for i in range(11)]
+    pygame.draw.ellipse(s, tuple(int(c * 0.62) for c in inside), (3, 6, 40, 18))          # the far wall
+    pygame.draw.polygon(s, outside, [*rim, (42, 24), (33, 32), (13, 32), (4, 24)])
+    pygame.draw.polygon(s, tuple(int(c * 0.7) for c in outside), [(42, 24), (33, 32), (13, 32), (4, 24), (14, 27), (32, 27)])
+    pygame.draw.lines(s, inside, False, rim, 2)
+    for _ in range(9):
+        x, y = rng.randint(7, 38), rng.randint(17, 28)
+        pygame.draw.arc(s, tuple(int(c * 0.6) for c in outside), (x - 4, y - 3, 8, 6), math.pi, 2 * math.pi, 1)
+    return s
+
+
 def draw_charred_tree(seed: int = 0) -> pygame.Surface:
     rng = random.Random(70 + seed)
     s = _surf(64, 96)
@@ -493,7 +509,7 @@ def build_prop_images() -> dict:
         "rock": [SpriteImage.from_surface(draw_rock(i)) for i in range(3)],
         "flowers": [SpriteImage.from_surface(draw_flowers(i)) for i in range(3)],
         "barrel": [SpriteImage.from_surface(draw_barrel())],
-        "lamp": [SpriteImage.from_surface(draw_lamp())],
+        "lamp": [SpriteImage.from_surface(draw_lamp(lit)) for lit in (True, False)],
         "candle": [SpriteImage.from_surface(draw_candle())],
         "stool": [SpriteImage.from_surface(draw_stool())],
         "throne": [SpriteImage.from_surface(draw_throne())],
@@ -510,7 +526,8 @@ def build_prop_images() -> dict:
         "wheelbarrow": [SpriteImage.from_surface(draw_wheelbarrow())],
         "bones": [SpriteImage.from_surface(draw_bones(i)) for i in range(3)],
         "skull": [SpriteImage.from_surface(draw_skull())],
-        "dragon_egg": [SpriteImage.from_surface(draw_dragon_egg(i)) for i in range(3)],
+        "dragon_egg": [SpriteImage.from_surface(draw_dragon_egg())],
+        "egg_shell": [SpriteImage.from_surface(draw_egg_shell(i)) for i in range(3)],
         "water_butt": [SpriteImage.from_surface(draw_water_butt())],
         "ribs": [SpriteImage.from_surface(draw_ribs())],
         "great_skull": [SpriteImage.from_surface(draw_great_skull())],

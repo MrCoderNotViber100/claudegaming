@@ -67,6 +67,13 @@ def item_icon(item_id: str, size: int = 48) -> pygame.Surface:
         pygame.draw.polygon(s, (240, 200, 60), [(x * u, y * u) for x, y in [(8, 1), (14, 7), (8, 7)]])
         pygame.draw.polygon(s, (240, 200, 60), [(x * u, y * u) for x, y in [(8, 14), (2, 7), (8, 7)]])
         pygame.draw.line(s, (80, 60, 40), (int(8 * u), int(14 * u)), (int(12 * u), int(15.5 * u)), int(u * 0.5))
+    elif shape == "egg":
+        pygame.draw.ellipse(s, col, R(3.5, 1.5, 9, 13))
+        for k in range(4):
+            for j in range(3):
+                pygame.draw.arc(s, dark, R(4 + j * 2.8 + (k % 2), 3.5 + k * 2.6, 3, 3), 3.3, 6.1, int(u * 0.5))
+        pygame.draw.ellipse(s, (255, 190, 120, 150), R(5.5, 3.5, 2.5, 4))
+        pygame.draw.ellipse(s, dark, R(3.5, 1.5, 9, 13), int(u * 0.6))
     elif shape == "marble":
         pygame.draw.circle(s, col, (n // 2, n // 2), int(5 * u))
         pygame.draw.circle(s, (255, 255, 255, 150), (int(6.5 * u), int(6.5 * u)), int(1.5 * u))

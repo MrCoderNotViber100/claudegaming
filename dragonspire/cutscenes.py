@@ -182,7 +182,7 @@ def opening(game, on_done) -> Cutscene:
         Shot(6.0, glide((26.5, 147.6, 2.9), (24.8, 145.2, 2.2), (23.6, 137.0, 1.4), (24.6, 137.0, 1.5)), lambda st: (24.4, 139.0, 1.6),
              start=_harvest, caption="It was the last week of the harvest, and Eldmoor was singing.", fade_in=1.4,
              grade=(GOLDEN, GOLDEN), cues=[(0.5, lambda st: st.noise("bird", 0.5)), (3.6, lambda st: st.noise("bird", 0.4))]),
-        Shot(5.6, dance, lambda st: (*MAYPOLE, 1.2), caption="Nobody watched the mountain. Nobody had needed to for a hundred years.",
+        Shot(5.6, dance, lambda st: (*MAYPOLE, 1.2), caption="Nobody watched the mountain. It had been quiet since the spring.",
              grade=(GOLDEN, GOLDEN), cues=[(0.4, lambda st: st.noise("lute", 0.5))]),
         Shot(5.6, upward, _dragon_at, start=_omen, caption="Then the birds went quiet.", caption_at=0.2,
              grade=(GOLDEN, EMBER), cues=[(0.0, lambda st: st.game.audio.play_music("boss")),

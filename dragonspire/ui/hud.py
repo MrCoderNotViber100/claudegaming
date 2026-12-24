@@ -216,6 +216,22 @@ def draw_tale(game, surf) -> None:
         y -= 76
 
 
+def prompt_words(target) -> tuple:
+    prompt = getattr(target, "prompt", None) or f"Talk to {target.name}"
+    return f"[E]  {prompt}", getattr(target, "title", "")
+
+
+def prompt_rect(game, surf) -> pygame.Rect:
+    """The dark plate behind what E would do."""
+    W, H = surf.get_size()
+    said, sub = prompt_words(game.interact_target())
+    w, h = font(24, bold=True).size(said)
+    if sub:
+        w2, h2 = font(18).size(sub)
+        w, h = max(w, w2), h + 2 + h2
+    return pygame.Rect(W // 2 - w // 2 - 14, H // 2 + 40, w + 28, h + 12)
+
+
 def draw_hud(game, surf) -> None:
     W, H = surf.get_size()
     p = game.player
@@ -244,10 +260,12 @@ def draw_hud(game, surf) -> None:
     # interaction prompt
     target = game.interact_target()
     if target is not None and p.alive:
-        prompt = getattr(target, "prompt", None) or f"Talk to {target.name}"
-        r = text(surf, f"[E]  {prompt}", font(24, bold=True), CREAM, (W // 2, H // 2 + 46), anchor="midtop",
-                 shadow=(0, 0, 0))
-        sub = getattr(target, "title", "")
+        plate = prompt_rect(game, surf)
+        bg = pygame.Surface(plate.size, pygame.SRCALPHA)
+        pygame.draw.rect(bg, (16, 12, 10, 185), bg.get_rect(), border_radius=6)
+        surf.blit(bg, plate)
+        said, sub = prompt_words(target)
+        r = text(surf, said, font(24, bold=True), CREAM, (W // 2, plate.y + 6), anchor="midtop", shadow=(0, 0, 0))
         if sub:
             text(surf, sub, font(18), (220, 200, 160), (W // 2, r.bottom + 2), anchor="midtop", shadow=(0, 0, 0))
     # move callouts
@@ -274,7 +292,7 @@ def draw_hud(game, surf) -> None:
         draw_tale(game, surf)
     # toasts
     y = 84 if trial is None or not trial.active else 146
-    for msg, life, color in game.toasts:
+    for msg, life, color in game.toasts.shown:
         a = int(255 * max(0.0, min(1.0, life * 1.5)))
         f = font(22, bold=True)
         img = f.render(msg, True, color)

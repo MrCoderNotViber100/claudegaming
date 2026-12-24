@@ -47,12 +47,16 @@ QUESTS = {
 QUEST_ORDER = ["vengeance", "main", "walls", "bell", "pages", "kite"]
 
 
-def objective(state, qid: str) -> str:
-    q = QUESTS[qid]
-    stage = state.quest_stage(qid)
-    text = q["stages"].get(stage, "")
-    return text.format(scales=state.count("dragon_scale"), pages=state.count("page"),
-                       towers=sum(1 for i in range(4) if state.flag(f"tower_{i}")), saved=int(state.stat("saved")))
+def objective(state, qid: str, stage: int | None = None) -> str:
+    """What to do in a stage of a quest, with how much of it is done.  A stage gone by is all done."""
+    now = state.quest_stage(qid)
+    stage = now if stage is None else stage
+    if stage < now:
+        count = dict(scales=3, pages=5, towers=4, saved=6)
+    else:
+        count = dict(scales=state.count("dragon_scale"), pages=state.count("page"),
+                     towers=sum(1 for i in range(4) if state.flag(f"tower_{i}")), saved=int(state.stat("saved")))
+    return QUESTS[qid]["stages"].get(stage, "").format(**count)
 
 
 def active_quests(state) -> list[str]:

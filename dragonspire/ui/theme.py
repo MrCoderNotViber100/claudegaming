@@ -18,12 +18,12 @@ _FONTS: dict = {}
 SERIF = "georgia,palatinolinotype,bookantiqua,garamond,timesnewroman,dejavuserif,liberationserif,freeserif"
 
 
-def font(size: int, bold: bool = False, serif: bool = True) -> pygame.font.Font:
-    key = (size, bold, serif)
+def font(size: int, bold: bool = False, serif: bool = True, italic: bool = False) -> pygame.font.Font:
+    key = (size, bold, serif, italic)
     f = _FONTS.get(key)
     if f is None:
         try:
-            f = pygame.font.SysFont(SERIF if serif else "dejavusans,arial,liberationsans", size, bold=bold)
+            f = pygame.font.SysFont(SERIF if serif else "dejavusans,arial,liberationsans", size, bold=bold, italic=italic)
         except Exception:
             f = pygame.font.Font(None, int(size * 1.3))
         _FONTS[key] = f
@@ -87,6 +87,38 @@ def wrap(text: str, fnt: pygame.font.Font, width: int) -> list[str]:
                 cur = w
         lines.append(cur)
     return lines
+
+
+def runs(s: str) -> list:
+    """The pieces of a text and whether they are stressed: ``*like this*``."""
+    parts = s.split("*")
+    if len(parts) % 2 == 0:                      # one star too many: then it is a star
+        return [(s, False)]
+    return [(p, i % 2 == 1) for i, p in enumerate(parts) if p]
+
+
+def plain(s: str) -> str:
+    """A text without the marks for stress."""
+    return "".join(p for p, _ in runs(s))
+
+
+def write(surf, said: list, size: int, color, x: int, y: int) -> int:
+    """Write a line that :func:`runs` took apart; returns where it ends."""
+    for words, stressed in said:
+        x = text(surf, words, font(size, italic=stressed), color, (x, y)).right
+    return x
+
+
+def rich(s: str, size: int, color) -> pygame.Surface:
+    """A line with its stresses, as a picture."""
+    said = runs(s)
+    imgs = [rendered(font(size, italic=stressed), words, color) for words, stressed in said]
+    out = pygame.Surface((sum(i.get_width() for i in imgs), max(i.get_height() for i in imgs)), pygame.SRCALPHA)
+    x = 0
+    for img in imgs:
+        out.blit(img, (x, 0))
+        x += img.get_width()
+    return out
 
 
 _WORDS: dict = {}

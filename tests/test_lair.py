@@ -49,7 +49,7 @@ def test_ballista_towers_ring_the_arena(town):
         assert min(math.dist(a[:2], b[:2]) for j, b in enumerate(tops) if j != i) < 15.0     # one sprint apart
 
 
-def test_the_dragon_sleeps_in_a_nest_with_eggs(town):
+def test_the_dragon_sleeps_in_a_nest_where_eggs_have_been(town):
     w = town.world
     nx, ny = town.poi["dragon_perch"]
     assert math.hypot(nx - ARENA[0], ny - ARENA[1]) < ARENA_R
@@ -57,8 +57,9 @@ def test_the_dragon_sleeps_in_a_nest_with_eggs(town):
     rim = [(x, y) for x in range(int(nx) - 8, int(nx) + 9) for y in range(int(ny) - 8, int(ny) + 9)
            if w.top[x, y] == int(M.NEST) and w.heights[x, y] > w.height_at(nx, ny) + 0.4]
     assert len(rim) >= 12                                       # a woven rim all around the bowl
-    eggs = [p for p in town.props if p.kind == "dragon_egg"]
-    assert len(eggs) >= 3 and all(math.hypot(p.x - nx, p.y - ny) < 6.0 for p in eggs)
+    shells = [p for p in town.props if p.kind == "egg_shell"]
+    assert len(shells) >= 3 and all(math.hypot(p.x - nx, p.y - ny) < 6.0 for p in shells)
+    assert not [p for p in town.props if p.kind == "dragon_egg"]          # the one that had not hatched is gone
 
 
 def test_the_pass_is_barred_until_the_gate_opens(town):

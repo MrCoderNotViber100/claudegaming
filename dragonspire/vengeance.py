@@ -72,6 +72,7 @@ class Vengeance:
         if type(self.chapter) is not make or data is not None:
             self.chapter = make(self)
             g.projectiles, g.fire_patches = [], []
+            g.toasts.clear()
             g.shake = 0.0
             g.set_light(self.chapter.light)
             g.audio.play_music(self.chapter.music)

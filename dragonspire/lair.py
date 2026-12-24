@@ -180,9 +180,9 @@ def _nest(b, w, xx, yy) -> None:
     w.set_rect(int(nx) - 1, int(ny) + 4, int(nx) + 2, int(ny) + 6, NEST_FLOOR, M.NEST, M.NEST)
     for (dx, dy, h) in ((-3, 2, 0.4), (-4, 1, 0.8), (-3, 1, 0.6), (3, 2, 0.4), (3, 1, 0.7), (-3, -2, 0.5), (1, 4, 0.2)):
         w.set_cell(int(nx) + dx, int(ny) + dy, NEST_FLOOR + h, M.GOLD, M.GOLD)
-    for (dx, dy, h) in ((2.4, -2.6, 1.25), (3.2, -1.5, 1.1), (1.2, -3.4, 1.15), (-1.6, -3.3, 1.2)):
+    for (dx, dy, h) in ((2.4, -2.6, 0.75), (3.2, -1.5, 0.6), (1.2, -3.4, 0.7), (-1.6, -3.3, 0.8)):      # long hatched and flown
         x, y = nx + dx, ny + dy
-        b.props.append(Prop("dragon_egg", x, y, w.height_at(x, y), h, 0.4))
+        b.props.append(Prop("egg_shell", x, y, w.height_at(x, y), h, 0.0))
     w.version += 1
 
 

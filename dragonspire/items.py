@@ -20,6 +20,8 @@ ITEMS = {
                  icon=((236, 226, 190), "page")),
     "kite": dict(name="Pip's Kite", desc="A red and yellow kite, a little torn.", price=0,
                  icon=((220, 60, 40), "kite")),
+    "dragon_egg": dict(name="The Egg", desc="Warm, heavy, and older than four winters. It knocks, now and then.",
+                       price=0, icon=((186, 74, 50), "egg")),
     "lucky_marble": dict(name="Lucky Marble", desc="Pip's most precious possession. Probably lucky.",
                          price=0, icon=((80, 140, 220), "marble")),
 }

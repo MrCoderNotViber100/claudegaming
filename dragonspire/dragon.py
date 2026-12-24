@@ -95,6 +95,7 @@ class Dragon:
         self.breathing = 0.0
         self.stun_time = 0.0
         self.stun_damage = 0.0
+        self.window = STUN_BREAK         # how much of it one stun lets through
         self.spit_cd = 2.0
         self.flap = 0.0
         self.pitch = 0.0                 # nose up (+) or down, radians
@@ -255,7 +256,7 @@ class Dragon:
 
     def _dazed(self, player, ev: list) -> bool:
         """Lying stunned; returns whether that is over."""
-        broke = self.stun_damage >= STUN_BREAK
+        broke = self.stun_damage >= self.window
         if not broke and self.timer < self.stun_time:
             return False
         ev.append(("recover",))

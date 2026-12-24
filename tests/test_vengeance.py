@@ -540,3 +540,53 @@ def test_what_one_carries_is_in_the_picture(game):
     full = corner()
     blue = [int(((p[..., 2] > p[..., 0] + 50) & (p[..., 2] > 120)).sum()) for p in (empty, full)]
     assert blue[1] > blue[0] + 800                               # water can be seen in the bucket
+
+
+# ---------------------------------------------------- what the first review found
+def test_the_egg_is_in_your_arms_from_the_hall_to_the_crater(game):
+    begin(game, 3)
+    assert game.tale.chapter.held()[0] == "egg" and game.state.count("dragon_egg") == 1
+    game.attack()
+    assert game.sword_swing is None
+    begin(game, 4)
+    assert game.state.count("dragon_egg") == 1
+    begin(game, 5)
+    assert game.state.count("dragon_egg") == 0
+
+
+def test_she_only_sees_what_she_sees(game):
+    begin(game, 4)
+    mind = game.dragon.mind
+    put(game, 90.0, 31.0)
+    mind.call(110.0, 31.0)
+    words = {what: said for what, _, _, said in game.tale.chapter.bars()}
+    assert "hear" in words["eye"].lower() and "sees you" not in words["eye"]
+    mind.plan = "strike"
+    words = {what: said for what, _, _, said in game.tale.chapter.bars()}
+    assert "sees you" in words["eye"]
+
+
+def test_sharpening_the_sword_shortens_the_duel(game):
+    begin(game, 5)
+    assert game.dragon.window == 200.0
+    game.state.set_flag("keen")
+    begin_with = game.state.flags
+    game.tale.go(5, {})
+    assert game.state.flags is begin_with and game.dragon.window == 270.0
+
+
+def test_a_new_chapter_says_a_thing_once(game):
+    """The box in the corner has the objective: no need to read it out as well."""
+    for stage in (2, 4, 5):
+        begin(game, stage)
+        frames(game, 2)
+        said = [t[0] for t in game.toasts]
+        assert said and objective(game.state, "vengeance") not in said
+
+
+def test_yesterdays_messages_do_not_follow_into_the_next_chapter(game):
+    begin(game, 1)
+    game.add_toast("The bucket spills!")
+    game.tale.go(3)
+    assert "The bucket spills!" not in [t[0] for t in game.toasts]
+    assert not any(t[0].startswith("New quest") for t in game.toasts)

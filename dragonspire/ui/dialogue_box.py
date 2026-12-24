@@ -5,7 +5,7 @@ from __future__ import annotations
 import pygame
 
 from . import Scene
-from .theme import CREAM, GOLD, INK, INK_SOFT, draw_panel, font, frame_image, text, wrap
+from .theme import CREAM, GOLD, INK, INK_SOFT, draw_panel, font, frame_image, plain, runs, text, wrap, write
 
 CPS = 70.0        # typewriter characters per second
 
@@ -26,7 +26,8 @@ class DialogueScene(Scene):
         npc.talking = True
 
     def _new_node(self) -> None:
-        self.full = self.runner.text
+        self.said = runs(self.runner.text)
+        self.full = plain(self.runner.text)
         self.shown = 0.0
         self.sel = 0
         self.option_rects: list = []
@@ -97,6 +98,16 @@ class DialogueScene(Scene):
         self.game.look_at(self.npc.x, self.npc.y, self.npc.z + self.npc.height * 0.9, dt)
 
     # ------------------------------------------------------------------- draw
+    def _piece(self, a: int, b: int) -> list:
+        """The words from letter a to letter b, with their stresses."""
+        out, at = [], 0
+        for words, stressed in self.said:
+            piece = words[max(0, a - at):max(0, b - at)]
+            if piece:
+                out.append((piece, stressed))
+            at += len(words)
+        return out
+
     def draw(self, surf) -> None:
         W, H = surf.get_size()
         box = pygame.Rect(60, H - 270, W - 120, 250)
@@ -109,10 +120,10 @@ class DialogueScene(Scene):
             text(surf, "- " + self.npc.title, font(20), INK_SOFT, (tr.right + 12, tr.y + 8))
         tw = box.right - nx - 28
         body = font(22)
-        shown = self.full[:int(self.shown)]
-        y = box.y + 60
-        for line in wrap(shown, body, tw):
-            text(surf, line, body, INK, (nx, y))
+        y, at = box.y + 60, 0
+        for line in wrap(self.full, body, tw):                       # where it ends does not change while it is typed
+            write(surf, self._piece(at, min(at + len(line), int(self.shown))), 22, INK, nx, y)
+            at += len(line) + 1
             y += body.get_linesize()
         self.option_rects = []
         if not self.typing:

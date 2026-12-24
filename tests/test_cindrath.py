@@ -426,3 +426,26 @@ def test_death_sends_her_back_to_the_start_with_her_wounds():
     d.wake()
     ev = run(d, w, p, 25.0)
     assert "charge" in kinds(ev)
+
+
+def test_a_sharper_sword_makes_do_with_three_falls():
+    w, stones = ring()
+    d = duellist(stones)
+    d.window = 270.0
+    for n in range(1, 4):
+        d.force_stun(40, 40, w)
+        d.stun_damage = 0.0
+        while d.take_damage(70, "sword", "head"):
+            pass
+        assert d.beaten == (n == 3)
+
+
+def test_she_shakes_one_off_when_the_window_is_used_up():
+    w, stones = ring()
+    d, p = duellist(stones), Dummy(46, 40, 8.0)
+    d.window = 270.0
+    d.force_stun(40, 40, w)
+    d.take_damage(200, "sword", "body")
+    assert "shake_off" not in kinds(run(d, w, p, 0.5))
+    d.take_damage(200, "sword", "body")
+    assert "shake_off" in kinds(run(d, w, p, 0.5))

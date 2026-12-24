@@ -305,7 +305,8 @@ class SettingsScene(MenuScene):
 CONTROLS = [
     ("W A S D", "Move"), ("Mouse", "Look"), ("Space", "Jump / wall-jump / climb"),
     ("Shift", "Sprint (uses stamina)"), ("Ctrl / C", "Crouch, slide while sprinting, roll on landing"),
-    ("E", "Talk / interact / fire ballista"), ("Left click / F", "Swing sword"), ("Q", "Drink a restorative"),
+    ("E", "Talk, use, fire a ballista, fill and empty a bucket"), ("Left click / F", "Swing sword"),
+    ("Q", "Drink a restorative"),
     ("J", "Quest log"), ("M", "Map"), ("I / Tab", "Inventory"), ("Esc", "Pause menu"),
     ("F3", "Show FPS"), ("F11", "Fullscreen"),
 ]
@@ -329,20 +330,23 @@ class ControlsScene(Scene):
     def draw(self, surf) -> None:
         W, H = surf.get_size()
         _dim(surf, 170)
-        box = pygame.Rect(W // 2 - 430, 70, 860, H - 140)
+        self.box = box = pygame.Rect(W // 2 - 590, H // 2 - 270, 1180, 540)
         draw_panel(surf, box)
-        text(surf, "Controls", font(40, bold=True), (110, 30, 24), (box.centerx, box.y + 20), anchor="midtop")
-        y = box.y + 84
+        text(surf, "Controls", font(40, bold=True), (110, 30, 24), (box.centerx, box.y + 18), anchor="midtop")
+        top, mid = box.y + 86, box.x + 690
+        y = top
         for k, v in CONTROLS:
-            text(surf, k, font(22, bold=True), INK, (box.x + 250, y), anchor="topright")
-            text(surf, v, font(22), INK, (box.x + 280, y))
+            text(surf, k, font(20, bold=True), INK, (box.x + 176, y), anchor="topright")
+            text(surf, v, font(20), INK, (box.x + 196, y))
             y += 28
-        y += 10
-        text(surf, "Freerunning tips", font(24, bold=True), (110, 30, 24), (box.x + 60, y))
-        y += 34
+        pygame.draw.line(surf, GOLD_DARK, (mid, top), (mid, box.bottom - 56), 2)
+        text(surf, "Freerunning", font(24, bold=True), (110, 30, 24), (mid + 30, top - 4))
+        y = top + 34
         for t in TIPS:
-            text(surf, "-  " + t, font(19), INK_SOFT, (box.x + 70, y))
-            y += 25
+            for line in wrap(t, font(19), box.right - mid - 66):
+                text(surf, line, font(19), INK_SOFT, (mid + 30, y))
+                y += 25
+            y += 12
         text(surf, "Press Esc to return", font(18), INK_SOFT, (box.centerx, box.bottom - 16), anchor="midbottom")
 
 
@@ -416,7 +420,7 @@ class QuestLogScene(Scene):
             text(surf, "Progress", font(20, bold=True), INK_SOFT, (rx, y))
             y += 30
             for s in range(1, min(stage, q["final"]) + 1):
-                line = q["stages"][s].format(scales=3, pages=5, towers=4, saved=6)
+                line = objective(st, qid, s)
                 done_s = s < stage or stage >= q["final"]
                 text(surf, ("v  " if done_s else ">  ") + line, font(19), INK_SOFT if done_s else INK, (rx, y))
                 y += 26

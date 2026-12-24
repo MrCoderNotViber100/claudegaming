@@ -9,6 +9,7 @@ from .blaze import Blaze
 from .cindrath import Cindrath, Duel, Raid, Watch
 from .combat import FirePatch
 from .cutscene import FLAME_RATE
+from .dragon import STUN_BREAK
 from .lair import ARENA, ARENA_FLOOR, ARENA_R, NEST, NEST_FLOOR, PASS
 from .light import GLOAM, NIGHT, SUNRISE
 from .renderer import Glow, Stripe
@@ -16,6 +17,8 @@ from .sprites import SpriteInstance
 from .ui.theme import ALARM, CREAM, GOLD
 from .vengeance_world import ROAD_END, ROAD_START, crumble, shatter
 
+EGG = "dragon_egg"                            # in the pack, while it is in one's arms
+SHARP = 270.0                                 # of her strength that one fall costs her, once Bram has seen to the sword
 FIRE_ORANGE, SAFE_GOLD, GAZE = (255, 84, 24), (255, 214, 90), (255, 236, 170)
 SMOKE = ((64, 60, 58), (100, 96, 94))
 GLOWS = 4                                     # so many fires light their surroundings: the nearest
@@ -363,11 +366,13 @@ class QuietHour(Chapter):
     """Smoke and embers.  Everybody has an opinion about what the sword is for."""
     light, music = GLOAM, "lament"
     start = (64.0, 82.0, -math.pi / 2)
+    hands_full = True
     tips = ("Sister Maeve can see to your wounds.",)
 
     def enter(self, data: dict) -> None:
         g = self.game
         g.dragon = None
+        g.state.items[EGG] = 1
         for f in self.tale.ground.fires:
             f.burning = False
         self.tale.cast(words.FOLK_QUIET)
@@ -386,6 +391,9 @@ class QuietHour(Chapter):
             a, r = g.rng.uniform(0, math.tau), g.rng.uniform(2, 12)
             g.particles.emit(p.x + r * math.cos(a), p.y + r * math.sin(a), p.z + g.rng.uniform(0.5, 4.0), 1, (255, 150, 60),
                              color_end=(110, 40, 20), speed=0.4, life=2.6, spread=0.2, up=0.5, size=0.03)
+
+    def held(self):
+        return "egg", 0.0
 
     def markers(self) -> list:
         h = self.game.npc("hilde")
@@ -411,6 +419,7 @@ class AshenPass(Chapter):
 
     def enter(self, data: dict) -> None:
         g, ground = self.game, self.tale.ground
+        g.state.items[EGG] = 1
         self.tale.cast({k: v for k, v in words.FOLK_QUIET.items() if k in ("hilde", "guard_n", "wren", "washer")})
         g.npc("hilde").dialogue = ""
         g.npc("hilde").barks = ("Go quietly.", "Bring him down.")
@@ -508,9 +517,9 @@ class AshenPass(Chapter):
         if self.stirring:
             out.append(("The egg stirs", 1.0 - self.knock_in / self.STIR, (240, 170, 60), "She will hear it"))
         if mind.exposure > 0.02 or mind.plan != "sweep":
-            seen = mind.plan != "sweep"
+            seen, heard = mind.plan == "strike", mind.plan == "listen"
             out.append(("eye", 1.0 if seen else mind.exposure, ALARM if seen else (250, 200, 90),
-                        "She sees you!" if seen else "She is looking..."))
+                        "She sees you!" if seen else "She hears something..." if heard else "She is looking..."))
         return out
 
     def held(self):
@@ -538,7 +547,9 @@ class FathersBones(Chapter):
 
     def enter(self, data: dict) -> None:
         g, ground = self.game, self.tale.ground
+        g.state.items.pop(EGG, None)
         d = self.her(*NEST, NEST_FLOOR, Duel(ground.stones))
+        d.window = SHARP if g.state.flag("keen") else STUN_BREAK
         self.shout_in, self.heard = 0.0, {}
         self.crumbs(data.get("broken"))
         try:
@@ -716,6 +727,7 @@ class Aftermath(Chapter):
     def enter(self, data: dict) -> None:
         g = self.game
         g.dragon = None
+        g.state.items.pop(EGG, None)
         for f in self.tale.ground.fires:
             f.burning = False
         self.ending = "mercy" if g.state.flag("mercy") else "vengeance"

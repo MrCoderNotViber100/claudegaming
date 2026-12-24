@@ -11,7 +11,7 @@ import math
 import random
 from dataclasses import dataclass
 
-from .dragon import STUN_BREAK, Dragon, _angle_diff
+from .dragon import Dragon, _angle_diff
 
 SIZE = 0.72
 MAX_HP = 800.0                   # as much as four falls take
@@ -75,7 +75,7 @@ class Cindrath(Dragon):
     def take_damage(self, amount: float, kind: str, part: str = "body") -> float:
         if not self.hittable or amount <= 0:
             return 0.0
-        dealt = min(self.hp, amount * (2.0 if part == "head" else 1.0), STUN_BREAK - self.stun_damage)
+        dealt = min(self.hp, amount * (2.0 if part == "head" else 1.0), self.window - self.stun_damage)
         self.hp -= dealt
         self.stun_damage += dealt
         self.hit_flash = 1.0

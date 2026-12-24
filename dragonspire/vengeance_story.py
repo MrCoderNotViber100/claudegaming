@@ -137,8 +137,8 @@ _say("aldric", ("a", N(
      ("keep", N("Because it was warm. I meant to sell it. Then I meant to take it back. Then he had burned a farm with people in "
                 "it, and I could not find the words for why. So I put it by my own fire. It has slept well. I have not.",
                 next="a")),
-     ("want", N("Bring Pip home. About the rest I have no right to want anything. I had a sword sent up that mountain once "
-                "rather than tell the truth. This time you go up knowing.", next="a")))
+     ("want", N("Bring Pip home. About the rest I have no right to want anything. I sent twelve men up that mountain, and two "
+                "came back, and even then I did not say it. I let you go up after them. This time you go up knowing.", next="a")))
 _say("bram", ("a", N(
     [("flag:keen", "She's as sharp as I can make her. The rest is you."),
      (None, "She burned my forge. I found the anvil by falling over it. Give me the sword.")], [
