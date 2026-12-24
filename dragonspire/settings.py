@@ -24,6 +24,7 @@ class Settings:
     head_bob: bool = True
     show_fps: bool = False
     show_minimap: bool = True
+    hints: bool = True
 
     RANGES: ClassVar[dict] = {
         "sensitivity": (0.2, 3.0), "fov": (60, 100), "master_volume": (0.0, 1.0),

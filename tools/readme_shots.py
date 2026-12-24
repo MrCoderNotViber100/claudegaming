@@ -41,6 +41,7 @@ def place(g, x, y, yaw, pitch, z=None):
 
 def fresh(quality="high"):
     g = Game(headless=True, quality=quality)
+    g.settings.hints = False
     g.start_new_game()
     g.scenes = []
     return g

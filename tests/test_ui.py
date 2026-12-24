@@ -91,7 +91,7 @@ def test_title_new_game_and_continue(tmp_path, monkeypatch):
     g.boot()
     title = g.top_scene()
     assert title.menu.items[1].enabled
-    g.frame(1 / 30, [key(pygame.K_DOWN), key(pygame.K_RETURN)])     # Continue
+    g.frame(1 / 30, [key(pygame.K_RETURN)])         # Continue
     g.frame(1 / 30, [])
     assert g.state.gold == 77 and abs(g.player.x - x) < 1e-6
 
@@ -324,6 +324,6 @@ def test_a_prompt_can_be_read_against_a_fire(monkeypatch, tmp_path):
     surf = pygame.Surface((1280, 720))
     surf.fill((255, 190, 90))
     hud.draw_hud(g, surf)
-    r = hud.prompt_rect(g, surf)
+    r = hud.prompt_rect(g, surf, n)
     around = pygame.surfarray.array3d(surf)[r.left + 8:r.right - 8, r.top + 1:r.top + 4]
     assert around.mean() < 90

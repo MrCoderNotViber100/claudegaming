@@ -137,9 +137,10 @@ class RooftopRun:
         col = GOLD if self.t <= MEDALS["gold"] else ((210, 210, 220) if self.t <= MEDALS["silver"]
                                                      else ((205, 140, 80) if self.t <= MEDALS["bronze"]
                                                            else (220, 120, 110)))
-        bg = pygame.Surface((300, 58), pygame.SRCALPHA)
+        bg = pygame.Surface((300, 82), pygame.SRCALPHA)
         bg.fill((16, 12, 10, 160))
         surf.blit(bg, (W // 2 - 150, 78))
         text(surf, f"{int(m)}:{s:04.1f}", font(34, bold=True), col, (W // 2, 81), anchor="midtop", shadow=(0, 0, 0))
         text(surf, f"Checkpoint {self.next_index + 1}/{len(self.checkpoints)}   -   gold {MEDALS['gold']:.0f}s",
              font(15, bold=True), CREAM, (W // 2, 116), anchor="midtop", shadow=(0, 0, 0))
+        text(surf, "[R] start again    [X] give up", font(15), (220, 206, 180), (W // 2, 137), anchor="midtop", shadow=(0, 0, 0))

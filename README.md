@@ -36,6 +36,7 @@ named by `$DRAGONSPIRE_HOME`).
 | E | talk, interact, ring the bell, fire a ballista |
 | Left click / F | swing your sword |
 | Q | drink a restorative |
+| R / X | in a race: start again / give up |
 | J / M / I (Tab) | quest log / map / inventory |
 | Esc | pause menu (settings, controls, save, quit) |
 | Space / Enter / Esc / click | skip a cutscene |
@@ -58,6 +59,7 @@ limit (60 to unlimited); F3 shows the current rate.
 
 **Parkour.** Sprint, jump, climb ledges, vault low walls, wall-run, wall-jump and
 wall-kick, slide and roll. Stamina limits sprinting, and long falls hurt unless you roll.
+The game teaches each move when it would help (Settings has a switch for these hints).
 
 **Open doors.** Every house can be entered, in the town and in the village: about seventy, with hearths,
 beds and tables, and also the keep's great hall, the chapel, the tavern, the forge, the library, the inn and
@@ -180,6 +182,7 @@ remembers which ending you have seen.
 | `dragonspire/world.py`, `worldgen.py` | the height/material map and the town of Eldmoor |
 | `dragonspire/farmland.py`, `landscape.py`, `lair.py` | the village and fields, scenery shared by all, the dragon's nest |
 | `dragonspire/player.py` | first-person physics and every parkour move |
+| `dragonspire/lessons.py` | hints on the moves, each when it would help and never to somebody who knows it |
 | `dragonspire/npc.py`, `dialogue.py`, `story.py` | townsfolk, the dialogue engine and all the dialogue |
 | `dragonspire/npc_anim.py`, `animals.py` | how people move at work and play; the livestock |
 | `dragonspire/cutscene.py`, `cutscenes.py` | the stage, actors and camera; the opening and the ending |

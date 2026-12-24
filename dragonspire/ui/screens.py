@@ -66,6 +66,31 @@ class MenuScene(Scene):
         self.menu.draw(surf)
 
 
+class StartOverScene(MenuScene):
+    """Is one sure?  What was saved is written over by the next save."""
+    heading = "Start over?"
+    pause_world = False
+    freeze_player = True
+    show_hud = False
+    dim = 190
+
+    def __init__(self, game, begin):
+        super().__init__(game, [MenuItem("Keep it", self.back), MenuItem("Start over", begin)], width=320)
+
+    def draw(self, surf) -> None:
+        super().draw(surf)
+        text(surf, "The journey you have saved will be lost.", font(22), CREAM, (surf.get_width() // 2, self.menu.rects[0].y - 26),
+             anchor="center", shadow=(0, 0, 0))
+
+
+def begin_anew(game, saved: bool, begin) -> None:
+    """Begin from the beginning; ask first if that costs somebody their journey."""
+    if saved:
+        game.push_scene(StartOverScene(game, begin))
+    else:
+        begin()
+
+
 # ---------------------------------------------------------------- title screen
 class TitleScene(Scene):
     pause_world = False
@@ -86,9 +111,11 @@ class TitleScene(Scene):
             MenuItem("Quit", game.quit),
         ], (W // 2, int(H * 0.64)), width=320, item_h=44)
         self.menu.sound = game.sfx
+        if has_save:
+            self.menu.index = 1
 
     def new_game(self) -> None:
-        self.game.begin_play(load=False)
+        begin_anew(self.game, savefile.has_save(), self.game.begin_play)
 
     def continue_game(self) -> None:
         self.game.begin_play(load=True)
@@ -144,12 +171,14 @@ class VengeanceScene(MenuScene):
     def __init__(self, game):
         super().__init__(game, [
             MenuItem("Continue", lambda: game.begin_vengeance(load=True), enabled=savefile.has_save(savefile.VENGEANCE)),
-            MenuItem("Begin the Tale", game.begin_vengeance),
+            MenuItem("Begin the Tale", lambda: begin_anew(game, savefile.has_save(savefile.VENGEANCE), game.begin_vengeance)),
             MenuItem("Back", self.back),
         ], width=320, y=int(game.screen.get_height() * 0.66))
         self.seen = savefile.endings_seen()
 
     def draw(self, surf) -> None:
+        if self.game.top_scene() is not self:
+            return
         W, H = surf.get_size()
         _dim(surf, self.dim)
         _title(surf, self.heading, int(H * 0.2), 72)
@@ -289,12 +318,13 @@ class SettingsScene(MenuScene):
                      lo=0, hi=1, step=0.05, fmt=lambda v: f"{int(round(v * 100))}%"),
             MenuItem("Head bob", kind="toggle", get=getter("head_bob"), set=setter("head_bob")),
             MenuItem("Minimap", kind="toggle", get=getter("show_minimap"), set=setter("show_minimap")),
+            MenuItem("Hints", kind="toggle", get=getter("hints"), set=setter("hints")),
             MenuItem("Show FPS", kind="toggle", get=getter("show_fps"), set=setter("show_fps")),
             MenuItem("Back", self.back),
         ]
         super().__init__(game, items, width=560, y=game.screen.get_height() // 2 + 30)
-        self.menu.item_h = 40
-        self.menu.gap = 6
+        self.menu.item_h = 38
+        self.menu.gap = 5
 
     def back(self) -> None:
         self.game.settings.save()
@@ -306,7 +336,7 @@ CONTROLS = [
     ("W A S D", "Move"), ("Mouse", "Look"), ("Space", "Jump / wall-jump / climb"),
     ("Shift", "Sprint (uses stamina)"), ("Ctrl / C", "Crouch, slide while sprinting, roll on landing"),
     ("E", "Talk, use, fire a ballista, fill and empty a bucket"), ("Left click / F", "Swing sword"),
-    ("Q", "Drink a restorative"),
+    ("Q", "Drink a restorative"), ("R / X", "In a race: start again / give up"),
     ("J", "Quest log"), ("M", "Map"), ("I / Tab", "Inventory"), ("Esc", "Pause menu"),
     ("F3", "Show FPS"), ("F11", "Fullscreen"),
 ]
@@ -441,6 +471,13 @@ MAP_LABELS = [
 ]
 
 
+def _slip(size) -> pygame.Surface:
+    """A strip of parchment to write a name on."""
+    out = pygame.Surface(size, pygame.SRCALPHA)
+    pygame.draw.rect(out, (238, 224, 190, 205), out.get_rect(), border_radius=4)
+    return out
+
+
 class MapScene(Scene):
     def on_event(self, e) -> None:
         if e.type == pygame.KEYDOWN and e.key in (pygame.K_ESCAPE, pygame.K_m):
@@ -458,11 +495,13 @@ class MapScene(Scene):
         return pygame.Rect(38, (H - h) // 2, w, h)
 
     def label_spots(self, surf) -> list:
-        """[(label, rect)]: each beside its place, moved just far enough not to cover another."""
+        """[(label, rect)]: each beside its place, moved just far enough not to cover another, or lie under a mark."""
         g, box, fnt = self.game, self.map_box(surf), font(16, bold=True)
         k = box.w / g.world.w
         steps = sorted(((dx, dy) for dx in range(-60, 61, 6) for dy in range(-36, 37, 3)),
                        key=lambda s: math.hypot(*s))
+        marks = [pygame.Rect(box.x + int(x * k) - 9, box.y + int(y * k) - 10, 19, 21)
+                 for x, y in [m[:2] for m in g.compass_markers()] + [(g.player.x, g.player.y)]]
         spots: list = []
         for label, poi, dy in MAP_LABELS:
             if poi not in g.town.poi:
@@ -471,7 +510,7 @@ class MapScene(Scene):
             home = pygame.Rect((0, 0), fnt.size(label))
             home.center = int(box.x + x * k), int(box.y + (y + dy) * k)
             home.clamp_ip(box)
-            taken = [r for _, r in spots]
+            taken = marks + [r for _, r in spots]
             free = (r for r in (home.move(s) for s in steps) if box.contains(r) and r.collidelist(taken) < 0)
             spots.append((label, next(free, home)))
         return spots
@@ -490,8 +529,6 @@ class MapScene(Scene):
         def P(x, y):
             return int(box.x + x * k), int(box.y + y * k)
 
-        for label, r in self.label_spots(surf):
-            text(surf, label, font(16, bold=True), (60, 30, 14), r.topleft, shadow=(230, 214, 180))
         hover = None
         mpos = pygame.mouse.get_pos()
         for npc in g.npcs:
@@ -502,6 +539,9 @@ class MapScene(Scene):
             pygame.draw.circle(surf, (110, 180, 240), c, 4)
             if math.hypot(c[0] - mpos[0], c[1] - mpos[1]) < 8:
                 hover = npc
+        for label, r in self.label_spots(surf):
+            surf.blit(_slip(r.inflate(6, -2).size), r.inflate(6, -2))
+            text(surf, label, font(16, bold=True), (52, 26, 12), r.topleft)
         for mx, my, color, label in g.compass_markers():
             c = P(mx, my)
             pts = [(c[0], c[1] - 10), (c[0] + 8, c[1]), (c[0], c[1] + 10), (c[0] - 8, c[1])]

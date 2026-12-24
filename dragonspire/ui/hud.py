@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 import pygame
@@ -11,7 +12,7 @@ from ..materials import M
 from ..quests import QUESTS, active_quests, objective
 from ..textures import material_colors
 from .icons import coin_icon
-from .theme import CREAM, GOLD, GOLD_DARK, font, rich, text, wrap
+from .theme import CREAM, GOLD, GOLD_DARK, font, rendered, rich, text, wrap
 
 MINI = 180          # minimap size in pixels
 MINI_SCALE = 3      # pixels per metre on the minimap
@@ -90,11 +91,13 @@ def draw_compass(game, surf) -> None:
             continue
         if k % 4 == 0:
             label = "NESW"[k // 4]
-            text(surf, label, font(22, bold=True), GOLD if label == "N" else CREAM, (x, y0 + ch // 2),
-                 anchor="center", shadow=(0, 0, 0))
+            if abs(x - W / 2) < cw / 2 - 13:                                # not over the edge
+                text(surf, label, font(22, bold=True), GOLD if label == "N" else CREAM, (x, y0 + ch // 2),
+                     anchor="center", shadow=(0, 0, 0))
         elif k % 2 == 0:
-            text(surf, ["NE", "SE", "SW", "NW"][k // 4], font(14), (200, 186, 160), (x, y0 + ch // 2),
-                 anchor="center")
+            if abs(x - W / 2) < cw / 2 - 13:
+                text(surf, ["NE", "SE", "SW", "NW"][k // 4], font(14), (200, 186, 160), (x, y0 + ch // 2),
+                     anchor="center")
         else:
             pygame.draw.line(surf, (150, 130, 100), (x, y0 + 10), (x, y0 + ch - 10), 1)
     # markers
@@ -253,6 +256,27 @@ def draw_thought(surf, said, y: int) -> None:
     surf.blit(plate, plate.get_rect(midbottom=(surf.get_width() // 2, y)))
 
 
+def draw_lesson(surf, said, y: int) -> None:
+    """The next move worth knowing, with its keys drawn as keys."""
+    words, k = said
+    f, fk = font(21), font(18, bold=True)
+    parts = [(p, i % 2 == 1) for i, p in enumerate(re.split(r"\[(.+?)\]", words)) if p]
+    wide = [(fk if key else f).size(p)[0] + (18 if key else 0) for p, key in parts]
+    plate = pygame.Surface((sum(wide) + 44, 42), pygame.SRCALPHA)
+    plate.fill((14, 10, 8, 170))
+    x = 22
+    for (p, key), w in zip(parts, wide):
+        if key:
+            box = pygame.Rect(x, 8, w, 26)
+            pygame.draw.rect(plate, (236, 222, 190), box, border_radius=5)
+            pygame.draw.rect(plate, GOLD_DARK, box, 2, border_radius=5)
+        img = rendered(fk if key else f, p, (52, 30, 16) if key else (238, 226, 204))
+        plate.blit(img, img.get_rect(center=(x + w // 2, 21)))
+        x += w
+    plate.set_alpha(int(255 * k))
+    surf.blit(plate, plate.get_rect(midbottom=(surf.get_width() // 2, y)))
+
+
 def draw_tale(game, surf) -> None:
     """What the chapter of a tale has to show: how the fire spreads, whether one is seen ..."""
     W, H = surf.get_size()
@@ -276,15 +300,15 @@ def prompt_words(target) -> tuple:
     return f"[E]  {prompt}", getattr(target, "title", "")
 
 
-def prompt_rect(game, surf) -> pygame.Rect:
-    """The dark plate behind what E would do."""
+def prompt_rect(game, surf, target) -> pygame.Rect:
+    """The dark plate behind what E would do; low enough not to hide a face."""
     W, H = surf.get_size()
-    said, sub = prompt_words(game.interact_target())
+    said, sub = prompt_words(target)
     w, h = font(24, bold=True).size(said)
     if sub:
         w2, h2 = font(18).size(sub)
         w, h = max(w, w2), h + 2 + h2
-    return pygame.Rect(W // 2 - w // 2 - 14, H // 2 + 40, w + 28, h + 12)
+    return pygame.Rect(W // 2 - w // 2 - 14, int(H * 0.69), w + 28, h + 12)
 
 
 def draw_hud(game, surf) -> None:
@@ -320,7 +344,7 @@ def draw_hud(game, surf) -> None:
     # interaction prompt
     target = game.interact_target()
     if target is not None and p.alive:
-        plate = prompt_rect(game, surf)
+        plate = prompt_rect(game, surf, target)
         bg = pygame.Surface(plate.size, pygame.SRCALPHA)
         pygame.draw.rect(bg, (16, 12, 10, 185), bg.get_rect(), border_radius=6)
         surf.blit(bg, plate)
@@ -333,7 +357,7 @@ def draw_hud(game, surf) -> None:
         a = max(0, min(255, int(255 * life)))
         img = font(22, bold=True).render(msg, True, (255, 236, 170))
         img.set_alpha(a)
-        surf.blit(img, (W // 2 - img.get_width() // 2, int(H * 0.64) + i * 26))
+        surf.blit(img, (W // 2 - img.get_width() // 2, int(H * 0.61) - i * 26))
     # trial timer / boss bar hooks
     trial = getattr(game, "trial", None)
     if trial is not None and trial.active:
@@ -358,8 +382,10 @@ def draw_hud(game, surf) -> None:
         game.draw_barks()
     if game.tale is not None:
         draw_tale(game, surf)
+    elif (said := game.lessons.said()) is not None:
+        draw_lesson(surf, said, H - 114)
     # toasts
-    y = 94 if trial is None or not trial.active else 146      # below what the compass has to say
+    y = 94 if trial is None or not trial.active else 168      # below what the compass has to say
     for msg, life, color in game.toasts.shown:
         a = int(255 * max(0.0, min(1.0, life * 1.5)))
         f = font(22, bold=True)

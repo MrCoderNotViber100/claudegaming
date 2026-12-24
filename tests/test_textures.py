@@ -32,3 +32,12 @@ def test_sky_shape_and_gradient():
     # The zenith is a deeper blue than the hazy horizon.
     assert zenith[2] > zenith[0]
     assert horizon.sum() > zenith.sum()
+
+
+def test_no_tree_or_bush_is_sliced_at_the_edge_of_its_picture():
+    from dragonspire.props import build_prop_images
+    images = build_prop_images()
+    for kind in ("oak", "apple_tree", "bush"):
+        for i, img in enumerate(images[kind]):
+            m = img.mask
+            assert max(m[0].sum(), m[-1].sum(), m[:, 0].sum()) <= 8, (kind, i)

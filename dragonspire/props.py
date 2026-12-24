@@ -18,6 +18,11 @@ def _lerp(c0, c1, t):
     return tuple(int(a + (b - a) * t) for a, b in zip(c0, c1))
 
 
+def _within(blobs, w: int) -> list:
+    """The leaves of a tree moved in where they would stick out of its picture."""
+    return [(min(max(x, r + 1), w - r - 2), max(y, r + 1), r) for x, y, r in blobs]
+
+
 def draw_oak(seed: int = 0) -> pygame.Surface:
     rng = random.Random(seed)
     s = _surf(96, 112)
@@ -31,6 +36,7 @@ def draw_oak(seed: int = 0) -> pygame.Surface:
     blobs = []
     for _ in range(26):
         blobs.append((48 + rng.gauss(0, 17), 40 + rng.gauss(0, 12), rng.randint(11, 18)))
+    blobs = _within(blobs, 96)
     for (x, y, r) in blobs:
         pygame.draw.circle(s, dark, (int(x), int(y)), r)
     for (x, y, r) in blobs:
@@ -66,11 +72,9 @@ def draw_pine(seed: int = 0) -> pygame.Surface:
 def draw_bush(seed: int = 0) -> pygame.Surface:
     rng = random.Random(seed)
     s = _surf(48, 30)
-    for _ in range(9):
-        x, y, r = 24 + rng.gauss(0, 9), 18 + rng.gauss(0, 3), rng.randint(7, 11)
+    for x, y, r in _within([(24 + rng.gauss(0, 9), 18 + rng.gauss(0, 3), rng.randint(7, 11)) for _ in range(9)], 48):
         pygame.draw.circle(s, (40, 86, 34), (int(x), int(y)), r)
-    for _ in range(9):
-        x, y, r = 22 + rng.gauss(0, 8), 15 + rng.gauss(0, 3), rng.randint(4, 7)
+    for x, y, r in _within([(22 + rng.gauss(0, 8), 15 + rng.gauss(0, 3), rng.randint(4, 7)) for _ in range(9)], 46):
         pygame.draw.circle(s, (70, 124, 50), (int(x), int(y)), r)
     for _ in range(5):
         pygame.draw.circle(s, (200, 60, 70), (rng.randint(8, 40), rng.randint(8, 24)), 1)
@@ -631,7 +635,7 @@ def draw_apple_tree(seed: int = 0) -> pygame.Surface:
     pygame.draw.polygon(s, (92, 70, 50), [(39, 92), (50, 92), (47, 50), (41, 50)])
     pygame.draw.line(s, (92, 70, 50), (43, 62), (24, 42), 4)
     pygame.draw.line(s, (92, 70, 50), (45, 60), (64, 40), 4)
-    blobs = [(44 + rng.gauss(0, 15), 32 + rng.gauss(0, 8), rng.randint(9, 14)) for _ in range(20)]
+    blobs = _within([(44 + rng.gauss(0, 15), 32 + rng.gauss(0, 8), rng.randint(9, 14)) for _ in range(20)], 88)
     for c, dx, dy, k in (((46, 88, 36), 0, 0, 1.0), ((76, 124, 50), -2, -2, 0.8), ((116, 160, 72), -4, -4, 0.4)):
         for (x, y, r) in blobs:
             pygame.draw.circle(s, c, (int(x + dx), int(y + dy)), int(r * k))

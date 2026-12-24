@@ -175,8 +175,11 @@ class Menu:
                 img = f.render(it.label, True, col)
                 surf.blit(img, img.get_rect(center=r.center))
                 if it.hint and not it.enabled:               # why it cannot be chosen
-                    img = font(17).render(it.hint, True, (190, 176, 150))
-                    surf.blit(img, img.get_rect(midleft=(r.right + 14, r.centery)))
+                    img = font(17).render(it.hint, True, (222, 208, 180))
+                    plate = pygame.Surface((img.get_width() + 24, r.h - 10), pygame.SRCALPHA)
+                    plate.fill((28, 20, 15, 215))
+                    plate.blit(img, img.get_rect(center=plate.get_rect().center))
+                    surf.blit(plate, plate.get_rect(midleft=(r.right + 8, r.centery)))
             else:
                 img = f.render(it.label, True, col)
                 surf.blit(img, img.get_rect(midleft=(r.x + 16, r.centery)))

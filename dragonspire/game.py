@@ -46,6 +46,7 @@ from .ui.dialogue_box import DialogueScene  # noqa: E402
 from .ui.theme import ALARM, CREAM, GOLD, rich  # noqa: E402
 from .ui.toasts import Toasts  # noqa: E402
 from .keepsakes import Basket  # noqa: E402
+from .lessons import Lessons  # noqa: E402
 from .lair import ARENA_FLOOR, ARENA_R  # noqa: E402
 from .vengeance import Vengeance  # noqa: E402
 from .worldgen import MAP_VERSION, build_eldmoor, in_old_crags  # noqa: E402
@@ -184,6 +185,7 @@ class Game:
             self.state.set_stage("main", 1)
             self.state.notices.clear()
         self._install_hooks()
+        self.lessons = Lessons(self)
         self.tracker = QuestTracker(self.town, self.state) if tale is None else None
         self.basket = next((Basket(self, p) for p in self.town.props if p.kind == "covered_basket"), None)
         self.trial = None
@@ -818,6 +820,10 @@ class Game:
         self.state.set_flag("blessed")
         self.add_toast("Blessed: +25 maximum health", GOLD, 4.0)
 
+    @property
+    def racing(self) -> bool:
+        return self.trial is not None and self.trial.active
+
     def start_trial(self, name) -> None:
         if self.trial is None:
             self.trial = RooftopRun(self.town, self.state)
@@ -987,7 +993,7 @@ class Game:
     def interact_target(self):
         """The NPC or object the player would use by pressing E, if any."""
         p = self.player
-        if p is None or not p.alive:
+        if p is None or not p.alive or self.racing:
             return None
         fx, fy = math.cos(p.yaw), math.sin(p.yaw)
         best, bd = None, 2.7
@@ -1055,6 +1061,7 @@ class Game:
             if e in MOVE_CALLOUTS:
                 self.callouts.append([MOVE_CALLOUTS[e], 1.0])
         self._event_effects(events)
+        self.lessons.update(dt, inp, events)
         self.callouts = [[t, life - dt] for t, life in self.callouts if life - dt > 0][-4:]
         self._update_folk(dt)
         self._barks(dt)
@@ -1252,6 +1259,14 @@ class Game:
             return self.nearest_tower()
         return None
 
+    PLACE_NAMES = {"arena_center": "The Dragonspire", "bell_tower_top": "The bell", "dragon_scale": "Dragon scale", "page": "A lost page",
+                   "kite": "Pip's kite", "towers": "Corner tower"}
+
+    def objective_name(self, qid: str) -> str:
+        """Whom or what the compass points at for a quest."""
+        kind, _, arg = self.QUEST_TARGETS[(qid, self.state.quest_stage(qid))].partition(":")
+        return self.npc(arg).name if kind == "npc" else self.PLACE_NAMES[arg or kind]
+
     def nearest_pickup(self, kind: str):
         if self.tracker is None:
             return None
@@ -1282,7 +1297,7 @@ class Game:
                 continue
             first = i == 0 and not out
             color = GOLD if first else (150, 200, 240)
-            out.append((t[0], t[1], color, QUESTS[qid]["title"] if first else ""))
+            out.append((t[0], t[1], color, self.objective_name(qid) if first else ""))
         return out
 
     def map_surface(self):
@@ -1489,18 +1504,26 @@ class Game:
             self.interact()
         elif e.key == pygame.K_m:
             self.sfx("page")
+            self.lessons.learn("map")
             self.push_scene(screens.MapScene(self))
         elif e.key == pygame.K_j:
             self.sfx("page")
+            self.lessons.learn("map")
             self.push_scene(screens.QuestLogScene(self))
         elif e.key in (pygame.K_i, pygame.K_TAB):
             self.sfx("page")
             self.push_scene(screens.InventoryScene(self))
         elif e.key == pygame.K_f:
             self.attack()
+        elif e.key == pygame.K_r and self.racing:
+            self.start_trial(self.trial.name)
+        elif e.key == pygame.K_x and self.racing:
+            self.trial.cancel()
+            self.add_toast("You leave the race. Master Wren will start it again for you.", CREAM, 3.0)
         elif e.key == pygame.K_q:
             msg = quick_use(self)
             if msg:
+                self.lessons.learn("heal")
                 self.add_toast(msg, CREAM, 2.0)
 
     def frame(self, dt: float, events) -> None:
