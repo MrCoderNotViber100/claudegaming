@@ -509,7 +509,7 @@ class AshenPass(Chapter):
             out.append(("The egg stirs", 1.0 - self.knock_in / self.STIR, (240, 170, 60), "She will hear it"))
         if mind.exposure > 0.02 or mind.plan != "sweep":
             seen = mind.plan != "sweep"
-            out.append(("eye", 1.0 if seen else mind.exposure, (240, 60, 30) if seen else (250, 200, 90),
+            out.append(("eye", 1.0 if seen else mind.exposure, ALARM if seen else (250, 200, 90),
                         "She sees you!" if seen else "She is looking..."))
         return out
 

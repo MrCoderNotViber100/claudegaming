@@ -5,7 +5,8 @@ A medieval first-person **parkour simulator** written in Python with **pygame**.
 The dragon **Vyrmathax, the Ash-Wing**, burns the village below the walls of Eldmoor, and you
 arrive the morning after. Run across the rooftops of the town and talk to its people. Climb
 towers, chase collectibles and race Master Wren's time trial. In the end you climb the
-Dragonspire and slay the dragon.
+Dragonspire and slay the dragon. Then its daughter comes for you, in a second story:
+**Dragon's Vengeance**.
 
 Everything you see and hear is generated in code: textures, sprites, the dragon, the
 music and the sound effects. There are no asset files.
@@ -124,7 +125,8 @@ across at the end of the Ashen Pass, until you walk in. Then it takes to the air
 fire. Man the **ballistae** on the five towers to shoot it down. While it lies stunned,
 run in and strike its **head** with your sword (double damage). Hit it hard enough and it
 throws you off and fights on the ground, with bites, tail sweeps and fire breath. Below
-35% health it becomes enraged and the lava rises. Kill it to free Eldmoor. 
+35% health it becomes enraged and the lava rises. Kill it to free Eldmoor.
+
 ![Drawing the sword](docs/screenshots/14_sword.png)
 ![A grateful village](docs/screenshots/15_grateful_village.png)
 
@@ -134,6 +136,32 @@ throws you off and fights on the ground, with bites, tail sweeps and fire breath
 Tips: a fire salve cuts fire damage by 40%. Old Tomas gives you one and Mirela sells them. Lava burns and fireballs leave
 burning ground. If you fall, you rise again at the arena gate, and the dragon keeps its
 wounds.
+
+## Dragon's Vengeance
+
+Kill the Ash-Wing and a second tale opens on the title screen (or press V in the credits). If
+you have finished the game before, it is open already.
+
+A year later the town is dancing round a straw dragon when one of the stars turns out not to be
+a star. **Cindrath, Daughter of Ash**, saw what happened to her father, and what Eldmoor took
+from his nest before that. She has come to do to the town what the town did to her.
+
+- **The Night of Fire.** Six people are stuck on burning roofs and the fire is spreading. Find a
+  way up, bring them down, carry water, and get off the ground that glows: that is where her
+  fire falls next.
+- **The Quiet Hour.** Smoke, embers, and a town that cannot agree on what you should do. Everyone
+  has something to say about it, and some of them know how to fight her.
+- **The Ashen Pass.** Carry something fragile up the mountain while she searches the road for
+  you. Move from shelter to shelter, and keep out of the light.
+- **Father's Bones.** The ballistae are ash. Stand in front of a tower, let her charge, and be
+  somewhere else when she arrives.
+
+It has three cutscenes, its own save, a night with stars and firelight, and two endings. The
+last blow is a choice, and the title screen remembers which ones you have seen.
+
+![The night of fire](docs/screenshots/16_night_of_fire.png)
+![The Ashen Pass](docs/screenshots/17_ashen_pass.png)
+![Father's bones](docs/screenshots/18_fathers_bones.png)
 
 ## Project layout
 
@@ -151,6 +179,10 @@ wounds.
 | `dragonspire/state.py`, `quests.py`, `challenges.py` | game state, quests, collectibles, the Rooftop Run |
 | `dragonspire/dragon.py`, `combat.py` | the dragon's behaviour, projectiles, ballistae, sword |
 | `dragonspire/dragon_anim.py` | how the dragon moves: key poses and procedural motion |
+| `dragonspire/vengeance.py`, `chapters.py` | Dragon's Vengeance: the tale and its four chapters |
+| `dragonspire/cindrath.py`, `blaze.py` | the young dragon's three minds; the burning town |
+| `dragonspire/vengeance_story.py`, `vengeance_scenes.py`, `vengeance_world.py` | its words, cutscenes and changes to the world |
+| `dragonspire/light.py` | day, night, the hour before dawn and sunrise |
 | `dragonspire/textures.py`, `npc_art.py`, `dragon_art.py`, `fx_art.py` | procedural art |
 | `dragonspire/audio.py` | procedural sound effects and music |
 | `dragonspire/ui/` | scenes, HUD, dialogue box, menus, weapon view |

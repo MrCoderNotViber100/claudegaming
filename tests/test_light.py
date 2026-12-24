@@ -213,10 +213,9 @@ def test_marks_are_looked_for_only_where_they_can_be_and_all_of_them_are_found(t
 
 
 def test_the_light_of_two_fires_adds_up(tex):
-    """... so that a street full of small fires is bright, but not white."""
     r = make(World(40, 40), tex, NIGHT)
     cam = Camera(17.0, 20.5, 1.6, 0.0, -0.5)
-    one, two = Glow(20.0, 20.5, 1.0, 3.4, (0.5, 0.3, 0.1)), Glow(20.0, 20.5, 1.0, 3.4, (1.0, 0.6, 0.2))
+    one, two = Glow(20.0, 20.5, 2.4, 3.4, (0.5, 0.3, 0.1)), Glow(20.0, 20.5, 2.4, 3.4, (1.0, 0.6, 0.2))
     assert np.abs(picture(r, cam, [], 0.0, [one, one]) - picture(r, cam, [], 0.0, [two])).max() <= 1
     assert picture(r, cam, [], 0.0, [two]).sum() > picture(r, cam, [], 0.0, [one]).sum() + 1000
 
@@ -254,3 +253,15 @@ def test_the_brightest_walls_do_not_turn_green_in_the_haze(light):
 
 def tex_white():
     return np.full((len(M), 32, 32, 3), 255, np.uint8)
+
+
+def test_many_fires_do_not_wash_the_colours_out(tex):
+    w = World(40, 40)
+    w.set_rect(0, 0, 40, 40, 0.0, top=M.STONE_BRICK)
+    r = make(w, tex, NIGHT)
+    cam = Camera(17.0, 20.5, 1.6, 0.0, -0.5)
+    dark, lit = (picture(r, cam, [], 0.0, [Glow(20.0, 20.5, 0.5, 4.0)] * n).reshape(-1, 3) for n in (0, 12))
+    near = (lit - dark)[:, 0] > 60
+    assert near.sum() > 500
+    red, green, blue = lit[near].mean(0)
+    assert red > 1.3 * green and green > blue

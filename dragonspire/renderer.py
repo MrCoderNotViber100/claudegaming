@@ -697,7 +697,7 @@ class Renderer:
             j = np.flatnonzero(total > F4(0.004))
             if not len(j):
                 continue
-            k, c = total[j], out[j]
+            k, c = np.minimum(total[j], F4(1)), out[j]                  # any more would only wash the colours out
             lit = [np.minimum(((c >> U4(at)) & U4(255)) * (1 + F4(gain * self.light.gloom) * k), F4(255)).astype(U4) << U4(at)
                    for at, gain in zip((16, 8, 0), color, strict=True)]
             out[j] = lit[0] | lit[1] | lit[2]

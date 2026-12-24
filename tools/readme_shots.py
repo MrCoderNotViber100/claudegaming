@@ -7,7 +7,9 @@ Usage: python tools/readme_shots.py [OUTDIR] [SHOT ...]
 import math
 import os
 import sys
+import tempfile
 
+os.environ["DRAGONSPIRE_HOME"] = tempfile.mkdtemp(prefix="dragonspire-shots-")      # never touch a real save
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -199,7 +201,70 @@ def ending(out):
     film(out, cutscenes.ending, {1: (0.8, "14_sword"), 4: (0.6, "15_grateful_village")})
 
 
-SHOTS = (title, rooftops, dialogue, town_map, rooftop_run, boss, indoors, new_quarter, farmland, village, opening, ending)
+def tale(stage):
+    """Dragon's Vengeance, at a stage of its story."""
+    g = Game(headless=True, quality="high")
+    g.begin_vengeance()
+    g.top_scene().finish()
+    g.scenes.clear()
+    if stage > 1:
+        g.open_gate()
+        g.tale.go(stage)
+        g.scenes.clear()
+    g.pending.clear()
+    g.player.god = True
+    return g
+
+
+def look_at(g, x, y, z):
+    p = g.player
+    p.yaw = math.atan2(y - p.y, x - p.x)
+    p.pitch = math.atan2(z - (p.z + 1.6), math.hypot(x - p.x, y - p.y))
+
+
+def night_of_fire(out):
+    g = tale(1)
+    g.tale.chapter.fill()
+    place(g, 60.6, 82.6, -1.3, 0.0)
+    d, p = g.dragon, g.player
+    for _ in range(30 * 40):
+        g.step(DT, InputState())
+        if d.mind.plan == "run" and d.mind.burnt > 3 and d.x > p.x and d.y < p.y and 12 < math.hypot(d.x - p.x, d.y - p.y) < 30:
+            break
+    look_at(g, d.x, d.y, 0.55 * d.z)
+    g.toasts = []
+    save(g, out, "16_night_of_fire")
+
+
+def ashen_pass(out):
+    g = tale(4)
+    place(g, 126.5, 30.5, 0.0, 0.05, g.world.height_at(126.5, 30.5))
+    for _ in range(30 * 40):
+        g.step(DT, InputState())
+        if 6 < g.dragon.mind.gaze[0] - g.player.x < 10:
+            break
+    look_at(g, 136.5, 30.5, g.player.z + 2.2)
+    g.toasts = []
+    save(g, out, "17_ashen_pass")
+
+
+def fathers_bones(out):
+    g = tale(5)
+    place(g, 171.0, 39.0, -1.5, 0.0)
+    d, p = g.dragon, g.player
+    for _ in range(30 * 40):
+        g.step(DT, InputState())
+        if d.mind.plan == "charge" and math.hypot(d.x - p.x, d.y - p.y) < 14:
+            break
+        if d.mind.plan == "burn":
+            d.mind.runs = 0
+    look_at(g, d.x, d.y, d.z + 2)
+    g.toasts = []
+    save(g, out, "18_fathers_bones")
+
+
+SHOTS = (title, rooftops, dialogue, town_map, rooftop_run, boss, indoors, new_quarter, farmland, village, opening, ending,
+         night_of_fire, ashen_pass, fathers_bones)
 
 
 def main():
