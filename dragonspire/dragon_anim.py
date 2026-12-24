@@ -7,7 +7,7 @@ Pure numbers, no drawing.  A pose is a dict of arrays in the dragon's body frame
 ``head``   (5,)        x, y, z, pitch, yaw
 ``legs``   (4, 4, 3)   front right, front left, hind right, hind left: hip, knee, ankle, foot
 ``wings``  (2, 7, 3)   right, left: shoulder, elbow, wrist, three finger tips, root of the membrane
-``face``   (2,)        jaw opening, eyes open
+``face``   (3,)        jaw opening, eyes open, how far it lies over: on its right side, or (negative) on its left
 
 :class:`DragonAnimator` watches the :class:`~dragonspire.dragon.Dragon` and works out the
 pose for every frame, so nothing ever snaps from one picture to the next.
@@ -34,15 +34,15 @@ def tilt(x, y, z, pitch: float, roll: float):
 
 
 # ------------------------------------------------------------------ key poses
-def _key(spine, head, front, hind, wing, jaw=0.0, eyes=1.0, wing_left=None):
+def _key(spine, head, front, hind, wing, jaw=0.0, eyes=1.0, wing_left=None, lean=0.0, legs=None):
     sp = [(p[0], p[1], p[2], r) if len(p) == 3 else (p[0], 0.0, p[1], r) for p, r in zip(spine, RADII, strict=True)]
 
     def pair(chain):
         return [chain, [(x, -y, z) for x, y, z in chain]]
     left = [(x, -y, z) for x, y, z in (wing_left or wing)]
     return {"spine": np.array(sp, float), "head": np.array(head, float),
-            "legs": np.array(pair(front) + pair(hind), float), "wings": np.array([wing, left], float),
-            "face": np.array([jaw, eyes], float)}
+            "legs": np.array(legs or pair(front) + pair(hind), float), "wings": np.array([wing, left], float),
+            "face": np.array([jaw, eyes, lean], float)}
 
 
 FRONT = [(0.75, 0.75, 2.0), (0.45, 1.0, 1.2), (0.85, 1.0, 0.55), (1.05, 1.0, 0.16)]
@@ -116,6 +116,18 @@ KEYS = {
                   (-2.4, 0.0, 0.75)] + [(-1.4, 1.0), (-0.5, 1.12), (0.4, 1.12), (1.2, 1.0)] +
                  [(1.8, -0.1, 0.75), (2.3, -0.3, 0.6), (2.75, -0.55, 0.52), (3.15, -0.85, 0.48)],
                  (3.5, -1.1, 0.46, -0.08, -0.6), FRONT_LIE, HIND_LIE, WING_DEAD, jaw=0.3, eyes=0.0),
+    # slain: over on its left side with its neck along the ground, legs and one wing behind it, the other wing spread out before its back
+    "slain": _key([(-6.5, -1.9, 0.10), (-5.9, -1.5, 0.15), (-5.1, -1.0, 0.22), (-4.2, -0.5, 0.30), (-3.3, -0.15, 0.44), (-2.4, 0.0, 0.62)] +
+                  [(-1.4, 0.80), (-0.5, 0.92), (0.4, 0.94), (1.2, 0.80)] +
+                  [(1.85, -0.1, 0.62), (2.45, -0.2, 0.52), (3.0, -0.25, 0.44), (3.45, -0.2, 0.40)],
+                  (3.9, -0.1, 0.38, -0.04, 0.2), FRONT_LIE, HIND_LIE,
+                  [(0.3, 0.3, 1.6), (-0.9, 0.9, 2.0), (-0.5, 2.4, 1.2), (-2.9, 3.9, 0.2), (-3.6, 3.0, 0.3), (-3.4, 1.8, 0.6), (-1.8, 0.3, 1.3)],
+                  jaw=0.22, eyes=0.0, lean=-1.1,
+                  wing_left=[(0.3, 1.0, 0.7), (-0.4, 2.9, 0.42), (0.7, 4.7, 0.16), (-1.6, 6.8, 0.06), (-3.2, 5.7, 0.06), (-3.5, 3.8, 0.06), (-1.8, 1.0, 0.5)],
+                  legs=[[(0.75, 0.70, 0.6), (1.2, 1.45, 0.35), (1.8, 1.80, 0.2), (2.25, 2.05, 0.16)],
+                        [(0.75, 0.45, 1.25), (0.65, 1.35, 0.75), (1.2, 2.10, 0.36), (1.6, 2.65, 0.2)],
+                        [(-1.5, 0.80, 0.6), (-0.6, 1.55, 0.4), (-1.2, 2.10, 0.22), (-0.8, 2.55, 0.16)],
+                        [(-1.5, 0.50, 1.2), (-1.3, 1.60, 0.8), (-2.1, 2.25, 0.38), (-2.0, 2.95, 0.2)]]),
     # roosting on its pillar: tail hanging down behind, head tucked along the flank
     "sleep": _key([(-2.9, 0.3, -3.3), (-3.1, 0.2, -2.4), (-3.15, 0.1, -1.5), (-3.0, 0.0, -0.6), (-2.7, 0.0, 0.25),
                    (-2.1, 0.0, 0.85)] + [(-1.3, 1.1), (-0.5, 1.22), (0.3, 1.22), (1.0, 1.12)] +
@@ -188,7 +200,7 @@ class DragonAnimator:
         if st == "takeoff":
             return ("crouch", 9.0) if t < 0.12 else ("fly", 5.0)
         if st == "dead":
-            return "dead", 3.0
+            return "slain" if d.action is not None and d.action[0] == "slain" else "dead", 3.0
         if d.fall is not None:
             return "fall", 7.0
         if st == "dying":

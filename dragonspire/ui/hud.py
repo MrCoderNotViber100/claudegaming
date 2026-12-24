@@ -292,6 +292,8 @@ def draw_hud(game, surf) -> None:
     p = game.player
     st = game.state
     s = game.settings
+    hush = game.tale.chapter.hush if game.tale is not None else 0.0
+    bare = surf.copy() if hush > 0 else None                  # the picture without any of this
     way = game.tale.chapter.danger() if game.tale is not None else None
     if way is not None:                                      # below everything else
         draw_danger(game, surf, way)
@@ -350,10 +352,14 @@ def draw_hud(game, surf) -> None:
         if boss.state_label:
             text(surf, boss.state_label, font(17, bold=True), CREAM, (W // 2, H - 44), anchor="midtop",
                  shadow=(0, 0, 0))
+    if bare is not None:
+        bare.set_alpha(int(255 * hush))
+        surf.blit(bare, (0, 0))
+        game.draw_barks()
     if game.tale is not None:
         draw_tale(game, surf)
     # toasts
-    y = 84 if trial is None or not trial.active else 146
+    y = 94 if trial is None or not trial.active else 146      # below what the compass has to say
     for msg, life, color in game.toasts.shown:
         a = int(255 * max(0.0, min(1.0, life * 1.5)))
         f = font(22, bold=True)

@@ -12,6 +12,7 @@ from .combat import FirePatch
 from .dragon import STUN_BREAK
 from .lair import ARENA, ARENA_FLOOR, ARENA_R, NEST, NEST_FLOOR, PASS
 from .light import GLOAM, NIGHT, SUNRISE
+from .npc import _angle_diff
 from .renderer import Beam, Decal, Glow, Stripe
 from .rescues import rescues
 from .sprites import SpriteInstance
@@ -23,6 +24,7 @@ EGG = "dragon_egg"                            # in the pack, while it is in one'
 SHARP = 270.0                                 # of her strength that one fall costs her, once Bram has seen to the sword
 FIRE_ORANGE, SAFE_GOLD, GAZE = (255, 84, 24), (255, 214, 90), (255, 236, 170)
 SHINE = (3.2, 2.5, 0.7)                       # of a tower that will stop her
+PALE = (0.9, 1.1, 1.3)                        # the first of the day, on her, while she listens
 SMOKE = ((64, 60, 58), (100, 96, 94))
 GLOWS = 4                                     # so many fires light their surroundings: the nearest
 
@@ -33,6 +35,8 @@ class Chapter:
     keeps_place = True                        # go on from where one saved, or from the start?
     hands_full = False                        # no running, no sword
     pace = 1.0                                # how fast one walks
+    solemn = True                             # nobody waves at one
+    hush = 0.0                                # 0..1: nothing but the picture on the screen
     defeat = ""                               # heading when it is lost without dying
     tips = ("Crouch (Ctrl) just before landing from a height to roll.",)
     sounds = (("bird", 0.25),)                # what one hears now and then: (sound, volume)
@@ -833,6 +837,7 @@ class FathersBones(Chapter):
         self.carrying = True                  # the egg is in one's arms
         self.blade = None                     # seconds since the sword was raised over her
         self.held_for = None                  # seconds that E has been down; None until it has been let go
+        self.turning = None                   # when one's eyes began to go to her; False: they have been there
         self.hacking = 0.0                    # seconds until a hand that was fighting is a hand again
 
     @property
@@ -921,10 +926,33 @@ class FathersBones(Chapter):
             g.audio.play_music("cindrath")
             g.add_toast("Cindrath, Daughter of Ash", ALARM, 4.0)
             g.add_toast("The ballistae are ashes. The towers still stand.", CREAM, 6.0)
+        self._hush(dt)
         if d.listening:
             self.knock_at += dt
             if any(self.knock_at - dt < k <= self.knock_at for k in self.KNOCKS):
                 g.sfx("egg_knock", 0.8)
+
+    def _hush(self, dt: float) -> None:
+        """While she listens there is light on her, and the screen is empty.  As soon as the mouse rests one's eyes go to her;
+        whoever moves it then looks where they like."""
+        g, d, p = self.game, self.game.dragon, self.game.player
+        on = d.listening and p.alive
+        self.hush = d.shine = max(0.0, min(1.0, self.hush + (dt * 1.2 if on else -dt * 2.5)))
+        if not on:
+            self.turning = None
+        elif self.turning is None:
+            self.turning = d.mind.t if g.still > 0.35 and d.mind.t < 4.0 else None
+        elif self.turning is not False and g.still > d.mind.t - self.turning:
+            hx, hy, hz = d.head_pos()
+            off = _angle_diff(math.atan2(hy - p.y, hx - p.x), p.yaw)
+            pace = 2.2 * dt * min(1.0, 2.0 * (d.mind.t - self.turning))
+            p.yaw += max(-pace, min(pace, off * 0.12))
+            up = math.atan2(hz - p.z - 1.6, max(1.0, math.hypot(hx - p.x, hy - p.y)))
+            p.pitch += max(-0.4 * pace, min(0.4 * pace, (up - p.pitch) * 0.12))
+            if abs(off) < 0.06:
+                self.turning = False
+        else:
+            self.turning = False
 
     def _beware(self, dt: float) -> None:
         """She has seen an egg held up beside a blade before."""
@@ -1078,6 +1106,7 @@ class FathersBones(Chapter):
             return True
         if kind in ("heard", "struck"):
             g.state.set_flag("waited" if kind == "heard" else "struck")
+            self.thoughts.clear()
             if kind == "heard":
                 d.mind.patience = 1.3                            # her heart is not in it any more
             g.sfx_at("roar", d.x, d.y, 0.7 if kind == "heard" else 1.5)
@@ -1146,6 +1175,9 @@ class FathersBones(Chapter):
         if self.tale.stage != 5:
             return []
         out = self.stripe()
+        if self.hush > 0:
+            d = self.game.dragon
+            out.append(Glow(d.x, d.y, ARENA_FLOOR + 1.0, 9.0, tuple(c * self.hush for c in PALE)))
         if out and mind.baited and mind.target is not None:      # the tower itself says so, too
             beat = 0.8 + 0.2 * math.sin(self.time * 12.0)
             out.append(Glow(mind.target.x, mind.target.y, ARENA_FLOOR + 3.2, 6.5, tuple(c * beat for c in SHINE)))
@@ -1189,6 +1221,7 @@ class Aftermath(Chapter):
         for f in self.tale.ground.fires:
             f.burning = False
         self.ending = "mercy" if g.state.flag("mercy") else "vengeance"
+        self.solemn = self.ending == "vengeance"
         self.tale.cast({**words.FOLK_AFTER, **words.FOLK_AFTER_BY[self.ending]})
         for n in g.npcs:
             n.barks = words.BARKS_AFTER[self.ending]

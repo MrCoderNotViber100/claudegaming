@@ -59,6 +59,7 @@ class M(IntEnum):
     FURROW = 52          # freshly ploughed
     STUBBLE = 53         # a mown field
     CHARRED = 54         # burnt timber wall
+    EMBERS = 55          # the same on the morning after: it still glows
 
 
 # How many world units one vertical repeat of a material's wall texture spans.
@@ -78,6 +79,7 @@ _VSCALE = {
     M.CUPBOARD: 2.2,
     M.CARVED_STONE: 3.0,
     M.CHARRED: 2.5,
+    M.EMBERS: 2.5,
 }
 VSCALE = [float(_VSCALE.get(m, 1.0)) for m in M]
 

@@ -11,6 +11,7 @@ import copy
 import math
 import random
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Callable
 
 import pygame
@@ -259,6 +260,8 @@ class Thing:
     bright: bool = False
     hidden: bool = False
     held: Callable | None = None
+    blend: str = "normal"
+    flames: list = field(default_factory=list)       # it burns: [(across, up, size, since)], metres from its foot as one sees it
 
 
 class Stage:
@@ -394,8 +397,17 @@ class Stage:
         if self.sword_stuck:
             x, y, z = self.sword_stuck
             out.append(SpriteInstance(x, y, z, 0.62, g.fx_images["stuck_sword"], fullbright=True))
-        out += [SpriteInstance(t.x, t.y, t.z, t.size, t.image, fullbright=t.bright) for t in self.things.values()
-                if not t.hidden and visible(t.x, t.y)]
+        for t in self.things.values():
+            if t.hidden or not visible(t.x, t.y):
+                continue
+            out.append(SpriteInstance(t.x, t.y, t.z, t.size, t.image, fullbright=t.bright, blend=t.blend))
+            c, s = math.cos(cam.yaw), math.sin(cam.yaw)
+            for i, (across, up, size, since) in enumerate(t.flames):
+                tall = size * smooth((self.time - since) / 0.8) + 0.02
+                bank = i % 2 == 1
+                out.append(SpriteInstance(t.x - s * across - 0.2 * c, t.y + c * across - 0.2 * s, t.z + up, tall,
+                                          flames.picture(g.bank_images if bank else g.flame_images, self.time, i),
+                                          width=tall * 1.25 if bank else None, fullbright=True))
         wide = cam.field(MAX_DIST + 12, g.renderer.h / g.renderer.w, margin=12.0)
         for puppet in self._dragons():
             d = puppet.d
@@ -410,6 +422,17 @@ def firework(particles, rng, x: float, y: float, z: float) -> None:
     col = rng.choice([(255, 90, 70), (255, 210, 90), (120, 200, 255), (180, 255, 140), (255, 140, 230)])
     pale = tuple((c + 255) // 2 for c in col)
     particles.emit(x, y, z, 110, col, color_end=pale, speed=8.0, life=1.6, spread=0.2, gravity=3.0, size=0.2, drag=1.2)
+
+
+@lru_cache(maxsize=1)
+def _dusk() -> pygame.Surface:
+    """A soft patch of darkness."""
+    s = pygame.Surface((64, 32), pygame.SRCALPHA)
+    for x in range(64):
+        for y in range(32):
+            u, v = abs(x - 31.5) / 32, abs(y - 15.5) / 16
+            s.set_at((x, y), (14, 7, 6, int(225 * smooth(3.0 - 3.0 * u) * smooth(1.9 - 1.9 * v))))
+    return s
 
 
 # ----------------------------------------------------------------------- shots
@@ -558,6 +581,9 @@ class Cutscene(Scene):
 
     def _draw_title(self, surf, alpha: float) -> None:
         W, H = surf.get_size()
+        shadow = pygame.transform.smoothscale(_dusk(), (int(W * 1.04), int(H * 0.36)))        # whatever is behind it, it can be read
+        shadow.set_alpha(int(255 * alpha))
+        surf.blit(shadow, shadow.get_rect(center=(W // 2, int(H * 0.405))))
         for line, size, y, colour in ((self.shot.title[0], 92, 0.36, GOLD), (self.shot.title[1], 32, 0.47, CREAM)):
             f = font(size, bold=size > 50)
             for c, off in (((20, 10, 4), 4), (colour, 0)):

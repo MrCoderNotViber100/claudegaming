@@ -79,6 +79,8 @@ class Orphan(ByTheFire):
         if self.asked is None:
             return
         before, self.asked = self.asked, self.asked + dt
+        if self.asked < 1.3 and self.game.still > self.asked - dt:                    # one looks at what one knocks on
+            self.game.look_at(self.x, self.y, self.z + 0.3, dt)
         for t in self.ANSWER:
             if before < t <= self.asked:
                 self.knock()

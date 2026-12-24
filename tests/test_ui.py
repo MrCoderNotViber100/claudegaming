@@ -302,12 +302,12 @@ def test_messages_take_turns():
     news = Toasts()
     for i in range(5):
         news.add(f"news {i}", CREAM, 2.0)
-    assert [t[0] for t in news.shown] == ["news 0", "news 1", "news 2"]
+    assert [t[0] for t in news.shown] == ["news 0", "news 1"]
     news.update(1.0)
     news.add("news 1", CREAM, 2.0)                               # said twice, shown once
     assert [t[0] for t in news.shown].count("news 1") == 1 and len(news) == 5
     news.update(1.5)
-    assert [t[0] for t in news.shown] == ["news 1", "news 3", "news 4"]
+    assert [t[0] for t in news.shown] == ["news 1", "news 2"]
     assert news.shown[-1][1] == 2.0                              # its time begins when it is seen
     news.add("Duck!", ALARM, 2.0)                                # what cannot wait does not
     assert news.shown[0][0] == "Duck!"

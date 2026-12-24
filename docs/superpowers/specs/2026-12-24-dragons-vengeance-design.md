@@ -43,7 +43,7 @@ About 15 to 25 minutes. Every chapter plays differently from the others and from
 - **People**: six on roofs, marked on the compass with the way up, crates and all. Each is a problem of its own
   (`rescues.py`): Greta will not walk through fire, so the flames on her roof have to be out first; Finn wants his
   lute, which slid down to the next roof; Brother Anselm rings the bell until the farms have heard, and so has she;
-  Old Tomas has to be carried all the way to the chapel, and talks; the bakery roof gives way half a minute after somebody comes near Nell, and if it
+  Old Tomas has to be carried all the way to the chapel, and talks; the bakery roof gives way half a minute after somebody has come for Nell (running past does not count), and if it
   falls she is inside, under the beams; Rosalind jumps once the hay cart has been pushed below her, and
   burning hay lies in its way.
 - **Her runs**: every ten seconds or so she roars and a glowing stripe across the roofs shows where the fire will
@@ -89,7 +89,8 @@ The crater, with Vyrmathax' skeleton in it. The ballistae are burnt.
   charges twice in a row. Once hurt she also burns a stripe or two across the crater before she lands, as she did in
   the town.
 - Once, when she is hurt, the egg knocks down the road and she stops to listen. Wait and she fights with half a heart
-  from then on; strike and she will not stop again. Both endings remember which it was.
+  from then on; strike and she will not stop again. Both endings remember which it was. While she listens there is a
+  pale light on her, everything but words leaves the screen, and the hero's eyes go to her as soon as the mouse rests.
 - At 0 she cannot rise. There is no question on the screen: walk back for the egg and set it down before her, or raise
   the sword and let it fall. Both take two deliberate acts and can be broken off after the first.
 

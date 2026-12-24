@@ -194,3 +194,20 @@ def test_the_lunging_head_stops_short_of_the_player():
             x, y, z = a.head_world(d)
             assert math.dist((x, y), (p.x, p.y)) > 1.2
     assert bites
+
+
+@pytest.mark.parametrize("dist", [6.0, 14.0])
+def test_its_belly_is_lighter_from_wherever_one_stands(dist):
+    """The plates down its front are there from close by, too."""
+    from dragonspire.dragon_art import VYRMATHAX
+    r = make_renderer(flat_world(), 480, 270)
+    d = Dragon(40.0, 40.0, 0.0, arena=ARENA)
+    d.state, d.yaw = "ground", 0.0
+    a = DragonAnimator()
+    for _ in range(40):
+        a.update(DT, d, None)
+    picture = paint_dragon(a, d, r, Camera(40.0 + dist, 40.0, 1.7, math.pi, 0.0)).packed
+    tone = tuple(round(t + (1.0 - t) * 0.3, 3) for t in r.light.tone)
+    red, green, blue = VYRMATHAX.toned(tone).ball["body"][3]
+    plates = (picture & 0xFFFFFF) == (red << 16 | green << 8 | blue)
+    assert plates.sum() > 0.004 * (picture >= 0xFF000000).sum()

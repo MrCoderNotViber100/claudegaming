@@ -129,6 +129,7 @@ class Vengeance:
                   speed=3.4 if gait == "flee" else 1.5)
         npc.phase = g.rng.random()
         npc.style_key = style
+        npc.solemn = self.chapter is None or self.chapter.solemn
         npc.update(0.0, g.world, g.player, g.rng)
         g.npcs.append(npc)
         g.npc_art.prepare([npc])

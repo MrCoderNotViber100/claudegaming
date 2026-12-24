@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .theme import ALARM, CREAM
 
-SHOWN, WAITING = 3, 9
+SHOWN, WAITING = 2, 9
 
 
 class Toasts(list):

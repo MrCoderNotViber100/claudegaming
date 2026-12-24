@@ -11,7 +11,9 @@ from dragonspire.game import Game
 from dragonspire.light import DAY, GLOAM, NIGHT, SUNRISE
 from dragonspire.materials import M
 from dragonspire.npc import NPC
+from dragonspire.player import InputState
 from dragonspire.quests import objective
+from dragonspire.renderer import Camera
 from dragonspire.ui import screens
 from dragonspire.ui.dialogue_box import DialogueScene
 
@@ -318,7 +320,7 @@ def test_a_roof_that_caught_is_a_ruin_in_the_morning(game):
 
     def charred(f):
         x, y = int(f.x), int(f.y)
-        return any(int(game.world.top[x + i, y + j]) == int(M.CHARRED) for i in (-1, 0, 1) for j in (-1, 0, 1))
+        return any(int(game.world.top[x + i, y + j]) in (int(M.CHARRED), int(M.EMBERS)) for i in (-1, 0, 1) for j in (-1, 0, 1))
     assert all(charred(f) for f in caught) and not any(charred(f) for f in spared)
 
 
@@ -1129,3 +1131,137 @@ def test_when_the_egg_knocks_in_the_middle_of_the_fight(game):
             frames(game, 1)
         assert d.mind.plan != "listen" and d.hp > 100
         assert game.state.flag(flag) and not game.state.flag({"waited": "struck", "struck": "waited"}[flag])
+
+
+# ------------------------------------------------------------------ the moment in which she listens
+def _she_listens(g):
+    t = begin(g, 5)
+    lay_the_egg_down(g)
+    put(g, 170.5, 38.0)
+    d = g.dragon
+    d.hp, d.mind.falls = 190.0, 3
+    for _ in range(int(60 / DT)):
+        frames(g, 1)
+        if d.mind.plan == "listen":
+            return t, d
+    raise AssertionError("she never listened")
+
+
+def _off(g):
+    p, d = g.player, g.dragon
+    return abs((math.atan2(d.y - p.y, d.x - p.x) - p.yaw + math.pi) % math.tau - math.pi)
+
+
+def test_one_turns_to_her_when_she_listens(game):
+    """Gently, and not if one has something else to look at."""
+    _, d = _she_listens(game)
+    game.player.yaw = math.atan2(d.y - game.player.y, d.x - game.player.x) + 1.4
+    frames(game, 1)
+    assert _off(game) > 1.0                                              # not with a jerk
+    frames(game, int(2.0 / DT))
+    assert _off(game) < 0.3
+    _, d = _she_listens(game)
+    game.player.yaw = math.atan2(d.y - game.player.y, d.x - game.player.x) + 1.4
+    for i in range(int(3.0 / DT)):
+        game.step(DT, InputState(look_dx=0.01 if i == int(0.15 / DT) else 0.0))
+    assert _off(game) > 1.0
+
+
+def test_there_is_light_on_her_while_she_listens(game):
+    from dragonspire.renderer import Glow
+    t, d = _she_listens(game)
+
+    def glow():
+        return [g for g in t.chapter.decals() if isinstance(g, Glow) and math.hypot(g.x - d.x, g.y - d.y) < 1.0]
+    frames(game, int(1.5 / DT))
+    assert glow() and d.shine > 0.8
+    d.take_damage(50, "sword", "body")
+    frames(game, int(2.5 / DT))
+    assert not glow() and d.shine < 0.2
+
+
+def test_a_dragon_in_the_light_is_lighter(game):
+    import numpy as np
+    from dragonspire.dragon_art import paint_dragon
+    _, d = _she_listens(game)
+    cam = Camera(d.x + 9.0, d.y, d.z + 2.0, math.pi, 0.0)
+
+    def light(shine):
+        d.shine = shine
+        px = paint_dragon(game.dragon_anim, d, game.renderer, cam).packed
+        px = px[px >= 0xFF000000]
+        return float(np.mean((px >> 16 & 255) + (px >> 8 & 255) + (px & 255)))
+    assert light(1.0) > 1.3 * light(0.0)
+
+
+def test_nothing_is_in_the_way_while_she_listens(game):
+    """No bars, no map; only what is said."""
+    t, _ = _she_listens(game)
+
+    def health_shown():
+        game.draw()
+        r, g, b = game.screen.get_at((150, 720 - 46))[:3]
+        return r > 150 and g < 90 and b < 90
+    assert health_shown()
+    frames(game, int(1.5 / DT))
+    assert not health_shown() and t.chapter.thought() is not None
+    frames(game, int(8.0 / DT))
+    assert health_shown()
+
+
+# ------------------------------------------------------------------ manners
+def _waves(g, npc):
+    """Does somebody wave when one comes by?"""
+    put(g, npc.x + 3.0 * math.cos(npc.facing), npc.y + 3.0 * math.sin(npc.facing))
+    npc.greet_cooldown = 0.0
+    seen = set()
+    for _ in range(int(2.0 / DT)):
+        g.step(DT, InputState())
+        seen.add(npc.action)
+    return "wave" in seen
+
+
+def test_nobody_waves_in_the_hour_of_mourning(game):
+    begin(game, 3)
+    assert not _waves(game, game.npc("rosalind")) and not _waves(game, game.npc("tomas"))
+    game.state.set_flag("vengeance")
+    game.tale.go(7)
+    assert not _waves(game, game.npc("tomas"))
+
+
+def test_they_wave_again_after_the_other_ending(game):
+    begin(game, 3)
+    game.state.set_flag("mercy")
+    game.tale.go(7)
+    assert _waves(game, game.npc("tomas"))
+
+
+def test_one_looks_at_the_egg_one_knocks_on(game):
+    begin(game, 3)
+    game.state.set_flag("vengeance")
+    game.tale.go(7)
+    egg = game.tale.chapter.egg
+    put(game, egg.x + 1.6, egg.y + 0.4, egg.z)
+    p = game.player
+    p.yaw, p.pitch = math.atan2(egg.y - p.y, egg.x - p.x) + 0.4, 0.1
+    game.step(DT, InputState(look_dx=0.01))
+    egg.touch(game.tale.chapter)
+    for _ in range(int(1.4 / DT)):
+        game.step(DT, InputState())
+    x, y, _ = game.renderer.project(p.camera(), egg.x, egg.y, egg.z + 0.3)
+    assert 0.2 * game.renderer.w < x < 0.8 * game.renderer.w and 0.2 * game.renderer.h < y < 0.85 * game.renderer.h
+
+
+@pytest.mark.parametrize("struck", [True, False])
+def test_what_one_reads_while_she_listens_goes_when_she_stops(game, struck):
+    t, d = _she_listens(game)
+    frames(game, int(1.0 / DT))
+    assert "stopped" in t.chapter.thought()[0]
+    if struck:
+        d.take_damage(50, "sword", "body")
+    for _ in range(int(9.0 / DT)):
+        frames(game, 1)
+        if not d.listening:
+            break
+    frames(game, 2)
+    assert not d.listening and (t.chapter.thought() is None or "stopped" not in t.chapter.thought()[0])

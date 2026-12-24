@@ -6,7 +6,9 @@ import pytest
 
 from dragonspire import cutscenes, vengeance_scenes
 from dragonspire.cutscene import Cutscene
+from dragonspire.dragon_art import VYRMATHAX
 from dragonspire.game import Game
+from dragonspire.lair import ARENA_FLOOR
 from dragonspire.npc_anim import ACTIONS
 from dragonspire.player import InputState
 from dragonspire.ui import screens
@@ -398,10 +400,10 @@ def test_she_looks_down_at_the_straw_before_she_roars(shared):
 
 def test_the_egg_cracks_before_it_opens(shared):
     pictures = []
-    for t in (0.3, 1.2, 2.2):
+    for t in (0.3, 2.4, 3.0):
         pictures.append(_at(shared, "mercy", 2, t).stage.things["egg"].image)
     assert len({id(p) for p in pictures}) == 3
-    st = _at(shared, "mercy", 2, 3.4).stage
+    st = _at(shared, "mercy", 2, 4.6).stage
     assert "egg" not in st.things and "shell" in st.things and st.others
 
 
@@ -428,7 +430,7 @@ def test_nothing_hides_her_eyes_when_the_sword_is_raised(shared):
 
 
 def test_the_egg_knocks_where_it_is(shared):
-    sc = _at(shared, "ash_and_feathers", 5, 5.55)
+    sc = _at(shared, "ash_and_feathers", 6, 5.55)
     st = sc.stage
     st.particles.clear()
     sc.update(DT * 2)
@@ -452,3 +454,128 @@ def test_the_endings_remember_how_she_was_met(shared, name):
     assert len({tuple(c) for c in told.values()}) == 3
     for flag in ("waited", "struck"):
         assert sum(a != b for a, b in zip(told[flag], told[None])) <= 2
+
+
+# ------------------------------------------------------------------ what the pictures show
+def _on_screen(game, sc, x, y, z):
+    """Where a point is in the picture between the black bars, 0..1 across and down; None if it is not there."""
+    r = game.renderer
+    p = r.project(sc.camera(), x, y, z)
+    if p is None or not 0 <= p[0] < r.w or not 0.115 * r.h <= p[1] < 0.885 * r.h:
+        return None
+    return p[0] / r.w, p[1] / r.h
+
+
+def test_the_straw_dragon_burns(shared):
+    """It says so in the caption."""
+    def flames(t, shot=0):                                      # how high they reach
+        st = _at(shared, "one_star", shot, t).stage
+        s = st.things["straw"]
+        return [0.0] + [up + size for _, up, size, _ in s.flames]
+    early, late = flames(0.6), flames(6.2)
+    assert len(late) >= len(early) + 3 and max(late) > max(early) + 1.0
+    assert max(flames(1.0, shot=3)) >= max(late) - 0.1                 # and goes on burning
+
+
+def test_the_star_shines(shared):
+    """A light, not a disc: bright in the middle, and thinner and thinner outwards."""
+    star = _at(shared, "one_star", 3, 1.0).stage.things["star"]
+    thick = star.image.packed >> 24
+    w, h = thick.shape
+    assert star.blend == "soft" and thick[w // 2, h // 2] > 200
+    assert len(set(thick[w // 2:, h // 2].tolist())) > 8 and thick[0, 0] == 0
+
+
+def test_one_sees_who_is_speaking(shared):
+    for t in (0.9, 2.0, 3.5, 4.8):
+        sc = _at(shared, "one_star", 3, t)
+        pip, star = sc.stage.who["pip"], sc.stage.things["star"]
+        assert _on_screen(shared, sc, pip.x, pip.y, 1.2) and _on_screen(shared, sc, pip.x, pip.y, 0.75), t
+        assert _on_screen(shared, sc, star.x, star.y, star.z), t
+
+
+def test_a_title_can_be_read_over_a_fire(shared):
+    import numpy as np
+    sc = _at(shared, "one_star", 6, 4.0)
+    surf = pygame.Surface((1280, 720))
+    surf.fill((255, 190, 80))
+    sc.draw(surf)
+    px = pygame.surfarray.array3d(surf).astype(int).sum(2) / 3
+    for y in (0.36, 0.47):                                      # each of the two lines
+        band = px[400:880, int(720 * y) - 12:int(720 * y) + 12]
+        assert np.percentile(band, 25) < 80, y
+    assert px[640, 560] > 150                                   # and the rest is not hidden
+
+
+def test_the_wardens_are_named(shared):
+    told = " ".join(s.caption for s in SCENES["ash_and_feathers"](shared, lambda: None).shots)
+    assert "One of the wardens" in told and "One of them" not in told
+
+
+def test_he_went_from_roof_to_roof(shared):
+    """Over the town, then: not sitting in his nest."""
+    sc = SCENES["ash_and_feathers"](shared, lambda: None)
+    i = next(i for i, s in enumerate(sc.shots) if "roof to roof" in s.caption)
+    seconds = sc.shots[i].seconds
+    places = []
+    for k in (0.3, 0.5, 0.7):
+        sc = _at(shared, "ash_and_feathers", i, seconds * k)
+        d = sc.stage.dragon.d
+        assert d.hide is VYRMATHAX and d.x < 93 and d.z > shared.world.height_at(d.x, d.y) + 1.0
+        assert _on_screen(shared, sc, d.x, d.y, d.z + 1.5), k
+        places.append((d.x, d.y))
+    assert math.dist(places[0], places[-1]) > 6.0
+
+
+def test_a_hatchling_fits_into_its_egg(shared):
+    from dragonspire.dragon_anim import KEYS
+    egg = _at(shared, "mercy", 1, 5.5).stage.things["egg"]
+    sc = SCENES["mercy"](shared, lambda: None)
+    small = _at(shared, "mercy", 2, sc.shots[2].seconds - 0.2).stage.others[0]
+    spine = KEYS["stand"]["spine"][:, :3]
+    long = sum(math.dist(a, b) for a, b in zip(spine, spine[1:])) * small.d.size
+    assert long < 1.35 * egg.size                               # rolled up, tail and all
+
+
+def test_her_breath_opens_the_egg(shared):
+    """It says so in the margin: an egg will not open without a dragon's breath on it."""
+    sc = _at(shared, "mercy", 2, 0.05)
+    whole, warm = sc.stage.things["egg"].image, 0
+    while sc.stage.things["egg"].image is whole:
+        sc.update(DT)
+        st = sc.stage
+        hx, hy, _ = st.head
+        x, y = st.spot
+        p = st.particles.pos
+        if len(p):
+            between = (p[:, 0] > x) & (p[:, 0] < hx) & (abs(p[:, 1] - y) < 0.8) & (p[:, 2] < ARENA_FLOOR + 1.6)
+            warm = max(warm, int(between.sum()))
+    assert sc.t > 1.0 and warm > 12
+
+
+def test_she_lies_flat_at_the_end(shared):
+    """Dead, and not about to get up: no higher than her own body is thick, and her legs beside her."""
+    from dragonspire.dragon_anim import KEYS
+    st = _at(shared, "sword_falls", 1, 3.0).stage
+    pose = st.dragon.anim.pose
+    spine, legs = pose["spine"], pose["legs"]
+    assert (spine[:, 2] < spine[:, 3] + 0.12).all()
+    assert (abs(legs[:, 3, 1] - legs[:, 0, 1]) > 1.2).all() and (legs[:, 3, 2] < 0.4).all()
+    assert pose["face"][1] < 0.1 and (KEYS["stand"]["face"][2:] == 0).all()
+
+
+def test_a_face_in_the_dark_is_not_blue(shared):
+    """Lord Aldric, a pace away from the camera, by night."""
+    import numpy as np
+    sc = _at(shared, "one_star", 2, 2.5)
+    shared.push_scene(sc)
+    shared.npc_art.next_frame, shared.npc_art.budget = (lambda: None), None
+    try:
+        view = shared.render_view(sc.camera())
+    finally:
+        del shared.npc_art.next_frame
+        shared.pop_scene(sc)
+    a, r = sc.stage.who["aldric"], shared.renderer
+    x, y, _ = r.project(sc.camera(), a.x, a.y, a.z + 1.62)
+    red, _, blue = np.asarray(view)[int(x) - 2:int(x) + 3, int(y) - 1:int(y) + 2].reshape(-1, 3).mean(0)
+    assert red >= blue, (red, blue)

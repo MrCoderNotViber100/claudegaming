@@ -237,6 +237,7 @@ def ruin(town, g: Grounds, days: int = 0, bakery: bool = False) -> None:
     """
     w = town.world
     first = not g.scars
+    burnt = M.EMBERS if days == 0 else M.CHARRED
     for i, f in g.roofs():
         mended = days > 0 and i % 2 == 0
         fx, fy = int(f.x), int(f.y)
@@ -250,9 +251,9 @@ def ruin(town, g: Grounds, days: int = 0, bakery: bool = False) -> None:
                 height, top, face = g.scars[x, y]
                 rough = (x * 7 + y * 13 + i) % 5
                 edge = min(float(w.heights[x + a, y + b]) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))) < f.z - 2.0
-                w.top[x, y] = M.PLANKS if mended and d < 2.1 else M.CHARRED if d < 1.5 + 0.22 * rough else top
+                w.top[x, y] = M.PLANKS if mended and d < 2.1 else burnt if d < 1.5 + 0.22 * rough else top
                 w.heights[x, y] = height
-                w.face[x, y] = M.CHARRED if edge and d < (1.5 if mended else 2.4) else face      # soot, all the way down
+                w.face[x, y] = burnt if edge and d < (1.5 if mended else 2.4) else face      # soot, all the way down
                 if d < 1.6 and rough < 4 and not mended:                        # beams have come down, but no room lies open
                     least = float(w.ceil[x, y]) + 0.4 if w.hollow[x, y] else 0.0
                     w.heights[x, y] = max(least, height - 0.5 - 0.22 * rough)

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 from .cutscene import Cutscene, Puppet, Shot, look, mix, smooth
 from .cutscenes import NORTH, SOUTH, WEST, glide
 from .dragon_art import CINDRATH, HATCHLING, VYRMATHAX
@@ -36,13 +38,16 @@ def _egg(st, x: float, y: float, z: float, size: float = 0.62):
     return st.thing("egg", st.game.prop_images["dragon_egg"][0], x, y, z, size)
 
 
-def _star_image() -> SpriteImage:
-    import pygame
-    s = pygame.Surface((48, 48), pygame.SRCALPHA)
-    for r in range(20, 0, -1):
-        k = (1 - r / 20) ** 1.6
-        pygame.draw.circle(s, (255, int(150 + 100 * k), int(90 + 150 * k), int(255 * min(1.0, 0.12 + k))), (24, 24), r)
-    return SpriteImage.from_surface(s)
+def _star_image(n: int = 96) -> SpriteImage:
+    """A light in the sky: a white core, a red halo and four rays."""
+    c = (np.arange(n) - (n - 1) / 2) / (n / 2)
+    x, y = np.meshgrid(c, c, indexing="ij")
+    r = np.hypot(x, y)
+    core, halo = np.clip(1.5 - r / 0.11, 0, 1), np.clip(1 - r, 0, 1) ** 3.2
+    rays = sum(np.clip(1 - np.abs(a) / 0.022, 0, 1) * np.clip(1 - np.abs(b), 0, 1) ** 1.7 for a, b in ((x, y), (y, x)))
+    hot = np.clip(core + 0.8 * rays + 0.5 * halo, 0, 1)[..., None]
+    rgb = np.array((255, 112, 48)) * (1 - hot) + np.array((255, 248, 224)) * hot
+    return SpriteImage.soft(rgb, np.clip(255 * (core + 0.75 * halo + 0.9 * rays), 0, 255))
 
 
 # ==================================================================== I. one star too many
@@ -73,6 +78,21 @@ def _feast(st) -> None:
         st.who[nid].facing = st.who[nid].want
 
 
+# where it catches, one place after the other: seconds, metres to the side and up, size
+CATCHES = ((1.0, 0.2, 0.9, 1.3), (1.8, -0.4, 1.5, 1.4), (2.6, 0.7, 1.4, 1.2), (3.4, -0.5, 2.3, 1.5), (4.2, 1.3, 1.1, 1.0), (4.8, -0.9, 3.0, 1.3),
+           (5.4, 1.6, 3.1, 1.1), (5.9, -1.7, 3.2, 1.0))
+
+
+def _it_catches(st, t, dt) -> None:
+    """They burn him again, in straw."""
+    _sparks(st, t, dt)
+    straw = st.things["straw"]
+    while len(straw.flames) < len(CATCHES) and t >= CATCHES[len(straw.flames)][0]:
+        _, across, up, size = CATCHES[len(straw.flames)]
+        straw.flames.append((across, up, size, st.time))
+        st.noise("fireball", 0.12)
+
+
 def _sparks(st, t, dt) -> None:
     x, y = PYRE
     if st.rng.random() < dt * 34:
@@ -89,7 +109,7 @@ def _song(st) -> None:
 
 
 def _apart(st) -> None:
-    st.glows = [Glow(*PYRE, 0.8, 7.0)]
+    st.glows = [Glow(*PYRE, 0.8, 7.0), Glow(63.6, 61.0, 2.0, 3.4, (0.5, 0.3, 0.14))]      # the lamp at the corner
     a = st.who["aldric"]
     a.facing = NORTH + 0.4
     a.do("idle", NORTH + 0.4)
@@ -98,24 +118,24 @@ def _apart(st) -> None:
     st.hero = hero
 
 
-STAR_FROM, STAR_TO = (77.0, 49.0, 17.5), (69.5, 61.5, 11.0)
+STAR_FROM, STAR_TO = (77.0, 49.0, 17.5), (70.2, 60.4, 10.6)
 
 
 def _too_bright(st) -> None:
     del st.things["kite"]
     pip, finn = st.who["pip"], st.who["finn"]
-    pip.x, pip.y, pip.facing = 59.75, 76.95, -0.1
-    pip.do("point", -0.1)                                    # his arm to the right, where one can see it
+    pip.x, pip.y, pip.facing = 60.8, 75.7, 0.25
+    pip.do("point", 0.25)                                    # his arm to the right, where one can see it
     finn.x, finn.y = 56.6, 74.0
     st.hero.hidden = True
-    st.thing("star", _star_image(), *STAR_FROM, 1.3, bright=True)
+    st.thing("star", _star_image(), *STAR_FROM, 1.3, bright=True).blend = "soft"
 
 
 def _nearer(st, t, dt) -> None:
     k = min(1.0, t / 5.0) ** 1.7
     s = st.things["star"]
     s.x, s.y, s.z = mix(STAR_FROM, STAR_TO, k)
-    s.size = 1.5 + 4.2 * k + (0.14 + 0.2 * k) * math.sin(t * 23.0)
+    s.size = 4.0 + 10.0 * k + (0.4 + 0.8 * k) * math.sin(t * 23.0)
 
 
 ROOFS = ((99.4, 72.6), (92.0, 70.0), (76.6, 70.4), (77.0, 66.4), (77.6, 77.4), (69.6, 81.0), (58.0, 81.0), (51.4, 67.6), (51.0, 74.5))
@@ -163,7 +183,7 @@ def _she_lands(st) -> None:
     st.dragon.anim.flight = 0.0
     hx, hy, _ = st.dragon.anim.head_world(d)
     st.fires = [f for f in st.fires if math.hypot(f.x - x, f.y - y) > 2.0]     # that was that fire
-    st.thing("straw", st.game.prop_images["straw_dragon"][1], hx - 0.35, hy + 0.2, 0.0, 1.15, bright=True)
+    st.thing("straw", st.game.prop_images["straw_dragon"][1], hx - 0.35, hy + 0.2, 0.0, 1.15, bright=True).flames = [(1.0, 0.25, 0.55, -1.0), (1.45, 0.12, 0.4, -1.0)]
     st.glows = [Glow(hx, hy, 0.4, 5.0, EMBERS)]
     st.shake = 1.0
     st.sound("stomp", x, y, 1.5)
@@ -205,7 +225,9 @@ def one_star(game, on_done) -> Cutscene:
     def over_the_shoulder(st, u, t):
         s = st.things["star"]
         eye = mix((58.6, 78.7, 0.8), (58.75, 78.55, 0.86), u)
-        return look(eye, mix((66.0, 70.6, 2.2), (s.x, s.y, s.z), 0.25 + 0.4 * smooth((t - 0.4) / 2.6)))
+        c = look(eye, mix((66.0, 70.6, 2.2), (s.x, s.y, s.z), 0.2 + 0.2 * smooth((t - 0.4) / 2.6)))
+        c.plane *= 1.15
+        return c
 
     def follow(st, u, t):
         """From the north side of the square: over the straw one, and along the roofs that she burns."""
@@ -226,7 +248,7 @@ def one_star(game, on_done) -> Cutscene:
 
     shots = [
         Shot(6.6, glide((64.9, 86.4, 6.4), (64.3, 80.6, 2.3), (x, y, 1.4), (x, y - 1.0, 1.9)), lambda st: (x, y, 1.6),
-             start=_feast, tick=_sparks, light=NIGHT, fade_in=1.6, grade=(FIRELIT, FIRELIT),
+             start=_feast, tick=_it_catches, light=NIGHT, fade_in=1.6, grade=(FIRELIT, FIRELIT),
              caption="A year to the day after the fall of the Ash-Wing, Eldmoor burned him again, in straw.",
              cues=[(0.2, _voice("lute", 0.6)), (1.6, _voice("cheer", 0.6)), (4.6, _voice("lute", 0.5))]),
         Shot(5.0, glide((62.6, 78.7, 1.3), (62.2, 78.6, 1.3), (59.6, 77.7, 1.12)), lambda st: (59.6, 77.7, 1.2), start=_song, tick=_sparks,
@@ -344,6 +366,33 @@ def _the_empty_nest(st) -> None:
     st.others = [small]
 
 
+def _snow(st, t, dt, around, wide: float = 9.0) -> None:
+    """Four winters ago: it came down in flakes."""
+    x, y, z = around
+    n, high = (260, lambda: st.rng.uniform(0.0, 7.0)) if t <= dt else (int(dt * 60 + st.rng.random()), lambda: 7.0)
+    for _ in range(n):
+        st.particles.emit(x + st.rng.uniform(-wide, wide), y + st.rng.uniform(-wide, wide), z + high(), 1, (236, 236, 240), speed=0.5, life=6.5,
+                          spread=0.1, up=-1.15, size=0.03)
+
+
+def _snow_up_there(st, t, dt) -> None:
+    _snow(st, t, dt, (NEST[0] + 0.5, NEST[1] + 9.0, ARENA_FLOOR))
+
+
+def _roof_to_roof(st) -> None:
+    """Low over Eldmoor.  They thought that he had come to burn it."""
+    st.strike()
+    st.dragon = Puppet(st, 90, 60, 20, hide=VYRMATHAX, size=1.0)
+    st.dragon.fly([(92, 66, 19), (80, 62, 15.0), (69, 60.0, 12.6), (58, 60.5, 12.4), (47, 62, 14.5), (36, 58, 19)], 6.4)
+    for style, x, y, way in (("woman", 63.0, 75.4, "cower"), ("kid_blue", 62.3, 75.8, "cower"), ("farmer", 66.2, 74.8, "gaze"), ("greta", 60.0, 70.0, "cower"),
+                             ("guard2", 67.8, 68.2, "gaze"), ("townsman", 65.6, 66.4, "cower")):
+        st.who[style] = st.actor(style, x, y, NORTH, way)
+
+
+def _snow_down_here(st, t, dt) -> None:
+    _snow(st, t, dt, (64.0, 72.0, 0.0), 8.0)
+
+
 def _cry(st) -> None:
     st.dragon.act("intro")
     st.dragon.d.timer = 0.35
@@ -389,6 +438,13 @@ def ash_and_feathers(game, on_done) -> Cutscene:
         d = st.dragon.d
         return look((kx - 3.6, ky + 3.2, kz + 1.7), mix((kx, ky, kz + 1.4), (d.x, d.y, d.z), smooth((t - 0.2) / 0.9)))
 
+    def over_the_square(st, u, t):
+        """From between the people who hide from him."""
+        d = st.dragon.d
+        c = look((64.2, 79.6, 1.1), mix((65.0, 66.0, 5.4), (d.x, d.y, d.z - 1.6), 0.5))
+        c.plane *= 1.2
+        return c
+
     shots = [
         Shot(4.6, rising, lambda st: (kx, ky, kz + 1.2), start=_roof_of_the_keep, tick=_town_below, light=NIGHT, grade=(FIRELIT, FIRELIT), fade_in=0.4,
              caption="Pip:  \"You can see EVERYTHING from up here! You can see all of it on f-\"",
@@ -400,11 +456,15 @@ def ash_and_feathers(game, on_done) -> Cutscene:
              lambda st: (hx + 1.6, hy, hz + 1.0), start=_by_the_hearth, light=GLOAM, fade_in=1.0,
              caption="Aldric:  \"Fair is fair, she'll be thinking. I took one of theirs first.\"", cues=[(0.0, _music("lament"))]),
         Shot(6.4, glide((nx + 1.6, ny + 15.8, f + 2.3), (nx + 2.6, ny + 13.6, f + 1.8), (nx + 0.6, ny + 7.0, f + 1.1), (nx + 3.0, ny + 6.0, f + 1.0)),
-             lambda st: (nx - 1.0, ny + 8.0, f + 1.0), start=_the_theft, light=DAY, grade=(OLD, OLD), fade_in=0.8,
-             caption="Four winters ago the harvest failed, and an egg was worth four hundred crowns. One of them saw a small grey one in the rocks. He wrote it down."),
-        Shot(6.4, glide((nx - 1.4, ny + 16.4, f + 1.5), (nx - 0.8, ny + 14.6, f + 1.6), (nx + 0.6, ny + 2.0, f + 3.5)), lambda st: (nx, ny + 2, f + 2.6),
-             start=_the_empty_nest, grade=(OLD, OLD), fade_out=0.9,
-             caption="He was not hunting, that winter. He went from roof to roof, looking.", cues=[(1.3, _cry)]),
+             lambda st: (nx - 1.0, ny + 8.0, f + 1.0), start=_the_theft, tick=_snow_up_there, light=DAY, grade=(OLD, OLD), fade_in=0.8,
+             caption="Four winters ago the harvest failed, and an egg was worth four hundred crowns. One of the wardens saw a small grey dragon in the rocks. He wrote it down."),
+        Shot(4.8, glide((nx - 1.4, ny + 16.4, f + 1.5), (nx - 0.8, ny + 14.6, f + 1.6), (nx + 0.6, ny + 2.0, f + 3.5)), lambda st: (nx, ny + 2, f + 2.6),
+             start=_the_empty_nest, tick=_snow_up_there, grade=(OLD, OLD),
+             caption="When he came home, there was a warm place in the straw, and nothing in it.", cues=[(1.3, _cry)]),
+        Shot(6.2, over_the_square, lambda st: (st.dragon.d.x, st.dragon.d.y, st.dragon.d.z + 1.0), start=_roof_to_roof, tick=_snow_down_here,
+             grade=(OLD, OLD), fade_out=0.9, caption="He was not hunting, that winter. He went from roof to roof, looking.",
+             cues=[(0.5, lambda st: st.sound("wing", st.dragon.d.x, st.dragon.d.y, 1.2)), (2.2, lambda st: st.noise("roar", 0.45)),
+                   (3.4, lambda st: st.sound("wing", st.dragon.d.x, st.dragon.d.y, 1.2))]),
         Shot(7.6, glide((hx + 2.6, hy - 3.2, hz + 1.5), (hx + 2.5, hy - 1.9, hz + 1.35), (hx + 2.45, hy + 0.2, hz + 1.15)), lambda st: (hx + 2.4, hy, hz + 1.1),
              start=_handed_over, light=GLOAM, fade_in=0.9, fade_out=1.0, caption="Aldric:  \"It's still warm. Please. Take it home.\"",
              cues=[(1.6, _knock), (3.8, _taken), (5.6, _knock)]),
@@ -463,15 +523,29 @@ def _shaking(st, t, dt) -> None:
         st.things["egg"].x = st.spot[0] + 0.05 * math.sin(t * 60.0) * (st.jolt > 0)
 
 
+def _she_breathes(st, t, dt) -> None:
+    """What it was waiting for: a dragon's breath, warm, and no fire in it."""
+    _shaking(st, t, dt)
+    x, y = st.spot
+    if 0.3 < t < 1.9:
+        hx, hy, hz = st.head
+        aim = x - hx, y - hy, ARENA_FLOOR + 0.45 - hz
+        st.particles.emit(hx - 0.95, hy, hz - 0.1, 1 + int(dt * 60), (255, 206, 150), color_end=(196, 92, 56), speed=1.5, life=0.75, spread=0.07, up=0.05,
+                          size=0.028, direction=aim, cone=0.16)
+    if t < 2.0:
+        k = smooth((t - 0.5) / 1.5)
+        st.glows = [Glow(x, y, ARENA_FLOOR + 0.5, 1.2 + 1.6 * k, (0.8 * k, 0.45 * k, 0.14 * k))]
+
+
 def _hatch(st) -> None:
     st.things.clear()
     x, y = st.spot
-    small = Puppet(st, x + 0.1, y + 0.12, ARENA_FLOOR, EAST, "ground", HATCHLING, 0.10)
+    small = Puppet(st, x + 0.1, y + 0.12, ARENA_FLOOR, EAST, "ground", HATCHLING, 0.065)
     st.others = [small]
     opened = st.game.prop_images["open_egg"]
     st.thing("shell", opened[0], x - 0.3, y - 0.25, ARENA_FLOOR, 0.34)
-    cap = st.thing("cap", opened[1], x, y, ARENA_FLOOR, 0.17)
-    cap.held = lambda: tuple(v + dv for v, dv in zip(small.anim.head_world(small.d), (-0.03, 0.1, 0.0)))      # on its head, like a hat
+    cap = st.thing("cap", opened[1], x, y, ARENA_FLOOR, 0.13)
+    cap.held = lambda: tuple(v + dv for v, dv in zip(small.anim.head_world(small.d), (-0.02, 0.07, 0.0)))      # on its head, like a hat
     st.glows = [Glow(x, y, ARENA_FLOOR + 0.5, 4.0, (1.4, 0.8, 0.3))]
     st.noise("egg_knock", 0.6)
     st.particles.emit(x, y, ARENA_FLOOR + 0.4, 60, (214, 96, 60), color_end=(110, 36, 30), speed=2.6, life=1.1, spread=0.2, up=1.4, gravity=6.0, size=0.05)
@@ -494,7 +568,7 @@ def _nose_to_nose(st) -> None:
     h.facing = EAST
     h.do("idle", EAST)
     small = st.others[0]
-    small.d.x, small.d.y = hx - 1.2, hy + 1.0
+    small.d.x, small.d.y = hx - 1.05, hy + 0.35
     small.d.yaw = -2.2
     if "cap" in st.things:
         del st.things["cap"]
@@ -586,8 +660,9 @@ def mercy(game, on_done) -> Cutscene:
                                  struck="You had struck her while she listened. You went back for it all the same. She did not take her eyes off your hands.")),
         Shot(6.0, on_the_egg(2.9, 2.5, 0.85), lambda st: (*st.spot, f + 0.6), start=_down, tick=_shaking, cues=[(2.3, _let_go), (3.6, _tap), (5.0, _tap)],
              caption="You set it down where she could reach it. Then you took your hands away.", caption_at=0.8),
-        Shot(6.4, on_the_egg(1.9, 1.75, 0.6), lambda st: (*st.spot, f + 0.4), tick=_shaking,
-             cues=[(0.5, lambda st: _tap(st, 1)), (1.4, lambda st: _tap(st, 2)), (2.1, lambda st: _tap(st, 3)), (2.8, _hatch), (5.0, _sneeze)]),
+        Shot(7.6, on_the_egg(1.9, 1.55, 0.6), lambda st: (*st.spot, f + 0.4), tick=_she_breathes,
+             cues=[(0.3, _voice("breath", 0.3)), (2.0, lambda st: _tap(st, 1)), (2.8, lambda st: _tap(st, 2)), (3.4, lambda st: _tap(st, 3)), (4.0, _hatch),
+                   (6.2, _sneeze)]),
         Shot(6.6, their_eyes, lambda st: (st.head[0] - 1.0, st.head[1], f + 1.5), start=_nose_to_nose, tick=_breath,
              caption=_as_it_went(game, "She could have burned you where you stood. She looked at you for a long time instead.",
                                  struck="She had every reason to burn you where you stood. She looked at you for a long time instead."),
@@ -616,12 +691,13 @@ def _stroke(st) -> None:
 
 
 def _over(st) -> None:
+    st.dragon.d.action = ("slain", 9.0)
     st.dragon.act("dead")
     st.dragon.anim.update(9.0, st.dragon.d)
     st.noise("stomp", 0.5)
     st.hero.do("idle", 0.0)
     h = st.hero
-    h.x, h.y = h.x - 1.6, h.y + 1.6
+    h.x, h.y = h.x - 2.4, h.y + 0.9
     st.hero.lit = False
     st.who["pip"] = st.actor("pip", NEST[0] - 0.6, NEST[1] + 5.0, SOUTH, "idle", z=NEST_FLOOR)
 

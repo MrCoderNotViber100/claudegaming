@@ -767,7 +767,12 @@ def _charred(s, rng):
     """A timber wall after a dragon's visit."""
     img = _timber(s, rng) * 0.3
     soot = _fbm(s, 4, 6, 4, rng)
-    img = img * (0.5 + 1.1 * soot)[..., None] + np.asarray((12, 10, 9), np.float32)
+    return img * (0.5 + 1.1 * soot)[..., None] + np.asarray((12, 10, 9), np.float32)
+
+
+def _embers(s, rng):
+    """... on the morning after."""
+    img = _charred(s, rng)
     ember = (1 - np.abs(2 * _fbm(s, 5, 7, 4, rng) - 1)) > 0.965
     img[ember] = (196, 74, 24)
     return img
@@ -829,6 +834,7 @@ _RECIPES = {
     M.FURROW: _furrow,
     M.STUBBLE: _stubble,
     M.CHARRED: _charred,
+    M.EMBERS: _embers,
 }
 
 

@@ -13,7 +13,7 @@ import math
 import numpy as np
 import pygame
 
-from .dragon_anim import tilt
+from .dragon_anim import SHOULDER, tilt
 from .sprites import OPAQUE, ScreenSprite, pack, unpack
 
 NEAR = 0.35                                   # nothing closer than this is drawn
@@ -22,6 +22,9 @@ ARGB = (0xFF0000, 0xFF00, 0xFF, 0xFF000000)
 DEPTH_UNIT = 200.0                            # depth map steps per metre
 
 
+SPLINE = 5                # balls between two points of the spine
+SHOULDERS = SHOULDER * SPLINE
+ROUND = 9.0               # pixels of radius from which a ball is shaded in steps
 LIFT = 0.3                # a dragon is painted that much lighter than the stones around it, or one would lose it by night
 
 
@@ -46,7 +49,7 @@ class Hide:
         self.bone_light = _mix(bone, light, 0.45)
         # each kind of ball: its dark side, itself, the lit spot, the belly
         self.ball = {kind: (_shade(c, 0.76), c, _mix(c, light, 0.75), _mix(belly, c, 0.35))
-                     for kind, c in (("body", body), ("leg", _mix(body, spike, 0.25)), ("jaw", jaw))}
+                     for kind, c in (("body", body), ("head", body), ("leg", _mix(body, spike, 0.25)), ("jaw", jaw))}
 
     def toned(self, tone) -> "Hide":
         """The same hide by night, say: the skin is darker, the eyes and the fire are not."""
@@ -84,7 +87,9 @@ def build_model(pose: dict, hide: Hide = VYRMATHAX) -> tuple:
     """
     balls, polys, bones = [], [], []
     SPIKE, MEMBRANE, HORN = hide.spike, hide.membrane, hide.horn
-    spine = _spline(pose["spine"], 5)
+    jaw, eyes, lean = pose["face"]
+    cl, sl = math.cos(lean), math.sin(lean)
+    spine = _spline(pose["spine"], SPLINE)
     n = len(spine)
     along = np.gradient(spine[:, :3], axis=0)
     along /= np.linalg.norm(along, axis=1)[:, None] + 1e-9
@@ -96,6 +101,8 @@ def build_model(pose: dict, hide: Hide = VYRMATHAX) -> tuple:
             ux, uy, uz = -fx * fz, -fy * fz, 1.0 - fz * fz            # up, square to the spine
             ul = math.sqrt(ux * ux + uy * uy + uz * uz) + 1e-9
             u = np.array([ux, uy, uz]) / ul
+            if abs(lean) > 0.02:                                         # lying on its side
+                u = u * cl + np.array([-fy, fx, 0.0]) * sl
             c, f = np.array([x, y, z]), along[i]
             h = 0.20 + r * 0.42
             polys.append(([c + u * r * 0.86 + f * 0.2, c + u * r * 0.86 - f * 0.22, c + u * (r + h) - f * 0.36],
@@ -113,16 +120,16 @@ def build_model(pose: dict, hide: Hide = VYRMATHAX) -> tuple:
     cp, sp, cy, sy = math.cos(pitch), math.sin(pitch), math.cos(yaw), math.sin(yaw)
 
     def hp(dx, dy, dz):                       # head frame -> body frame
+        dy, dz = dy * cl + dz * sl, dz * cl - dy * sl
         fx, fz = dx * cp - dz * sp, dx * sp + dz * cp
         return hx + fx * cy - dy * sy, hy + fx * sy + dy * cy, hz + fz
 
-    jaw, eyes = pose["face"]
-    balls.append((*hp(-0.05, 0, 0.05), 0.50, "body"))
+    balls.append((*hp(-0.05, 0, 0.05), 0.50, "head"))
     for side_ in (-1, 1):
-        balls.append((*hp(0.12, side_ * 0.2, 0.16), 0.27, "body"))    # brows
+        balls.append((*hp(0.12, side_ * 0.2, 0.16), 0.27, "head"))    # brows
     for k in range(6):
         t = k / 5
-        balls.append((*hp(0.25 + 0.72 * t, 0, 0.03 - 0.1 * t), 0.40 - 0.17 * t, "body"))
+        balls.append((*hp(0.25 + 0.72 * t, 0, 0.03 - 0.1 * t), 0.40 - 0.17 * t, "head"))
     cj, sj = math.cos(-jaw), math.sin(-jaw)
     for k in range(5):
         t = k / 4
@@ -175,7 +182,8 @@ def build_model(pose: dict, hide: Hide = VYRMATHAX) -> tuple:
 
 def paint_dragon(anim, d, renderer, cam):
     """The dragon as the camera sees it: a :class:`ScreenSprite`, or None when out of view."""
-    tone = tuple(round(t + (1.0 - t) * LIFT, 3) for t in renderer.light.tone)
+    lift = LIFT + 0.9 * round(d.shine * 8) / 8
+    tone = tuple(round(t + (1.0 - t) * lift, 3) for t in renderer.light.tone)
     hide, size = (d.hide or VYRMATHAX).toned(tone), d.size
     balls, polys, bones = build_model(anim.pose, hide)
     W, H = renderer.w, renderer.h
@@ -229,8 +237,15 @@ def paint_dragon(anim, d, renderer, cam):
     lx, ly = lx / ll, ly / ll
     world_light = LIGHT / np.linalg.norm(LIGHT)
 
-    # painter's order
-    items = [(float(depth[i]), 0, i, i) for i in range(nb) if seen[i]]
+    # painter's order; a neck that runs along the picture is painted from the shoulders to the head, or its nearest ball would stick out
+    order = depth[:nb].tolist()
+    n = sum(b[4] == "body" for b in balls)
+    for i in range(SHOULDERS + 1, n):
+        if order[i] > order[i - 1]:
+            if depth[i] - depth[i - 1] > 0.6 * math.dist(pts[i], pts[i - 1]) * size:
+                break
+            order[i] = order[i - 1] - 0.001
+    items = [(order[i], 0, i, i) for i in range(nb) if seen[i]]
     groups = [(1, i, len(q)) for i, (q, _, _) in enumerate(polys)] + [(2, i, 2) for i in range(len(bones))]
     sizes = np.array([m for _, _, m in groups])
     starts = nb + np.cumsum(sizes) - sizes
@@ -240,6 +255,9 @@ def paint_dragon(anim, d, renderer, cam):
         if ok:
             items.append((z - 0.03 if what == 2 else z, what, i, j))
     items.sort(key=lambda it: -it[0])
+
+    # the part of the back that is nearest: no rim, or it would look like a ball stuck to the body
+    crown = {i for i in range(1, n - 1) if order[i] <= order[i - 1] and order[i] <= order[i + 1]}
 
     # how the light falls on each piece of the wings
     wings = [(i, j) for _, what, i, j in items if what == 1 and polys[i][2] == "membrane"]
@@ -274,11 +292,20 @@ def paint_dragon(anim, d, renderer, cam):
                 circle(colour, _mix(*hide.fire, glow), (px, py), r * 0.55)
                 continue
             dark, base, light, belly = hide.ball[kind]
-            circle(colour, dark, (px, py), r)
-            circle(colour, base, (px + lx * r * 0.14, py + ly * r * 0.14), r * 0.84)
-            if kind == "body" and rad[i] > 0.22 * size:
+            if i in crown:
+                circle(colour, base, (px, py), r)
+            else:
+                circle(colour, dark, (px, py), r)
+                circle(colour, base, (px + lx * r * 0.14, py + ly * r * 0.14), r * 0.84)
+            if kind == "body" and rad[i] > 0.22 * size and i < n - 1 and i not in crown:
                 circle(colour, belly, (px, py + r * 0.6), r * 0.36)
-            circle(colour, light, (px + lx * r * 0.4, py + ly * r * 0.4), r * 0.42)
+            if r < ROUND:
+                circle(colour, light, (px + lx * r * 0.4, py + ly * r * 0.4), r * 0.42)
+                continue
+            steps = min(8, 2 + int(r / 12))                             # from close by: round, not a disc on a disc
+            for step in range(1, steps + 1):
+                q = step / steps
+                circle(colour, _mix(base, light, 0.6 * q), (px + lx * r * (0.14 + 0.3 * q), py + ly * r * (0.14 + 0.3 * q)), r * (0.84 - 0.62 * q))
         elif what == 1:
             q, col, kind = polys[i]
             m = len(q)

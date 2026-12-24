@@ -39,6 +39,12 @@ class Light:
         """How much a fire brightens what is near it: not at all by day."""
         return max(0.0, 1.8 * (1 - sum(self.tone) / 3))
 
+    @property
+    def figures(self) -> tuple:
+        """Its colour on people and things: half as strong, for a blue face looks dead."""
+        grey = sum(self.tone) / 3
+        return tuple(round((t + grey) / 2, 3) for t in self.tone)
+
     def on(self, color) -> tuple:
         """What something of this colour looks like out of doors: smoke, dust ..."""
         return tuple(min(255, int(c * t)) for c, t in zip(color, self.tone))

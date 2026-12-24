@@ -99,7 +99,7 @@ def test_scenery_is_dimmed_too(tex):
     r = make(w, tex, NIGHT)
     cam = Camera(16.5, 16.5, 1.2, 0.0, 0.0)
     a = picture(r, cam, [grey()], 0.0)
-    b = picture(r, cam, [], 0.0, scenery=SpriteList(w, [grey()], NIGHT.tone))
+    b = picture(r, cam, [], 0.0, scenery=SpriteList(w, [grey()], NIGHT.figures))
     assert np.array_equal(a, b)
 
 

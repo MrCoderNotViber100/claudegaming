@@ -105,6 +105,7 @@ class Dragon:
         self.spat = 0.0                  # jaws open for a moment after a fireball
         self._seen_yaw = self.yaw
         self.hit_flash = 0.0
+        self.shine = 0.0              # 0..1: a light on her alone
         self.hacked = 0.0                # by swords since it last got to its feet
         self.away = 0.0
         self.death_reported = False

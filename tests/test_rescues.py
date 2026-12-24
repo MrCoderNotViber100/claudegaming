@@ -205,7 +205,7 @@ def test_the_bakery_roof_does_not_wait(game):
     run(game, 3.0)
     assert r.left is None                                      # not before one is there
     stand(game, 124.0, 74.0)
-    run(game, 0.2)
+    run(game, r.STAY + 0.3)
     left = r.left
     assert 15 < left <= r.TIME and any("bakery" in b[0].lower() for b in ch.bars())
     _, target = beside(game, "nell")
@@ -218,7 +218,7 @@ def test_who_comes_too_late_finds_nell_under_the_beams(game):
     r = ch.rescues["nell"]
     stand(game, 124.0, 74.0)
     level = ch.blaze.level
-    run(game, r.TIME + 1.0)
+    run(game, r.STAY + r.TIME + 1.0)
     assert r.fallen and not r.soul.safe
     assert ch.blaze.level > level + 8
     who = game.npc("nell")
@@ -361,3 +361,17 @@ def test_it_can_all_be_drawn(game):
     kinds = [s.image for s in ch.sprites(cam, lambda *a: True)]
     assert game.prop_images["hay_cart"][0] in kinds and game.prop_images["lute"][0] in kinds
     game.draw()
+
+
+def test_running_past_the_bakery_does_not_bring_its_roof_down(game):
+    r = game.tale.chapter.rescues["nell"]
+    s, p = r.soul, game.player
+    for i in range(int(3.0 / DT)):                                   # along the street, 9 m away, as fast as one runs
+        p.respawn(s.x - 11.0 + 7.4 * i * DT, s.y + 9.0, 0.0)
+        p.god = True
+        r.update(DT)
+    assert r.left is None
+    p.respawn(s.x, s.y + 9.0, 0.0)
+    for _ in range(int(5.0 / DT)):                                   # who stays near has come for her
+        r.update(DT)
+    assert r.left is not None

@@ -796,7 +796,7 @@ class Renderer:
                 boards.append(s)
         lists = [scenery] if scenery is not None and len(scenery.items) else []
         if boards:
-            lists.append(SpriteList(self.world, boards, self.light.tone, fires))
+            lists.append(SpriteList(self.world, boards, self.light.figures, fires))
         draw_sprites(self.px, self.depth, cam, view, lists, self.focal(cam), self.fog, self.max_dist)
 
     # ------------------------------------------------------------- particles

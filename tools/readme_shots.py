@@ -237,16 +237,19 @@ def night_of_fire(out):
 
 
 def ashen_pass(out):
+    """Before the third shelter, while the light goes by on the other side of it."""
     g = tale(4)
-    mind, d = g.dragon.mind, g.dragon
-    x, y = mind.at(24.0)
-    place(g, x, y, 0.0, 0.2, g.world.height_at(x, y))
-    for _ in range(30 * 60):
+    mind, d, w = g.dragon.mind, g.dragon, g.world
+    x, y = mind.at(26.0)
+    gaze = mind.at(32.0)
+    place(g, x, y, math.atan2(gaze[1] - y, gaze[0] - x), 0.34, w.height_at(x, y))
+    mind.dir, mind.g, mind.s, mind.gaze, mind.doubt = -1.0, 32.0, 41.0, gaze, []
+    d.x, d.y = mind.at(mind.s)
+    d.z = w.height_at(d.x, d.y) + mind.HEIGHT
+    for _ in range(3):
         g.step(DT, InputState())
-        if mind.plan == "sweep" and mind.dir < 0 and 8 < mind.gaze[0] - x < 14:
-            break
-    look_at(g, d.x - 1.0, d.y, d.z - 5.0)
     g.toasts.clear()
+    g.callouts.clear()
     save(g, out, "17_ashen_pass")
 
 
@@ -255,12 +258,14 @@ def fathers_bones(out):
     s = g.tale.ground.shelters[-1]
     place(g, s.x, s.y, 0.0, 0.0, s.z)
     g.tale.chapter.lay_down()
-    place(g, 171.0, 39.0, -1.5, 0.0)
+    place(g, 179.0, 34.0, -1.5, 0.0)
     d, p = g.dragon, g.player
     for _ in range(30 * 120):
         g.step(DT, InputState())
-        if d.mind.plan == "charge" and math.hypot(d.x - p.x, d.y - p.y) < 13 and all(
-                g.world.line_of_sight(p.x, p.y, p.z + 1.6, d.x + k, d.y + k, d.z + 1.5) for k in (-2, 0, 2)):
+        n = math.hypot(d.x - p.x, d.y - p.y)
+        ux, uy = (d.x - p.x) / n, (d.y - p.y) / n
+        if d.mind.plan == "lock" and d.mind.baited and n < 13 and all(
+                g.world.line_of_sight(p.x, p.y, p.z + 1.6, d.x - uy * k, d.y + ux * k, d.z + 2.0) for k in (-2, 0, 2, 4)):
             break
         if d.mind.plan == "burn":
             d.mind.runs = 0

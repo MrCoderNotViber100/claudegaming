@@ -153,6 +153,7 @@ class Game:
         self.running = True
         self.entered = False          # past the title screen and the opening
         self.mouse_sens = 0.0026
+        self.still = 0.0              # seconds since the mouse was last moved
         self.callouts: list = []      # [text, time_left]
         self.toasts = Toasts()
         self.pending: list = []       # callables to run once the current dialogue closes
@@ -700,7 +701,7 @@ class Game:
                 continue
             variants = self.prop_images[p.kind]
             out.append(SpriteInstance(p.x, p.y, p.z, p.height, variants[i % len(variants)]))
-        self.scenery = SpriteList(self.world, out, self.light.tone)
+        self.scenery = SpriteList(self.world, out, self.light.figures)
 
     def find_spot(self, x: float, y: float, radius: float = 3.0, clearance: float = 0.45):
         """Nearest flat, dry, unobstructed standing spot near (x, y) at street level."""
@@ -1039,6 +1040,7 @@ class Game:
     def step(self, dt: float, inp: InputState) -> list:
         self.time += dt
         self.using = inp.use
+        self.still = 0.0 if inp.look_dx or inp.look_dy else self.still + dt
         p = self.player
         p.spared = isinstance(self.top_scene(), DialogueScene)
         trial = self.trial

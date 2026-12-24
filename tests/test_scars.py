@@ -43,7 +43,7 @@ def stand(g, x, y, z, at):
 def burnt(g):
     """How many cells of roof are charred near each of the twelve fires."""
     w = g.world
-    return [sum(w.top[x, y] == M.CHARRED for x in range(int(f.x) - 2, int(f.x) + 3) for y in range(int(f.y) - 2, int(f.y) + 3))
+    return [sum(w.top[x, y] in (M.EMBERS, M.CHARRED) for x in range(int(f.x) - 2, int(f.x) + 3) for y in range(int(f.y) - 2, int(f.y) + 3))
             for _, f in g.tale.ground.roofs()]
 
 
@@ -58,7 +58,7 @@ def test_the_town_shows_where_it_burned(shared):
     assert (w.heights < before - 0.3).sum() >= 12                 # beams have come down
     rooms = w.hollow & (w.heights < before)
     assert (w.heights[rooms] > w.ceil[rooms] + 0.2).all()         # but no room lies open
-    assert (w.face == M.CHARRED).sum() > 40                       # soot on the walls
+    assert (w.face == M.EMBERS).sum() > 40                        # soot on the walls
     g.draw()
 
 
@@ -175,3 +175,21 @@ def test_one_can_hear_it_knock_if_one_waits(shared):
     finally:
         del g.sfx_at
     assert 1 <= near <= 3 and heard.count("egg_knock") == near
+
+
+def test_the_walls_stop_glowing(shared):
+    """Embers in the soot on the morning after; none three days later."""
+    import numpy as np
+    from dragonspire.textures import build_textures
+
+    def glow(m):
+        px = np.asarray(build_textures()[int(m)], int).reshape(-1, 3)
+        return int(((px[:, 0] > 150) & (px[:, 2] < 60)).sum())
+    assert glow(M.EMBERS) > 30 and glow(M.CHARRED) == 0
+    g = shared
+    tale(g, 4)
+    w = g.world
+    assert (w.face == M.EMBERS).sum() > 40
+    g.state.set_flag("mercy")
+    g.tale.go(7)
+    assert not (w.face == M.EMBERS).any() and not (w.top == M.EMBERS).any() and (w.face == M.CHARRED).sum() > 40

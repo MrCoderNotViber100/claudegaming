@@ -254,11 +254,11 @@ class OnOnesBack(Rescue):
 class GivingWay(Rescue):
     """Nell: the bakery roof holds for so long, once somebody has come near it."""
     TIME = 30.0
-    AWAKE = 12.0                              # so near one has to be before it begins
+    AWAKE, CLOSE, STAY = 12.0, 6.5, 4.0       # it begins when somebody is so near, or for so many seconds not far
 
     def __init__(self, chapter, soul):
         super().__init__(chapter, soul)
-        self.left, self.fallen = None, False
+        self.left, self.fallen, self.stayed = None, False, 0.0
 
     def begin(self) -> None:
         if self.fallen:
@@ -276,7 +276,8 @@ class GivingWay(Rescue):
         if self.fallen or g.player.spared or not g.player.alive:
             return
         if self.left is None:
-            if self.near() < self.AWAKE:
+            self.stayed = self.stayed + dt if self.near() < self.AWAKE else 0.0
+            if self.near() < self.CLOSE or self.stayed > self.STAY:
                 self.left = self.TIME
                 g.sfx_at("crumble", s.x, s.y, 0.7)
                 g.add_toast("The bakery roof is giving way under Nell!", ALARM, 4.0)

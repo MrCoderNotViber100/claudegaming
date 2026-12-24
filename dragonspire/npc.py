@@ -71,6 +71,7 @@ class NPC:
         self.phase = 0.0             # 0..1 through the action's cycle
         self.greeting = 0.0          # seconds of waving left
         self.greet_cooldown = 2.0
+        self.solemn = False          # no waving
         self.festive = False         # the dragon is dead: cheer!
         self.party = None            # (action, seconds left)
         self.bark = None             # (text, seconds left)
@@ -138,7 +139,7 @@ class NPC:
             self.target = None
         else:
             action = self.job or "idle"
-            if (self.greet_cooldown <= 0 and 2.0 < dist < 6.0 and self.target is None and self.orbit is None
+            if (self.greet_cooldown <= 0 and not self.solemn and 2.0 < dist < 6.0 and self.target is None and self.orbit is None
                     and self._sees(world, player)):
                 self.greeting, self.greet_cooldown = 2.2, GREET_AGAIN
             if self.festive and self.target is None and self.orbit is None:
