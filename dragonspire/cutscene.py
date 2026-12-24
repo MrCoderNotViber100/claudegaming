@@ -23,7 +23,8 @@ from .dragon_art import paint_dragon
 from .npc import NPC, _angle_diff, view_from
 from .npc_anim import ACTIONS
 from .particles import Particles
-from .renderer import Camera, Decal, SpriteInstance
+from .renderer import Camera, Decal
+from .sprites import SpriteInstance
 from .ui import Scene
 from .ui.theme import CREAM, GOLD, font, wrap
 
@@ -324,16 +325,13 @@ class Stage:
     def sprites(self, cam) -> list:
         g = self.game
         out = list(g.sail_sprites(cam, self.time))
-        fx, fy = math.cos(cam.yaw), math.sin(cam.yaw)
-
-        def visible(x, y, reach=MAX_DIST):
-            dx, dy = x - cam.x, y - cam.y
-            return dx * dx + dy * dy <= reach * reach and dx * fx + dy * fy >= -1.0
+        visible = cam.field(MAX_DIST, g.renderer.h / g.renderer.w)
+        nearby = cam.field(40.0, g.renderer.h / g.renderer.w)
         for a in self.actors:
             if not a.hidden and visible(a.x, a.y):
                 out.append(g.npc_art.billboard(a, cam))
                 out[-1].fullbright = a.lit
-        out += [g.beast_sprite(a, cam) for a in self.animals if visible(a.x, a.y, 40.0)]
+        out += [g.beast_sprite(a, cam) for a in self.animals if nearby(a.x, a.y)]
         flames = g.flame_images
         for i, f in enumerate(self.fires):
             if visible(f.x, f.y):
@@ -345,7 +343,8 @@ class Stage:
             out.append(SpriteInstance(x, y, z, 0.62, g.fx_images["stuck_sword"], fullbright=True))
         if self.dragon is not None:
             d = self.dragon.d
-            if visible(d.x, d.y, MAX_DIST + 12) or math.hypot(d.x - cam.x, d.y - cam.y) < 10:
+            wide = cam.field(MAX_DIST + 12, g.renderer.h / g.renderer.w, margin=12.0)
+            if wide(d.x, d.y) or math.hypot(d.x - cam.x, d.y - cam.y) < 10:
                 picture = paint_dragon(self.dragon.anim, d, g.renderer, cam)
                 if picture is not None:
                     out.append(picture)
@@ -456,19 +455,21 @@ class Cutscene(Scene):
     def _alpha(self, start: float, end: float, ramp: float = 0.6) -> float:
         return smooth(min((self.t - start) / ramp, (end - self.t) / ramp))
 
-    def draw(self, surf) -> None:
+    def tone(self) -> tuple:
+        """The light of the scene, fading included, as a colour to multiply the picture with."""
         s = self.shot
-        W, H = surf.get_size()
-        left = s.seconds - self.t
         tone = mix(*s.grade, min(1.0, self.t / s.seconds))
         dark = 1.0
         if s.fade_in:
             dark = min(dark, smooth(self.t / s.fade_in))
         if s.fade_out:
-            dark = min(dark, smooth(left / s.fade_out))
-        tone = tuple(int(max(0, min(255, c * dark))) for c in tone)
-        if tone != (255, 255, 255):
-            surf.fill(tone, special_flags=pygame.BLEND_RGB_MULT)
+            dark = min(dark, smooth((s.seconds - self.t) / s.fade_out))
+        return tuple(int(max(0, min(255, c * dark))) for c in tone)
+
+    def draw(self, surf) -> None:
+        s = self.shot
+        W, H = surf.get_size()
+        left = s.seconds - self.t
         bar = H * 0.115 * (smooth(left / 0.9) if s.release else 1.0)
         bar *= smooth(self.t / 0.7) if self.index == 0 else 1.0
         bar = int(bar)

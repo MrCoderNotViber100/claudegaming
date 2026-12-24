@@ -8,7 +8,8 @@ import math
 
 TITLE = "Dragonspire - Rooftops of Eldmoor"
 WINDOW_SIZE = (1280, 720)
-TARGET_FPS = 60
+FRAME_LIMITS = {"60": 60, "120": 120, "144": 144, "240": 240, "unlimited": 0}
+DEFAULT_LIMIT = "120"
 
 # Internal 3D render resolutions (scaled up to the window).
 QUALITY_PRESETS = {
@@ -23,7 +24,6 @@ DEFAULT_QUALITY = "medium"
 TEX_SIZE = 64
 MAX_DIST = 64.0          # rays stop here; fog is total at this distance
 FOG_START = 22.0         # fog begins
-MAX_STEPS = 104          # DDA steps per ray
 BORDER_HEIGHT = 40.0     # height of the world outside the map (cliffs)
 PLANE_LEN = 0.80         # camera plane half-width at distance 1 (~77 deg hfov)
 
@@ -39,7 +39,8 @@ WALK_SPEED = 3.6
 SPRINT_SPEED = 6.8
 CROUCH_SPEED = 2.0
 SWIM_SPEED = 2.2
-JUMP_VELOCITY = 7.6
+JUMP_VELOCITY = 7.8
+WALL_JUMP_VELOCITY = 7.6
 PLAYER_RADIUS = 0.28
 EYE_HEIGHT = 1.62
 BODY_HEIGHT = 1.78       # headroom needed to stand under a ceiling

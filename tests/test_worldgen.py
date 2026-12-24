@@ -1,6 +1,7 @@
 import math
 from collections import deque
 
+import numpy as np
 import pytest
 
 from dragonspire.config import BODY_HEIGHT, PLAYER_RADIUS, STEP_HEIGHT
@@ -153,3 +154,10 @@ def test_arches_connect_the_quarters(town):
     seen = walkable(town.world, town.spawn)
     assert (int(town.poi["fountain_court"][0]) - 5, int(town.poi["fountain_court"][1])) in seen
     assert (145, 71) in seen                              # out of the east gate into the meadow
+
+
+def test_holes_are_only_ever_in_something(town):
+    """A window carved next to a wall instead of into it would leave a plank hanging in the air."""
+    w = town.world
+    stray = w.hollow & (w.heights <= w.ceil)
+    assert [tuple(map(int, c)) for c in np.argwhere(stray)] == []

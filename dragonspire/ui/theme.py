@@ -89,12 +89,27 @@ def wrap(text: str, fnt: pygame.font.Font, width: int) -> list[str]:
     return lines
 
 
+_WORDS: dict = {}
+
+
+def rendered(fnt, s: str, color) -> pygame.Surface:
+    """Text as a picture.  What is on the screen now will be there in the next frame, so keep it."""
+    key = (fnt, s, tuple(color))
+    img = _WORDS.pop(key, None)
+    if img is None:
+        img = fnt.render(s, True, color)
+        if len(_WORDS) > 600:
+            for old in list(_WORDS)[:200]:                  # the longest unused ones
+                del _WORDS[old]
+    _WORDS[key] = img
+    return img
+
+
 def text(surf, s: str, fnt, color, pos, anchor: str = "topleft", shadow=None) -> pygame.Rect:
-    img = fnt.render(s, True, color)
+    img = rendered(fnt, s, color)
     r = img.get_rect(**{anchor: pos})
     if shadow:
-        sh = fnt.render(s, True, shadow)
-        surf.blit(sh, r.move(2, 2))
+        surf.blit(rendered(fnt, s, shadow), r.move(2, 2))
     surf.blit(img, r)
     return r
 

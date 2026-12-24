@@ -7,6 +7,7 @@ import math
 
 import pygame
 
+from ..config import FRAME_LIMITS
 from ..items import ITEMS, SHOPS, item_name, usable
 from ..quests import QUEST_ORDER, QUESTS, objective
 from . import Scene
@@ -180,6 +181,8 @@ class SettingsScene(MenuScene):
                      step=1, fmt=lambda v: f"{int(v)} deg"),
             MenuItem("Graphics quality", kind="choice", get=getter("quality"), set=setter("quality"),
                      choices=["low", "medium", "high", "ultra"]),
+            MenuItem("Frame rate limit", kind="choice", get=getter("frame_limit"), set=setter("frame_limit"),
+                     choices=list(FRAME_LIMITS)),
             MenuItem("Master volume", kind="slider", get=getter("master_volume"), set=setter("master_volume"),
                      lo=0, hi=1, step=0.05, fmt=lambda v: f"{int(round(v * 100))}%"),
             MenuItem("Music volume", kind="slider", get=getter("music_volume"), set=setter("music_volume"),

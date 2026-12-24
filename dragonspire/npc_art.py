@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 import pygame
 
 from .npc_anim import ACTIONS, H_U, Arm, _dir, layout, skeleton
-from .renderer import SpriteImage, SpriteInstance
+from .sprites import SpriteImage, SpriteInstance
 
 W_U = 32                       # width of a standing person; the middle is x = 16
 OX, OY = 64, 56                # room beside and above the person for arms and tools
@@ -785,22 +785,62 @@ class NpcSprite:
 
 
 class NpcArt:
-    """Draws the townsfolk on demand and remembers every picture."""
+    """Draws the townsfolk on demand and remembers every picture.
+
+    Painting one takes most of a millisecond.  Once the game counts frames with
+    :meth:`next_frame`, new pictures are painted a few at a time, and meanwhile the
+    nearest step of the same movement stands in.
+    """
+
+    PER_FRAME = 0.5                 # new pictures per frame, on average
 
     def __init__(self):
         self.cache: dict = {}
+        self.latest: dict = {}      # (who, view) -> picture shown last, whatever they were doing
+        self.budget: float | None = None
+
+    def next_frame(self) -> None:
+        self.budget = min(1.0, (self.budget or 0.0) + self.PER_FRAME)
+
+    def prepare(self, people) -> None:
+        """Have at least one picture of everybody from each side."""
+        budget, self.budget = self.budget, None
+        for who in people:
+            for view in ("front", "back", "side", "side_m"):
+                self.sprite(who.style_key, who.style, view, who.frame())
+        self.budget = budget
+
+    def _stand_in(self, key: str, view: str, frame: tuple):
+        action, i = frame
+        act = ACTIONS[action]
+        for step in range(1, act.frames):
+            for j in (i - step, i + step):
+                if act.loop:
+                    j %= act.frames
+                out = self.cache.get((key, view, (action, j)))
+                if out is not None:
+                    return out
+        return self.latest.get((key, view))
 
     def sprite(self, key: str, style: dict, view: str, frame: tuple) -> NpcSprite:
         """``view``: front | back | side | side_m (mirrored); ``frame``: (action, index)."""
         k = (key, view, frame)
         out = self.cache.get(k)
         if out is None:
+            if self.budget is not None:
+                if self.budget < 1.0:
+                    out = self._stand_in(key, view, frame)
+                    if out is not None:
+                        return out
+                if view != "side_m":                        # those are only mirrored
+                    self.budget -= 1.0
             if view == "side_m":
                 src = self.sprite(key, style, "side", frame)
                 out = NpcSprite(src.image.flipped(), src.height, src.base)
             else:
                 out = self._draw(style, view, frame)
             self.cache[k] = out
+        self.latest[key, view] = out
         return out
 
     def billboard(self, who, cam) -> SpriteInstance:

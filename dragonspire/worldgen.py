@@ -623,6 +623,8 @@ class _Builder:
             ox, oy = c[0] + n[0], c[1] + n[1]
             if w.heights[ox, oy] > 0.5 or w.heights[ox + n[0], oy + n[1]] > 1.4:
                 continue                                    # nothing to look out at
+            if w.heights[c] < 2.5 or not w.hollow[c[0] - n[0], c[1] - n[1]]:
+                continue                                    # no wall here: the room is a round one
             w.carve(c[0], c[1], c[0] + 1, c[1] + 1, 1.05, 2.05, M.PLANKS, M.PLANKS)
             w.shut[c] = M.CASTLE_WINDOW if r["stone"] else M.TIMBER_WINDOW
             w.face[c] = M.STONE_BRICK if r["stone"] else M.TIMBER

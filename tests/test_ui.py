@@ -2,6 +2,7 @@ import math
 
 import pygame
 
+from dragonspire.settings import Settings
 from dragonspire.ui.widgets import Menu, MenuItem
 
 
@@ -157,3 +158,16 @@ def test_map_labels_never_cover_each_other(tmp_path, monkeypatch):
         x, y = g.town.poi[poi][:2]
         k = box.w / g.world.w
         assert math.hypot(r.centerx - box.x - x * k, r.centery - box.y - (y + dy) * k) < 40, label
+
+
+def test_frame_limit_setting(monkeypatch, tmp_path):
+    monkeypatch.setenv("DRAGONSPIRE_HOME", str(tmp_path))
+    s = Settings()
+    assert s.max_fps == 120                         # a fast machine may show it, and an idle one stays cool
+    for choice, fps in (("60", 60), ("unlimited", 0), ("144", 144)):
+        s.frame_limit = choice
+        assert s.clamp().max_fps == fps
+    s.save()
+    assert Settings.load().max_fps == 144
+    s.frame_limit = "a million"
+    assert s.clamp().max_fps == 120

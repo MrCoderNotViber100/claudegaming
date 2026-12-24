@@ -7,7 +7,7 @@ import random
 
 import pygame
 
-from .renderer import SpriteImage
+from .sprites import SpriteImage
 
 
 def _surf(w: int, h: int) -> pygame.Surface:

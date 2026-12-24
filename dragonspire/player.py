@@ -18,7 +18,7 @@ import math
 from dataclasses import dataclass
 
 from .config import (BODY_HEIGHT, COYOTE_TIME, CROUCH_EYE, CROUCH_SPEED, EYE_HEIGHT, FALL_DAMAGE_PER_MS,
-                     GRAVITY, JUMP_BUFFER, JUMP_VELOCITY, MANTLE_REACH, MANTLE_TIME,
+                     GRAVITY, JUMP_BUFFER, JUMP_VELOCITY, MANTLE_REACH, MANTLE_TIME, WALL_JUMP_VELOCITY,
                      PLANE_LEN, PLAYER_RADIUS, ROLL_WINDOW, SAFE_FALL_SPEED, SPRINT_DRAIN,
                      SPRINT_JUMP_COST, SPRINT_SPEED,
                      STAMINA_MAX, STEP_HEIGHT, SWIM_SPEED, VAULT_TIME, WALK_SPEED,
@@ -255,7 +255,6 @@ class Player:
                 self.vx, self.vy = nvx, nvy
                 if self.jump_buffer > 0 and self.coyote > 0:
                     self._jump(ev)
-                self.vz = max(self.vz - GRAVITY * dt, -42.0)
 
         self.contact = None
         self._move_horizontal(dt, world)
@@ -327,18 +326,25 @@ class Player:
                     self.coyote = COYOTE_TIME
                     self.vz = 0.0
             return
-        if self.vz > 0:
+        # gravity, with the exact parabola for this stretch of time: jumps must not depend on the frame rate
+        before = self.vz
+        if self.state == "wallrun":
+            self.vz = max(before - GRAVITY * 0.28 * dt, min(before, -2.2))
+        else:
+            self.vz = max(before - GRAVITY * dt, -42.0)
+        rise = (before + self.vz) / 2 * dt
+        if rise > 0:
             # bump your head on ceilings and lintels
             limit = world.ceiling_in_circle(self.x, self.y, self.radius, self.z) - BODY_HEIGHT
-            if self.z + self.vz * dt > limit:
+            if self.z + rise > limit:
                 self.z = max(self.z, limit)
-                self.vz = 0.0
-        self.z += self.vz * dt
+                self.vz = rise = 0.0
+        self.z += rise
         if self.z <= floor:
             self._land(floor, world, ev)
 
     def _jump(self, ev) -> None:
-        self.vz = 4.8 if self.swimming else JUMP_VELOCITY
+        self.vz = 4.95 if self.swimming else JUMP_VELOCITY
         if self.speed > WALK_SPEED + 0.5:
             self.stamina = max(0.0, self.stamina - SPRINT_JUMP_COST)
             self.stamina_delay = 0.5
@@ -460,7 +466,7 @@ class Player:
                         self._start_mantle(*target, ev, "vault" if rise < 1.0 else "mantle")
                         return
                 if self.jump_buffer > 0 and not self.kick_used and self.stamina >= 8:
-                    self.vz = max(self.vz, 7.4)
+                    self.vz = max(self.vz, WALL_JUMP_VELOCITY)
                     self.kick_used = True
                     self.jump_buffer = 0.0
                     self.stamina -= 12.0
@@ -506,7 +512,7 @@ class Player:
         if self.jump_buffer > 0:
             self.vx = tx * sp * sgn * 0.85 + nx * 5.5
             self.vy = ty * sp * sgn * 0.85 + ny * 5.5
-            self.vz = 7.4
+            self.vz = WALL_JUMP_VELOCITY
             self.state = "air"
             self.jump_buffer = 0.0
             self.wall_cooldown = 0.45
@@ -517,7 +523,6 @@ class Player:
             return
         self.vx = tx * sp * sgn - nx * 0.4
         self.vy = ty * sp * sgn - ny * 0.4
-        self.vz = max(self.vz - GRAVITY * 0.28 * dt, -2.2)
         self.step_dist += sp * dt
         if self.step_dist > 1.1:
             self.step_dist = 0.0

@@ -1,20 +1,17 @@
-"""Numpy-vectorized raycaster with a true perspective camera.
+"""Numpy raycaster with a true perspective camera.
 
 How a frame is built
 --------------------
-1. Rays are cast over a table of (azimuth, elevation) cells covering the view.  Every
-   azimuth is one ray, marched *in lockstep* with all others through the grid with DDA
-   (one numpy operation per step for all rays).
-2. Each step yields vertical "spans": floors and rising walls cover a ray's elevations
-   from the bottom up, ceilings and lintels from the top down.  Hollow cells (rooms)
-   are solid to a ray outdoors; the doorways and windows it meets are filled in by a
-   second march through the opening.
-3. The table says which surface each screen pixel sees.  The pixel's own ray, from a
-   pinhole camera tilted by the pitch, is then intersected exactly with that surface.
-   Because the camera really tilts (instead of the picture sliding up and down), nothing
-   stretches when looking up or down.
-4. Texturing, sun shadows, ambient occlusion and fog are computed for all pixels at
-   once, and sprites (upright billboards) are composited against the depth buffer.
+1. ``visibility`` casts rays over a table of (azimuth, elevation) cells covering the view
+   and says which piece of floor, wall, ceiling or sky fills each cell.
+2. Each screen pixel looks up its cell.  Its own ray, from a pinhole camera tilted by the
+   pitch, is then intersected exactly with that surface.  Because the camera really tilts
+   (instead of the picture sliding up and down), nothing stretches when looking up or down.
+3. Texturing, sun shadows, ambient occlusion and fog are worked out for a strip of the
+   screen at a time.  Everything that is the same all over a surface is prepared per
+   surface, and colours are packed into integers (see ``sprites``), so that a pixel costs
+   few and cheap operations.
+4. Sprites (upright billboards) and particles are drawn against the depth buffer.
 """
 
 from __future__ import annotations
@@ -24,10 +21,21 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .config import (FOG_START, MAX_DIST, MAX_STEPS, PLANE_LEN,
-                     SHADOW_DARKEN, SUN_AZIMUTH, SUN_ELEVATION)
+from .config import (FOG_START, MAX_DIST, PLANE_LEN, SHADOW_DARKEN, SUN_AZIMUTH, SUN_ELEVATION)
 from .materials import M, VSCALE
+from .sprites import G, RB, ScreenSprite, SpriteList, blend, draw_picture, draw_sprites, pack
 from .textures import SKY_ELEV_BOTTOM, SKY_ELEV_TOP, SKY_HORIZON_FRAC
+from .visibility import CEIL, FACE_X, FACE_Y, SKY, TOP, Grid, arctan, look_around
+
+F4, I4, U4 = np.float32, np.int32, np.uint32
+STRIP = 22_500                   # pixels shaded at a time: few enough to stay in the processor's cache
+CELL_W, CELL_H = 0.9, 0.75        # size of a cell of the visibility table, in pixels at the centre of the screen
+SHIFT = 16384                    # keeps texture coordinates positive; a multiple of every texture size
+GLOW = 1.4                       # lava and embers outshine the sun: their textures are stored brighter
+AO_FOOT, AO_RISE = 0.72, 0.28 / 0.6      # walls darken towards their foot
+SHADED = np.array((0.92, 1.0, 1.07))     # tint of what lies in the shade ...
+INDOORS = np.array((1.06, 0.98, 0.86))   # ... and of candle light
+MASKS = (0xFF0000, 0xFF00, 0xFF, 0)      # how colours are packed, for pygame surfaces
 
 
 @dataclass
@@ -40,111 +48,98 @@ class Camera:
     plane: float = PLANE_LEN
     roll: float = 0.0        # radians; applied by the game after rendering
 
+    def field(self, reach: float, aspect: float = 0.5625, margin: float = 2.5):
+        """A quick test ``f(x, y)``: could something that stands there be in the picture?
 
-class SpriteImage:
-    """An RGB image plus opacity mask, indexed [u, v]."""
+        ``margin`` is half the width of the widest thing asked about, in metres.
+        """
+        fx, fy, cx, cy = math.cos(self.yaw), math.sin(self.yaw), self.x, self.y
+        # the corner of the picture that looks furthest to the side
+        ahead = math.cos(self.pitch) - abs(math.sin(self.pitch)) * self.plane * aspect
+        limit = reach * reach
+        if ahead < 0.05:
+            return lambda x, y: (x - cx) ** 2 + (y - cy) ** 2 <= limit
+        side = self.plane / ahead
 
-    def __init__(self, rgb: np.ndarray, mask: np.ndarray):
-        self.rgb = np.ascontiguousarray(rgb, dtype=np.uint8)
-        self.mask = np.ascontiguousarray(mask, dtype=bool)
-        self.w, self.h = self.mask.shape
-        self.aspect = self.w / self.h
-
-    @classmethod
-    def from_surface(cls, surface) -> "SpriteImage":
-        import pygame
-        rgb = pygame.surfarray.array3d(surface)
-        try:
-            alpha = pygame.surfarray.array_alpha(surface)
-            mask = alpha > 127
-        except (ValueError, pygame.error):
-            mask = np.ones(rgb.shape[:2], bool)
-        return cls(rgb, mask)
-
-    def flipped(self) -> "SpriteImage":
-        return SpriteImage(self.rgb[::-1], self.mask[::-1])
-
-
-@dataclass
-class SpriteInstance:
-    x: float
-    y: float
-    z: float                  # bottom of the sprite (absolute)
-    height: float             # world height of the sprite
-    image: SpriteImage
-    width: float | None = None    # world width (default: from the image aspect)
-    shade: float = 1.0
-    flash: float = 0.0            # 0..1 whiteness (hit flash)
-    tint: tuple | None = None     # multiply colour
-    blend: str = "normal"         # normal | add | shadow
-    fullbright: bool = False      # ignore sun shadows (fire, magic)
-    tag: object = None
-
-
-@dataclass
-class ScreenSprite:
-    """A picture already drawn for this camera, with a depth for every pixel."""
-    x: float                  # world position (for sorting, shade and fog)
-    y: float
-    z: float
-    x0: int                   # where it goes on the screen
-    y0: int
-    rgb: np.ndarray           # (w, h, 3) uint8
-    mask: np.ndarray          # (w, h) bool
-    depth: np.ndarray         # (w, h) distance along the camera axis
-    flash: float = 0.0
-    tag: object = None
+        def seen(x, y):
+            dx, dy = x - cx, y - cy
+            a = dx * fx + dy * fy
+            return a >= -1.0 and dx * dx + dy * dy <= limit and abs(dy * fx - dx * fy) <= side * max(a, 0.0) + margin
+        return seen
 
 
 @dataclass
 class Decal:
-    """A flat circle painted on top surfaces (shadows, fire, markers)."""
+    """A soft round shadow or scorch mark on top surfaces."""
     x: float
     y: float
     r: float
     z: float                     # surface height it lies on
-    color: tuple = (0, 0, 0)
     strength: float = 0.5
-    mode: str = "darken"         # darken | add | ring
+    color: tuple | None = None   # a glowing ring of this colour instead
 
 
 class Renderer:
-    def __init__(self, world, textures: np.ndarray, sky: np.ndarray, haze: np.ndarray,
-                 width: int, height: int):
+    def __init__(self, world, textures: np.ndarray, sky: np.ndarray, haze: np.ndarray, width: int, height: int):
         self.world = world
-        self.tex = textures
         self.tex_size = textures.shape[1]
-        self.sky = sky
-        self.haze = haze
-        self.vscale = np.asarray(VSCALE, np.float32)
+        self._pack_textures(textures)
+        self.sky_shape = sky.shape[:2]
+        self.sky = np.tile(pack(sky), (3, 1)).ravel()                   # thrice, so that no column is out of range
+        self.haze = pack(haze[0])
+        self.vscale = np.asarray(VSCALE, F4)
         self.max_dist = MAX_DIST
         self.fog_start = FOG_START
-        self.max_steps = MAX_STEPS
         # face brightness by normal id (W, E, N, S) for sunlit / shadowed faces
         sx, sy = math.cos(SUN_AZIMUTH), math.sin(SUN_AZIMUTH)
         normals = [(-1, 0), (1, 0), (0, -1), (0, 1)]
         ce = math.cos(SUN_ELEVATION)
-        self.face_lit = np.asarray([0.66 + 0.42 * max(0.0, (nx * sx + ny * sy)) * ce
-                                    for nx, ny in normals], np.float32)
-        self.face_dark = np.asarray([0.50 + 0.07 * (nx * sx + ny * sy) for nx, ny in normals],
-                                    np.float32)
-        self.face_in = np.asarray((0.94, 0.88, 1.0, 0.92), np.float32)  # indoor walls by normal
-        self._nx = np.asarray((-0.13, 0.13, 0.0, 0.0), np.float32)
-        self._ny = np.asarray((0.0, 0.0, -0.13, 0.13), np.float32)
+        self.face_lit = np.asarray([0.66 + 0.42 * max(0.0, (nx * sx + ny * sy)) * ce for nx, ny in normals], F4)
+        self.face_dark = np.asarray([0.50 + 0.07 * (nx * sx + ny * sy) for nx, ny in normals], F4)
+        self.face_in = np.asarray((0.94, 0.88, 1.0, 0.92), F4)          # indoor walls by normal
+        self._off_x = np.asarray((-0.13, 0.13, 0.0, 0.0), F4)
+        self._off_y = np.asarray((0.0, 0.0, -0.13, 0.13), F4)
         self.portal_dist = 34.0          # doors and windows further away look closed
+        self.grid = None
         self.set_resolution(width, height)
+
+    def _pack_textures(self, textures: np.ndarray) -> None:
+        """One flat atlas: every texture as it is, in the shade, and indoors."""
+        base = textures.astype(np.float64)
+        for m in (M.LAVA, M.HEARTH):
+            base[int(m)] *= GLOW
+        self.tex = np.concatenate([pack(np.clip(base * tint, 0, 255).astype(np.uint8)).ravel()
+                                   for tint in (np.ones(3), SHADED, INDOORS)])
+        self.variant = len(self.tex) // 3
 
     # ------------------------------------------------------------- utilities
     def set_resolution(self, width: int, height: int) -> None:
-        self.w, self.h = int(width), int(height)
-        self.depth = np.full((self.w, self.h), np.inf, np.float32)
-        self.frame = np.zeros((self.w, self.h, 3), np.uint8)
-        self.is_top = np.zeros((self.w, self.h), bool)
-        self.surf_h = np.zeros((self.w, self.h), np.float32)
-        self.wx = np.zeros((self.w, self.h), np.float32)
-        self.wy = np.zeros((self.w, self.h), np.float32)
+        W, H = self.w, self.h = int(width), int(height)
+        self.px = np.zeros((W, H), U4)                                  # the picture, packed
+        self.depth = np.full((W, H), np.inf, F4)
+        self.surface = np.zeros((W, H), F4)                             # height of the ground seen by each pixel
+        self.flat = np.zeros((W, H), np.uint8)                          # ... where it is ground (or roof) at all
+        self.frame = self.px.view(np.uint8).reshape(W, H, 4)[..., 2::-1]
+        n = max(1, round(W * H / STRIP))
+        edges = [W * i // n * H for i in range(n + 1)]
+        self.strips = [slice(a, b) for a, b in zip(edges, edges[1:])]
+        size = max(s.stop - s.start for s in self.strips)
+        self._f = [np.empty(size, F4) for _ in range(12)]
+        self._i = [np.empty(size, I4) for _ in range(4)]
+        self._u = [np.empty(size, U4) for _ in range(6)]
+        self._p = [np.empty(size, np.intp) for _ in range(3)]
+        self._geo = np.empty((size, 8), F4)
+        self._paint = np.empty(size, np.complex64)
         self._view_key = None
         self._view_data = None
+
+    @property
+    def is_top(self) -> np.ndarray:
+        return self.flat == 1
+
+    @property
+    def surf_h(self) -> np.ndarray:
+        return self.surface
 
     def focal(self, cam: Camera) -> float:
         return (self.w / 2) / cam.plane
@@ -162,39 +157,39 @@ class Renderer:
         k = self.focal(cam) / depth
         return self.w / 2 + lateral * k, self.h / 2 - (rz * cp - ahead * sp) * k, depth
 
-    def _ensure_padded(self) -> None:
-        """Flat copies of the world arrays padded with border cliffs so that rays
-        never need bounds checks."""
-        wm = self.world
-        key = (wm.version, wm.w, wm.h, id(wm.heights))
-        if getattr(self, "_pad_key", None) == key:
-            return
-        P = int(self.max_dist) + 4
-        Hp = wm.h + 2 * P
-        # replicate the map edge outwards so mountain ridges keep their silhouette
-        hp = np.pad(wm.heights.astype(np.float32), P, mode="edge")
-        fp = np.pad(wm.face.astype(np.int32), P, mode="edge")
-        tp = np.pad(wm.top.astype(np.int32), P, mode="edge")
-        self._P, self._stride = P, Hp
-        self._hp, self._fp, self._tp = hp.ravel(), fp.ravel(), tp.ravel()
-        self._any_hollow = bool(wm.hollow.any())
-        self._hol = np.pad(wm.hollow, P).ravel()
-        self._flo, self._cei = np.pad(wm.floor, P).ravel(), np.pad(wm.ceil, P).ravel()
-        self._flm, self._cem, self._inn, self._shut = (
-            np.pad(a.astype(np.int32), P).ravel() for a in (wm.floor_mat, wm.ceil_mat, wm.inner, wm.shut))
-        self._pad_key = key
+    def fog(self, dist):
+        """How much of the haze veils something ``dist`` metres away (0..1)."""
+        k = np.clip((dist - self.fog_start) / (self.max_dist - self.fog_start), 0.0, 1.0)
+        return k * k * (3 - 2 * k)
 
-    def _shadow_lookup(self, x, y):
-        sh = self.world.shadow
-        if sh is None:
-            return np.full(np.shape(x), -1e3, np.float32)
-        res = self.world.shadow_res
-        sx = np.clip((x * res).astype(np.int32), 0, sh.shape[0] - 1)
-        sy = np.clip((y * res).astype(np.int32), 0, sh.shape[1] - 1)
-        return sh.ravel().take(sx.astype(np.intp) * sh.shape[1] + sy)
+    def _refresh_maps(self) -> None:
+        """Padded copies of the maps, so that no lookup needs a bounds check."""
+        wm = self.world
+        if self.grid is not None and self.grid.key == Grid.key_of(wm):
+            return
+        self.grid = Grid(wm, self.max_dist)
+        self._light_maps = (None, None)
+
+    def _light_map(self):
+        """(sun shadow heights, room brightness, row length, offset) as flat padded maps."""
+        wm = self.world
+        key = (id(wm.shadow), id(wm.indoor_light))
+        if self._light_maps[0] != key:
+            res, pad = wm.shadow_res, self.grid.pad
+            shape = (wm.w * res, wm.h * res)
+            shadow = wm.shadow if wm.shadow is not None else np.full(shape, -1e3, F4)
+            rooms = wm.indoor_light if wm.indoor_light is not None else np.full(shape, 0.62, F4)
+            maps = tuple(np.pad(a, pad * res, mode="edge").ravel().astype(F4) for a in (shadow, rooms))
+            row = shape[1] + 2 * pad * res
+            self._light_maps = (key, (*maps, row, res, pad * res))
+        return self._light_maps[1]
+
+    def _shadow_at(self, x, y):
+        shadow, _, row, res, off = self._light_map()
+        return shadow.take(((x * res + off).astype(np.intp)) * row + (y * res + off).astype(np.intp), mode="clip")
 
     # ------------------------------------------------------------------ main
-    def _view(self, cam: Camera):
+    def _view(self, cam: Camera) -> dict:
         """Per-pixel viewing directions for a pitch and field of view (cached).
 
         A pixel's ray is ``forward + sx * right + sy * up`` with the camera tilted by
@@ -208,245 +203,101 @@ class Renderer:
         if self._view_key == key:
             return self._view_data
         sp, cp = math.sin(cam.pitch), math.cos(cam.pitch)
-        lat = ((np.arange(W, dtype=np.float32) + 0.5) - W / 2) * np.float32(1 / f)
-        sy = (H / 2 - (np.arange(H, dtype=np.float32) + 0.5)) * np.float32(1 / f)
-        ahead = np.float32(cp) - sy * np.float32(sp)
-        rise = np.float32(sp) + sy * np.float32(cp)
-        flat_len = np.sqrt((lat * lat)[:, None] + (ahead * ahead)[None, :])
-        np.maximum(flat_len, 1e-5, out=flat_len)
-        elev = np.arctan(rise[None, :] / flat_len)
-        # the picture is left/right symmetric: work out one half of the azimuths
+        lat = ((np.arange(W, dtype=F4) + F4(0.5)) - F4(W / 2)) * F4(1 / f)
+        up = (F4(H / 2) - (np.arange(H, dtype=F4) + F4(0.5))) * F4(1 / f)
+        ahead, rise = F4(cp) - up * F4(sp), F4(sp) + up * F4(cp)
+        # the picture is left/right symmetric: work out the right half (and the middle column)
         half = lat[W // 2:]
-        az_r = np.arctan2(half[:, None], ahead[None, :])
-        az = np.concatenate([-az_r[::-1][:W // 2], az_r]) if W % 2 == 0 else \
-            np.arctan2(lat[:, None], ahead[None, :])
-        az_max = min(math.pi, float(np.abs(az).max()) + 1e-3)
-        cols = int(min(2.25 * W, math.ceil(2 * az_max * f / 0.72)))
-        hi, lo = float(elev.max()) + 1e-3, float(elev.min()) - 1e-3
-        rows = int(math.ceil((hi - lo) * f / 0.6))
-        rk = rows / (hi - lo)                                  # table rows per radian
-        ci = ((az + np.float32(az_max)) * np.float32(cols / (2 * az_max))).astype(np.int32)
-        ri = ((np.float32(hi) - elev) * np.float32(rk)).astype(np.int32)
-        np.clip(ci, 0, cols - 1, out=ci)
-        np.clip(ri, 0, rows - 1, out=ri)
+        inv = 1 / np.sqrt(np.maximum((half * half)[:, None] + (ahead * ahead)[None, :], F4(1e-10)))
+        slope = rise * inv
+        elev = arctan(slope)
+        if ahead.min() > 0.05:
+            az = arctan(half[:, None] / ahead)
+        else:
+            az = np.arctan2(half[:, None], ahead[None, :])
+        az_max = min(math.pi, float(az.max()) + 1e-3)
+        cols = int(min(2.25 * W, math.ceil(2 * az_max * f / CELL_W)))
+        hi, lo = min(math.pi / 2 - 1e-5, float(elev.max()) + 1e-3), max(1e-5 - math.pi / 2, float(elev.min()) - 1e-3)
+        rows = int(math.ceil((hi - lo) * f / CELL_H))
+        rk = rows / (hi - lo)                                           # table rows per radian
+        per_col = F4(cols / (2 * az_max))
+        right = np.minimum(((az + F4(az_max)) * per_col).astype(np.intp), cols - 1) * rows
+        left = np.maximum(((F4(az_max) - az) * per_col).astype(np.intp), 0) * rows
+        ri = np.clip(((F4(hi) - elev) * F4(rk)).astype(np.intp), 0, rows - 1)
         # the sky panorama (and the haze that fog fades into) by elevation
-        sky_h = self.sky.shape[1]
+        sky_w, sky_h = self.sky_shape
         hz = sky_h * SKY_HORIZON_FRAC
-        srow = np.where(elev >= 0, hz - elev * np.float32(hz / SKY_ELEV_TOP),
-                        hz + elev * np.float32((sky_h - hz) / SKY_ELEV_BOTTOM))
-        srow = np.clip(srow.astype(np.int32), 0, sky_h - 1)
-        self._view_data = dict(lat=lat, ahead=ahead, rise=rise, flat_len=flat_len, az=az, az_max=az_max,
-                               cols=cols, rows=rows, rk=rk, row0=hi * rk, lut=(ci * rows + ri).astype(np.intp), srow=srow,
-                               haze=self.haze[0].astype(np.float32)[srow])
+        srow = (F4(hz) - np.maximum(elev, 0) * F4(hz / SKY_ELEV_TOP)
+                + np.minimum(elev, 0) * F4((sky_h - hz) / SKY_ELEV_BOTTOM)).astype(np.intp)
+        np.clip(srow, 0, sky_h - 1, out=srow)
+
+        def full(a, b=None):
+            """Both halves of the picture, as one flat array."""
+            b = a if b is None else b
+            return np.concatenate([b[::-1][:W // 2], a]).ravel()
+
+        haze = full(self.haze.take(srow))
+        self._view_data = dict(
+            lat=lat, ahead=ahead, ahead1=np.maximum(ahead, F4(1e-3)), rise=rise,
+            along=full(ahead * inv), across=full(half[:, None] * inv, -half[:, None] * inv),       # per metre of way
+            slope=full(slope), inv=full(inv), lut=full(right + ri, left + ri),
+            az=full(az, -az) * F4(sky_w / (2 * math.pi)), srow=full(srow), haze=haze, haze2=haze.reshape(W, H),
+            haze_rb=haze & RB, haze_g=haze & G,
+            cols=cols, rows=rows, rk=rk, row0=hi * rk, az_max=az_max, low=math.tan(lo), high=math.tan(hi))
         self._view_key = key
         return self._view_data
 
-    def _march(self, ray, idx, sdx, sdy, ybot, ytop, inside, eye, row0, rk, portals):
-        """Walk rays (columns of the visibility table) through the grid in lockstep.
+    def _surfaces(self, segs, eye: float, px: float, py: float, t: float) -> dict:
+        """Everything a pixel needs to know about the surface it sees, by segment."""
+        kind, mat, d, h, nid = segs.kind, segs.mat, segs.d, segs.h, segs.nid
+        level, sky = (kind == TOP) | (kind == CEIL), kind == SKY
+        in_x, in_y = kind == FACE_X, kind == FACE_Y
+        face = in_x | in_y
+        gap = np.where(level, h - F4(eye), np.where(in_x, segs.plane - F4(px), segs.plane - F4(py)))
+        gap = np.where(np.abs(gap) < 1e-5, F4(1e-5), gap)
+        T = self.tex_size
+        scale = self.vscale.take(mat)
+        area = mat * (T * T)
+        glow = (mat == int(M.LAVA)) | (mat == int(M.HEARTH))
+        glass = (mat == int(M.STAINED_GLASS)) & face
+        # brightness and texture, first in the shade and then in the sun
+        light = np.empty((len(d), 2), F4)
+        light[:, 0] = np.where(face, self.face_dark.take(nid), F4(SHADOW_DARKEN / AO_FOOT))
+        light[:, 1] = np.where(face, self.face_lit.take(nid), F4(1.0 / AO_FOOT))
+        light[glass] = 0.97 / AO_FOOT
+        lava = mat == int(M.LAVA)
+        light[lava] = np.where(face[lava], 1.0, 1.25 / AO_FOOT)[:, None]
+        light[glow] /= GLOW
+        look = np.empty((len(d), 2), I4)
+        look[:, 0] = area + self.variant * (~segs.inside & ~lava)
+        look[:, 1] = area
+        look[segs.inside] = (area[segs.inside] + 2 * self.variant)[:, None]
+        # pixels that straddle an edge stay close to the ray that found the surface
+        nearest = np.where(face, 1 / (d * 1.08 + F4(0.02)), 1 / (d * 1.02 + F4(0.03)))
+        furthest = np.where(face, 1 / np.maximum(d * 0.93 - F4(0.02), 1e-3), 1e3)
+        flags = in_x * 1 + face * 2 + sky * 4 + segs.inside * 8 \
+            + ((mat == int(M.WATER)) | lava) * 16 + (segs.closed | (mat == int(M.HEARTH))) * 32
+        # eight numbers per surface side by side: a pixel fetches them all at once
+        geo = np.empty((len(d), 8), F4)
+        geo[:, 0] = np.where(sky, 0, 1 / gap)
+        geo[:, 1] = np.where(sky, 1, nearest)
+        geo[:, 2] = np.where(sky, 1, furthest)
+        geo[:, 3] = np.where(face, segs.base, h)                        # its lowest and its highest point
+        geo[:, 4] = np.where(face, h - F4(1e-3), h)
+        geo[:, 5] = np.where(face, -T / scale, T)                       # texture rows per metre
+        geo[:, 6] = segs.shadow
+        geo.view(I4)[:, 7] = flags + (kind == TOP) * 64
+        paint = np.empty((2 * len(d), 2), F4)                           # brightness and texture side by side, too
+        paint[:, 0] = light.ravel()
+        paint.view(I4)[:, 1] = look.ravel()
+        return dict(geo=geo, paint=paint.reshape(-1).view(np.complex64),
+                    other=self._other_material(segs) if (flags & 32).any() else None,
+                    room=self._room_surfaces(segs) if segs.inside.any() else None)
 
-        ``ybot``/``ytop`` bound the still uncovered rows of each column: floors and
-        walls grow from the bottom, ceilings and lintels from the top.  ``inside`` marks
-        rays travelling through hollow cells; the others see hollow cells as solid.  The
-        first doorway or window each outdoor ray meets is noted in ``portals``.
-        """
-        ddx, ddy, stx, sty = ray["ddx"], ray["ddy"], ray["stx"], ray["sty"]
-        hp, hol, flo, cei = self._hp, self._hol, self._flo, self._cei
-        off = np.float32(row0 - 0.5)
-        rk = np.float32(rk)
-        any_in = bool(inside.any())
-        cur_f = np.where(inside, flo[idx], hp[idx]) if any_in else hp[idx]
-        cur_c = np.where(inside, cei[idx], np.float32(np.inf)) if any_in else None
-        live = ybot > ytop
-        found = np.zeros(len(idx), bool)
-        steps = []
-        for k in range(self.max_steps):
-            d = np.minimum(sdx, sdy)
-            inv = 1.0 / np.maximum(d, np.float32(1e-4))
-            # floor (or roof) of the current cell
-            cand = np.ceil(off - rk * np.arctan((cur_f - eye) * inv))
-            yb1 = np.where(live & (cur_f < eye), np.minimum(ybot, np.maximum(cand, ytop)), ybot)
-            yt1 = ytop
-            if any_in:
-                cand = np.ceil(off - rk * np.arctan((cur_c - eye) * inv))
-                yt1 = np.where(live & inside & (cur_c > eye), np.maximum(ytop, np.minimum(cand, yb1)), ytop)
-            # step into the next cell
-            side = sdx < sdy
-            nxt = idx + np.where(live, np.where(side, stx, sty), 0)
-            sdx = np.where(side, sdx + ddx, sdx)
-            sdy = np.where(side, sdy, sdy + ddy)
-            nh = hp[nxt]
-            hollow = hol[nxt]
-            n_in = None
-            if any_in:
-                n_in = inside & hollow
-                n_f = np.where(n_in, flo[nxt], nh)
-                n_c = np.where(n_in, cei[nxt], np.float32(np.inf))
-            else:
-                n_f = nh
-            if portals is not None:
-                hit = hollow & live & ~found & (d < self.portal_dist)
-                if any_in:
-                    hit &= ~inside
-                if hit.any():
-                    j = np.nonzero(hit)[0]
-                    c = nxt[j]
-                    lo_z, hi_z = np.maximum(flo[c], cur_f[j]), cei[c]
-                    pb = np.minimum(yb1[j], np.maximum(np.ceil(off - rk * np.arctan((lo_z - eye) * inv[j])), 0))
-                    pt = np.maximum(yt1[j], np.ceil(off - rk * np.arctan((hi_z - eye) * inv[j])))
-                    ok = pt < pb
-                    if ok.any():
-                        j = j[ok]
-                        found[j] = True
-                        portals.append((j, nxt[j], sdx[j], sdy[j], pb[ok], pt[ok]))
-            # wall rising into the next cell
-            cand = np.ceil(off - rk * np.arctan((n_f - eye) * inv))
-            yb2 = np.where(live & (n_f > cur_f), np.minimum(yb1, np.maximum(cand, yt1)), yb1)
-            yt2 = yt1
-            if any_in:
-                # lintel hanging down to a lower ceiling
-                cand = np.ceil(off - rk * np.arctan((n_c - eye) * inv))
-                yt2 = np.where(live & n_in & (n_c < cur_c), np.maximum(yt1, np.minimum(cand, yb2)), yt1)
-            steps.append((d, side, idx, nxt, cur_f, n_f, yb1, yb2, yt1, yt2, inside,
-                          cur_c, n_c if any_in else None))
-            ybot, ytop, idx, cur_f = yb2, yt2, nxt, n_f
-            if any_in:
-                inside, cur_c = n_in, n_c
-                if (k & 3) == 3 and not inside.any():
-                    any_in = False
-            live = live & (ybot > ytop) & (d <= self.max_dist)
-            if (k & 3) == 3 and not live.any():
-                break
-        return steps
-
-    # segment kinds
-    _SKY, _TOP, _CEIL, _FACE_X, _FACE_Y = range(5)
-
-    def _segments(self, steps, ray, ytop0, ybot0, first_id, px, py):
-        """Turn the spans found by a march into a table of segment ids plus the
-        geometry of every visible segment."""
-        rows = self._rows
-        n, W = len(steps), len(ybot0)
-        with_top = any(s[11] is not None for s in steps)
-        col_ids = [np.stack([s[i] for s in steps]) for i in range(6)]
-        D, SIDE, PREV, NEXT, CURF, NF = col_ids
-        yb = np.empty((2 * n + 1, W), np.float32)
-        yb[0] = ybot0
-        yb[1::2] = [s[6] for s in steps]
-        yb[2::2] = [s[7] for s in steps]
-        blocks = [ytop0[None, :]]                             # rows above the window
-        kinds, ks = [-1], [0]
-        if with_top:
-            yt = np.empty((2 * n + 1, W), np.float32)
-            yt[0] = ytop0
-            yt[1::2] = [s[8] for s in steps]
-            yt[2::2] = [s[9] for s in steps]
-            blocks.append(yt[1:] - yt[:-1])
-            kinds += [self._CEIL, 5] * n                      # 5 = lintel face
-            ks += [k for k in range(n) for _ in (0, 1)]
-            end_top = yt[-1]
-        else:
-            end_top = ytop0
-        blocks.append((yb[-1] - end_top)[None, :])
-        kinds.append(self._SKY)
-        ks.append(0)
-        blocks.append((yb[:-1] - yb[1:])[::-1])
-        kinds += [6, self._TOP] * n                           # 6 = wall face
-        ks += [k for k in range(n - 1, -1, -1) for _ in (0, 1)]
-        blocks.append((rows - ybot0)[None, :])                # rows below the window
-        kinds.append(-1)
-        ks.append(0)
-        length = np.vstack(blocks).T                          # (W, S), top to bottom
-        S = length.shape[1]
-        flat = length.ravel()
-        nz = np.flatnonzero(flat > 0)
-        cnt = flat[nz].astype(np.int64)
-        col = nz // S
-        s = nz - col * S
-        kd = np.asarray(kinds, np.int32)[s]
-        K = np.asarray(ks, np.int64)[s]
-        ids = np.arange(first_id, first_id + len(nz), dtype=np.int32)
-        ids[kd == -1] = -1
-        table = np.repeat(ids, cnt).reshape(W, rows)
-
-        # geometry of the visible segments
-        d, side, prev, nxt = D[K, col], SIDE[K, col], PREV[K, col], NEXT[K, col]
-        cur_f, n_f = CURF[K, col], NF[K, col]
-        if with_top:
-            INS = np.stack([s_[10] if s_[11] is not None else np.zeros(W, bool) for s_ in steps])
-            inf = np.full(W, np.inf, np.float32)
-            CURC = np.stack([s_[11] if s_[11] is not None else inf for s_ in steps])
-            NC = np.stack([s_[12] if s_[12] is not None else inf for s_ in steps])
-            inside, cur_c, n_c = INS[K, col], CURC[K, col], NC[K, col]
-        else:
-            inside = np.zeros(len(nz), bool)
-            cur_c = n_c = np.full(len(nz), np.inf, np.float32)
-        face, lintel, top, ceil = kd == 6, kd == 5, kd == self._TOP, kd == self._CEIL
-        wall = face | lintel
-        rdx, rdy = ray["rdx"][col], ray["rdy"][col]
-        negx, negy = rdx < 0, rdy < 0
-        cx, cy = nxt // self._stride - self._P, nxt % self._stride - self._P
-        hitx, hity = px + rdx * d, py + rdy * d
-        mat = np.where(top, np.where(inside, self._flm[prev], self._tp[prev]), 0)
-        mat = np.where(face, np.where(inside, self._inn[nxt], self._fp[nxt]), mat)
-        mat = np.where(lintel, self._inn[nxt], mat)
-        mat = np.where(ceil, self._cem[prev], mat)
-        kind = np.where(wall, np.where(side, self._FACE_X, self._FACE_Y), np.maximum(kd, 0))
-        sgnx, sgny = np.where(negx, -0.06, 0.06), np.where(negy, -0.06, 0.06)
-        shadow = np.full(len(nz), -1e3, np.float32)
-        lit = wall & ~inside
-        if lit.any():
-            shadow[lit] = self._shadow_lookup((hitx - np.where(side, sgnx, 0.0))[lit],
-                                              (hity - np.where(side, 0.0, sgny))[lit])
-        closed = face & ~inside & self._hol[nxt]             # an opening too far away to look into
-        return table, dict(
-            gap_lo=np.where(closed, self._flo[nxt], 1.0).astype(np.float32),
-            gap_hi=np.where(closed, self._cei[nxt], 0.0).astype(np.float32), shut=self._shut[nxt],
-            kind=kind.astype(np.int8), mat=mat.astype(np.int32), d=d,
-            h=np.where(face, np.minimum(n_f, cur_c), np.where(top, cur_f, np.where(ceil | lintel, cur_c, 0.0))).astype(np.float32),
-            base=np.where(lintel, n_c, cur_f).astype(np.float32),
-            plane=np.where(side, cx + negx, cy + negy).astype(np.float32),
-            cell=np.where(side, cy, cx).astype(np.float32),
-            # normal ids: 0 = faces west (-x), 1 = east, 2 = north (-y), 3 = south
-            nid=np.where(side, np.where(negx, 1, 0), np.where(negy, 3, 2)).astype(np.int8),
-            shadow=shadow, inside=inside)
-
-    def _visibility(self, cam: Camera, view, px, py, eye):
-        """Which surface fills each (azimuth, elevation) cell around the camera."""
-        cols, rows = view["cols"], view["rows"]
-        self._rows = rows
-        P, stride = self._P, self._stride
-        az = cam.yaw + ((np.arange(cols, dtype=np.float64) + 0.5) / cols * 2 - 1) * view["az_max"]
-        rdx, rdy = np.cos(az).astype(np.float32), np.sin(az).astype(np.float32)
-        mx0, my0 = int(math.floor(px)), int(math.floor(py))
-        ddx = (1.0 / np.maximum(np.abs(rdx), 1e-9)).astype(np.float32)
-        ddy = (1.0 / np.maximum(np.abs(rdy), 1e-9)).astype(np.float32)
-        negx, negy = rdx < 0, rdy < 0
-        sdx = np.where(negx, (px - mx0) * ddx, (mx0 + 1.0 - px) * ddx).astype(np.float32)
-        sdy = np.where(negy, (py - my0) * ddy, (my0 + 1.0 - py) * ddy).astype(np.float32)
-        ray = dict(rdx=rdx, rdy=rdy, ddx=ddx, ddy=ddy, stx=np.where(negx, -stride, stride).astype(np.int64),
-                   sty=np.where(negy, -1, 1).astype(np.int64))
-        start = (mx0 + P) * stride + (my0 + P)
-        indoors = bool(self._hol[start]) and eye < self._cei[start]
-        ybot, ytop = np.full(cols, float(rows), np.float32), np.zeros(cols, np.float32)
-        portals = [] if self._any_hollow else None
-        steps = self._march(ray, np.full(cols, start, np.int64), sdx, sdy, ybot, ytop,
-                            np.full(cols, indoors), eye, view["row0"], view["rk"], portals)
-        table, geo = self._segments(steps, ray, ytop, ybot, 0, px, py)
-        if portals:
-            # look through the doorways and windows
-            j, idx, psx, psy, pb, pt = (np.concatenate([p[i] for p in portals]) for i in range(6))
-            sub = {k: v[j] for k, v in ray.items()}
-            steps = self._march(sub, idx, psx, psy, pb, pt, np.ones(len(j), bool), eye,
-                                view["row0"], view["rk"], None)
-            t2, g2 = self._segments(steps, sub, pt, pb, len(geo["d"]), px, py)
-            old = table[j]
-            table[j] = np.where(t2 >= 0, t2, old)
-            geo = {k: np.concatenate([geo[k], g2[k]]) for k in geo}
-        return table, geo
-
-    def render(self, cam: Camera, sprites, t: float, decals=()) -> np.ndarray:
+    def render(self, cam: Camera, sprites, t: float, decals=(), scenery: SpriteList | None = None) -> np.ndarray:
+        """Draw the world as ``cam`` sees it; the picture is in ``frame`` (RGB) and ``px`` (packed)."""
         wm = self.world
-        self._ensure_padded()
+        self._refresh_maps()
         eye = float(cam.z)
         # keep the camera inside the padded area
         px = min(max(float(cam.x), 0.01), wm.w - 0.01)
@@ -459,290 +310,272 @@ class Renderer:
         if eye != cam.z:
             cam = replace(cam, z=eye)
         view = self._view(cam)
-        table, geo = self._visibility(cam, view, px, py, eye)
-        seg = table.ravel().take(view["lut"]).astype(np.intp)      # (W, H)
-
-        def pick(name):
-            return geo[name].take(seg)
-
-        kind = pick("kind")
-        p_h, p_mat, p_d = pick("h"), pick("mat"), pick("d")
-        is_sky = kind == self._SKY
-        is_top = kind == self._TOP
-        is_ceil = kind == self._CEIL
-        face_x = kind == self._FACE_X
-        is_face = kind >= self._FACE_X
-        inside = pick("inside")
-        any_in = inside.any()
-
-        # ---- where each pixel's own ray meets its surface
-        lat, ahead, rise, flat_len = view["lat"], view["ahead"], view["rise"], view["flat_len"]
-        cyaw, syaw = np.float32(math.cos(cam.yaw)), np.float32(math.sin(cam.yaw))
-        dir_x = (cyaw * ahead)[None, :] - (syaw * lat)[:, None]
-        dir_y = (syaw * ahead)[None, :] + (cyaw * lat)[:, None]
-        with np.errstate(divide="ignore", invalid="ignore"):
-            t_flat = (p_h - np.float32(eye)) / rise[None, :] * flat_len
-            t_face = np.where(face_x, (pick("plane") - np.float32(px)) / dir_x,
-                              (pick("plane") - np.float32(py)) / dir_y) * flat_len
-        # horizontal distance; pixels straddling an edge stay close to the ray that was marched
-        far = p_d * 1.02 + 0.03
-        dist = np.where(is_face, np.clip(np.nan_to_num(t_face, nan=0.0), p_d * 0.93 - 0.02, p_d * 1.08 + 0.02),
-                        np.where((t_flat > 0) & (t_flat < far), t_flat, far))
-        dist = np.maximum(dist, np.float32(1e-3))
-        depth = dist / flat_len
-        depth[is_sky] = np.inf
-        safe = np.where(is_sky, np.float32(0.0), depth)
-        wx = dir_x * safe + np.float32(px)
-        wy = dir_y * safe + np.float32(py)
-
-        # ---- texture coordinates
-        T = self.tex_size
-        tmask = T - 1
-        ax, ay = wx, wy
-        water = p_mat == int(M.WATER)
-        lava = p_mat == int(M.LAVA)
-        any_water, any_lava = water.any(), lava.any()
-        if any_water or any_lava:
-            ax = wx + np.where(water, t * 0.13 + 0.05 * np.sin(t * 1.3 + wy * 1.7), 0.0) \
-                + np.where(lava, t * 0.04, 0.0)
-            ay = wy + np.where(water, 0.04 * np.sin(t * 1.1 + wx * 2.1), 0.0) \
-                + np.where(lava, 0.03 * np.sin(t * 0.7 + wx), 0.0)
-        tu = (ax * T).astype(np.int32) & tmask
-        tv = (ay * T).astype(np.int32) & tmask
-        p_base = pick("base")
-        z = np.float32(eye) + rise[None, :] * safe
-        z = np.where(is_face, np.minimum(np.maximum(z, p_base), p_h - np.float32(1e-3)), p_h)
-        if self._any_hollow:
-            gap_hi = pick("gap_hi")
-            if gap_hi.any():
-                p_mat = np.where(is_face & (z < gap_hi) & (z > pick("gap_lo")), pick("shut"), p_mat)
-            # chimney breasts: the fire burns at the foot of the wall only
-            p_mat = np.where((p_mat == int(M.HEARTH)) & (z > 2.8), int(M.STONE_BRICK), p_mat)
-        along = np.where(face_x, wy, wx) - pick("cell")
-        fu = (np.clip(along, 0.0, 0.999) * T).astype(np.int32)
-        fv = (((-z / self.vscale.take(p_mat)) % 1.0) * T).astype(np.int32) & tmask
-        u_idx = np.where(is_face, fu, tu)
-        v_idx = np.where(is_face, fv, tv)
-        color = self.tex.reshape(-1, 3).take((p_mat.astype(np.intp) * T + u_idx) * T + v_idx, axis=0).astype(np.float32)
-
-        # ---- lighting
-        lit_top = p_h >= self._shadow_lookup(wx, wy) - 0.04
-        lit_face = z >= pick("shadow") - 0.04
-        nid = pick("nid")
-        face_light = np.where(lit_face, self.face_lit.take(nid), self.face_dark.take(nid))
-        face_light *= 0.72 + 0.28 * np.clip((z - p_base) * (1 / 0.6), 0.0, 1.0)
-        light = np.where(is_face, face_light, np.where(lit_top, np.float32(1.0), np.float32(SHADOW_DARKEN)))
-        if any_lava:
-            light = np.where(lava & is_top, 1.25 + 0.15 * np.sin(t * 3.0 + wx * 2.0), light)
-            light = np.where(lava & is_face, np.maximum(light, 1.0), light)
-        glass = (p_mat == int(M.STAINED_GLASS)) & is_face
-        light = np.where(glass, np.maximum(light, 0.95), light).astype(np.float32)
-        shadowed = np.where(is_face, ~lit_face, ~lit_top & is_top)
-        if any_in:
-            self._light_indoors(inside, light, color, wx, wy, nid, is_face, is_ceil, p_mat, z, p_base, t)
-            shadowed &= ~inside
-
-        # ---- decals on top surfaces
-        for dcl in decals:
-            self._apply_decal(dcl, color, is_top, p_h, wx, wy, depth)
-
-        # ---- fog toward the haze gradient
-        haze = view["haze"]
-        fog = np.clip((dist - self.fog_start) * (1.0 / (self.max_dist - self.fog_start)), 0.0, 1.0)
-        fog = fog * fog * (3 - 2 * fog)
-        color *= (light * (1.0 - fog))[..., None]
-        if shadowed.any():
-            color[..., 0] *= np.where(shadowed, np.float32(0.92), np.float32(1.0))
-            color[..., 2] *= np.where(shadowed, np.float32(1.07), np.float32(1.0))
-        color += haze * fog[..., None]
-
-        # ---- sky pixels
-        if is_sky.any():
-            sky_w = self.sky.shape[0]
-            az = cam.yaw + view["az"][is_sky]
-            scol = ((az * (1 / (2 * math.pi))) % 1.0 * sky_w).astype(np.int32) % sky_w
-            color[is_sky] = self.sky[scol, view["srow"][is_sky]]
-
-        self.depth = depth
-        self.is_top = is_top
-        self.surf_h = p_h
-        self.wx, self.wy = wx, wy
-        self.haze_px = haze
-
-        if sprites:
-            self._draw_sprites(color, cam, sprites, view)
-        np.minimum(color, 255.0, out=color)
-        np.maximum(color, 0.0, out=color)
-        self.frame = color.astype(np.uint8)
+        table, segs = look_around(self.grid, view, cam.yaw, px, py, eye, self.max_dist, self.portal_dist,
+                                  self._shadow_at)
+        surf = self._surfaces(segs, eye, px, py, t)
+        for strip in self.strips:
+            self._shade(strip, cam, view, table, segs, surf, px, py, eye, t, decals)
+        self._draw_sprites(cam, sprites, view, scenery)
         return self.frame
 
-    def _indoor_lookup(self, x, y):
-        lm = self.world.indoor_light
-        if lm is None:
-            return np.full(np.shape(x), 0.62, np.float32)
-        res = self.world.shadow_res
-        sx = np.clip((x * res).astype(np.int32), 0, lm.shape[0] - 1)
-        sy = np.clip((y * res).astype(np.int32), 0, lm.shape[1] - 1)
-        return lm[sx, sy]
+    def _shade(self, s: slice, cam, view, table, segs, surf, px, py, eye, t, decals) -> None:
+        """Work out the colour and depth of one strip of pixels."""
+        n = s.stop - s.start
+        f = [a[:n] for a in self._f]
+        i0, i1, i2, i3 = (a[:n] for a in self._i)
+        p0, p1, p2 = (a[:n] for a in self._p)
+        u0, u1, u2, u3, u4, u5 = (a[:n] for a in self._u)
+        mul, add, take = np.multiply, np.add, np.take
+        T = self.tex_size
 
-    def _light_indoors(self, inside, light, color, wx, wy, nid, is_face, is_ceil, mat, z, base, t) -> None:
+        seg = take(table, view["lut"][s], out=p0, mode="clip")
+        geo = take(surf["geo"], seg, axis=0, out=self._geo[:n], mode="clip")
+        per_gap, nearest, furthest, bottom, top, v_scale, face_shadow = (geo[:, k] for k in range(7))
+        np.copyto(i0, geo.view(I4)[:, 7])
+        flags = i0.astype(np.uint8)
+        some = int(np.bitwise_or.reduce(flags))                         # kinds of surfaces in this strip
+        # all-ones or all-zero words that select by integer arithmetic
+        is_x = np.negative(np.bitwise_and(i0, 1, out=i1), out=i1)
+        is_face = np.negative(np.bitwise_and(np.right_shift(i0, 1, out=i2), 1, out=i2), out=i2)
+
+        def select(mask, a, b, out):
+            """``a`` where the mask is set, else ``b`` (floats, by their bits)."""
+            o, bi = out.view(I4), b.view(I4)
+            np.bitwise_xor(a.view(I4), bi, out=i3)
+            np.bitwise_and(i3, mask, out=i3)
+            np.bitwise_xor(i3, bi, out=o)
+            return out
+
+        # ---- where each pixel's own ray meets its surface
+        cyaw, syaw = F4(math.cos(cam.yaw)), F4(math.sin(cam.yaw))
+        along, across, slope = view["along"][s], view["across"][s], view["slope"][s]
+        dir_x = np.subtract(mul(along, cyaw, out=f[0]), mul(across, syaw, out=f[2]), out=f[0])
+        dir_y = add(mul(along, syaw, out=f[1]), mul(across, cyaw, out=f[2]), out=f[1])
+        rate = select(is_x, dir_x, dir_y, f[2])
+        rate = select(is_face, rate, slope, f[2])
+        mul(rate, per_gap, out=rate)                                                     # 1 / distance
+        np.maximum(rate, nearest, out=rate)
+        np.minimum(rate, furthest, out=rate)
+        dist = np.divide(F4(1), rate, out=f[2])
+        depth = self.depth.reshape(-1)[s]
+        mul(dist, view["inv"][s], out=depth)
+        wx, wy = mul(dir_x, dist, out=f[0]), mul(dir_y, dist, out=f[1])
+        wx += F4(px)
+        wy += F4(py)
+        z = mul(slope, dist, out=f[3])
+        z += F4(eye)
+        np.maximum(z, bottom, out=z)
+        np.minimum(z, top, out=z)
+
+        # ---- texture coordinates
+        shadow, _, row, res, off = self._light_map()
+        # the sun's shadow falls on the ground at (x, y); walls know theirs already
+        np.copyto(i0, add(mul(wx, F4(res), out=f[5]), F4(off), out=f[5]), casting="unsafe")
+        i0 *= row
+        np.copyto(i3, add(mul(wy, F4(res), out=f[5]), F4(off), out=f[5]), casting="unsafe")
+        i0 += i3
+        np.copyto(p1, i0)
+        shade = take(shadow, p1, out=f[5], mode="clip")
+        np.copyto(f[6], face_shadow)
+        shade = select(is_face, f[6], shade, f[5])
+        shade -= F4(0.04)
+        lit = np.greater_equal(z, shade)
+        if some & 16:
+            wx, wy = self._ripple(np.flatnonzero(flags & 16), seg, segs, wx, wy, t, f[8], f[9])
+        u = select(is_x, wy, wx, f[5])
+        v = select(is_face, z, wy, f[6])
+        v *= v_scale
+        u *= F4(T)
+        u += F4(SHIFT)
+        v += F4(SHIFT)
+        np.copyto(i0, u, casting="unsafe")
+        np.copyto(i3, v, casting="unsafe")
+        i0 &= T - 1
+        i3 &= T - 1
+        i0 *= T
+        i0 += i3
+
+        # ---- lighting; the texture of a surface in the shade is a cooler one
+        two = add(seg, seg, out=p1)
+        two += lit
+        paint = take(surf["paint"], two, out=self._paint[:n], mode="clip").view(F4)
+        i0 += paint.view(I4)[1::2]
+        light = np.subtract(z, bottom, out=f[6])
+        light *= F4(AO_RISE)
+        light += F4(AO_FOOT)
+        np.minimum(light, F4(1), out=light)
+        light *= paint[0::2]
+        if some & 16:
+            j = np.flatnonzero(flags & 16)
+            j = j[segs.mat[seg[j]] == int(M.LAVA)]
+            light[j] *= 1 + F4(0.12) * np.sin(F4(t * 3.0) + f[0][j] * 2)
+        if some & 32:
+            self._openings(np.flatnonzero(flags & 32), seg, segs, surf["other"], z, light, i0)
+        if some & 8:
+            self._light_indoors(np.flatnonzero(flags & 8), seg, segs, surf["room"], light, f[0], f[1], z, t)
+        flat = np.right_shift(flags, 6, out=self.flat.reshape(-1)[s])
+        self.surface.reshape(-1)[s] = z
+        for dcl in decals:
+            self._apply_decal(dcl, light, flat, z, f[0], f[1])
+
+        # ---- fog toward the haze gradient, and out as packed colours
+        fog = np.subtract(dist, F4(self.fog_start), out=f[7])
+        fog *= F4(1 / (self.max_dist - self.fog_start))
+        np.maximum(fog, F4(0), out=fog)
+        np.minimum(fog, F4(1), out=fog)
+        k = np.subtract(F4(3), add(fog, fog, out=f[4]), out=f[4])
+        fog *= fog
+        fog *= k
+        light *= np.subtract(F4(256), mul(fog, F4(256), out=fog), out=f[4])
+        np.minimum(light, F4(256), out=light)
+        np.copyto(i3, light, casting="unsafe")
+        a = i3.view(U4)
+        np.copyto(i1, fog, casting="unsafe")
+        b = i1.view(U4)
+        np.copyto(p1, i0)
+        c = take(self.tex, p1, out=u0, mode="clip")
+        rb, g = np.bitwise_and(c, RB, out=u1), np.bitwise_and(c, G, out=u2)
+        rb *= a
+        g *= a
+        rb += mul(view["haze_rb"][s], b, out=u3)
+        g += mul(view["haze_g"][s], b, out=u3)
+        rb >>= 8
+        g >>= 8
+        rb &= RB
+        g &= G
+        out = np.bitwise_or(rb, g, out=self.px.reshape(-1)[s])
+        for dcl in decals:
+            if dcl.color is not None:
+                self._apply_ring(dcl, out, flat, z, f[0], f[1])
+
+        # ---- sky pixels
+        if some & 4:
+            j = np.flatnonzero(flags & 4)
+            if len(j):
+                sky_w, sky_h = self.sky_shape
+                col = (view["az"][s].take(j) + F4((cam.yaw % (2 * math.pi)) * sky_w / (2 * math.pi) + sky_w))
+                spot = col.astype(np.intp)
+                spot *= sky_h
+                spot += view["srow"][s].take(j)
+                out[j] = self.sky.take(spot)
+                depth[j] = np.inf
+
+    # ------------------------------------------------------- special surfaces
+    def _ripple(self, j, seg, segs, wx, wy, t, out_x, out_y):
+        """Water and lava flow: shift the texture under the pixels ``j``."""
+        np.copyto(out_x, wx)
+        np.copyto(out_y, wy)
+        x, y = wx[j], wy[j]
+        lava = segs.mat[seg[j]] == int(M.LAVA)
+        out_x[j] = x + np.where(lava, F4(t * 0.04), F4(t * 0.13 % 64) + F4(0.05) * np.sin(F4(t * 1.3) + y * F4(1.7)))
+        out_y[j] = y + np.where(lava, F4(0.03) * np.sin(F4(t * 0.7) + x), F4(0.04) * np.sin(F4(t * 1.1) + x * F4(2.1)))
+        return out_x, out_y
+
+    def _openings(self, j, seg, segs, other, z, light, texel) -> None:
+        """Part of a surface may be of another material: see ``_other_material``."""
+        if not len(j):
+            return
+        s, zj = seg[j], z[j]
+        low, high, mat = other
+        k = np.flatnonzero((zj > low.take(s)) & (zj < high.take(s)))
+        if not len(k):
+            return
+        j, s, zj = j[k], s[k], zj[k]
+        T = self.tex_size
+        old, new = segs.mat.take(s), mat.take(s)
+        at = texel[j]
+        row = ((SHIFT - zj * T / self.vscale.take(new)).astype(I4)) & (T - 1)
+        texel[j] = at - (at & (T - 1)) + row + (new - old) * T * T
+        light[j[old == int(M.HEARTH)]] *= GLOW                          # that texture is not stored brighter
+
+    def _other_material(self, segs):
+        """From which to which height surfaces show another material than their own, and which.
+
+        Distant doors and windows look shut, and fire burns at the foot of a chimney only.
+        """
+        hearth = segs.mat == int(M.HEARTH)
+        low = np.where(segs.closed, self.grid.floor.take(segs.next), F4(2.8))
+        high = np.where(segs.closed, self.grid.ceil.take(segs.next), np.where(hearth, F4(1e6), F4(-1e6)))
+        return low, high, np.where(segs.closed, self.grid.shut.take(segs.next), int(M.STONE_BRICK))
+
+    def _room_surfaces(self, segs) -> np.ndarray:
+        """For each surface: where to sample the light just in front of it (dx, dy), how much
+        of it comes back, and the foot of a wall."""
+        face, nid = segs.kind >= FACE_X, segs.nid
+        out = np.empty((len(nid), 4), F4)
+        out[:, 0] = np.where(face, self._off_x.take(nid), F4(0))
+        out[:, 1] = np.where(face, self._off_y.take(nid), F4(0))
+        out[:, 2] = np.where(face, self.face_in.take(nid), np.where(segs.kind == CEIL, F4(0.78), F4(1)))
+        out[:, 3] = np.where(face, segs.base, F4(-1e3))
+        return out
+
+    def _light_indoors(self, j, seg, segs, room, light, wx, wy, z, t) -> None:
         """Rooms are lit by their door, windows, hearth and candles, never by the sun."""
-        m = np.nonzero(inside)
-        n = nid[m]
-        face = is_face[m]
-        # sample just in front of walls, not inside them
-        ox = np.where(face, self._nx[n], 0.0)
-        oy = np.where(face, self._ny[n], 0.0)
-        lv = self._indoor_lookup(wx[m] + ox, wy[m] + oy)
-        lv = lv * np.where(face, self.face_in[n] * (0.8 + 0.2 * np.clip((z[m] - base[m]) * 2.0, 0, 1)),
-                           np.where(is_ceil[m], 0.78, 1.0))
-        glow = mat[m] == int(M.HEARTH)
-        lv = np.where(glow & face, 1.12 + 0.1 * math.sin(t * 9.0) * math.sin(t * 5.3), lv)
-        light[m] = lv
-        color[m] *= np.asarray((1.06, 0.98, 0.86), np.float32)
+        if not len(j):
+            return
+        _, rooms, row, res, off = self._light_map()
+        s, zj = seg[j], z[j]
+        q = room.take(s, axis=0)
+        x, y = wx[j], wy[j]
+        x += q[:, 0]
+        y += q[:, 1]
+        x *= F4(res)
+        y *= F4(res)
+        x += F4(off)
+        y += F4(off)
+        at = x.astype(I4)
+        at *= row
+        at += y.astype(I4)
+        lv = rooms.take(at, mode="clip")
+        lv *= q[:, 2]
+        foot = zj - q[:, 3]
+        foot *= F4(0.4)
+        foot += F4(0.8)
+        lv *= np.minimum(foot, F4(1), out=foot)
+        fire = np.flatnonzero(segs.mat.take(s) == int(M.HEARTH))
+        if len(fire):
+            fire = fire[(zj[fire] <= 2.8) & (segs.kind[s[fire]] >= FACE_X)]
+            lv[fire] = (1.12 + 0.1 * math.sin(t * 9.0) * math.sin(t * 5.3)) / GLOW
+        light[j] = lv
 
     # ------------------------------------------------------------- decals
-    def _apply_decal(self, d: Decal, color, is_top, p_h, wx, wy, depth):
-        dd = (wx - d.x) ** 2 + (wy - d.y) ** 2
-        m = is_top & (dd < d.r * d.r) & (np.abs(p_h - d.z) < 0.35)
-        if not m.any():
-            return
-        k = d.strength
-        if d.mode == "darken":
-            fall = np.clip(1.0 - np.sqrt(dd[m]) / d.r, 0, 1) * 1.6
-            color[m] *= (1 - k * np.clip(fall, 0, 1))[:, None]
-        elif d.mode == "ring":
-            ring = np.abs(np.sqrt(dd[m]) - d.r * 0.8) < d.r * 0.18
-            c = color[m]
-            c[ring] = c[ring] * (1 - k) + np.asarray(d.color, np.float32) * k
-            color[m] = c
-        else:  # add
-            fall = np.clip(1.0 - np.sqrt(dd[m]) / d.r, 0, 1)
-            color[m] += np.asarray(d.color, np.float32) * (k * fall)[:, None]
+    @staticmethod
+    def _under(d: Decal, flat, z, wx, wy):
+        """Pixels on which a decal lies, and how far each is from its centre."""
+        dd = (wx - F4(d.x)) ** 2 + (wy - F4(d.y)) ** 2
+        j = np.flatnonzero((dd < d.r * d.r) & (flat == 1) & (np.abs(z - F4(d.z)) < 0.35))
+        return j, np.sqrt(dd[j]) / F4(d.r)
+
+    def _apply_decal(self, d: Decal, light, flat, z, wx, wy) -> None:
+        if d.color is None:
+            j, k = self._under(d, flat, z, wx, wy)
+            if len(j):
+                light[j] *= 1 - d.strength * np.minimum((1 - k) * 1.6, 1)
+
+    def _apply_ring(self, d: Decal, out, flat, z, wx, wy) -> None:
+        j, k = self._under(d, flat, z, wx, wy)
+        j = j[np.abs(k - 0.85) < 0.1]
+        if len(j):
+            w = U4(max(0.0, min(1.0, d.strength)) * 256)
+            out[j] = blend(out[j], U4(256) - w, U4(d.color[0] << 16 | d.color[1] << 8 | d.color[2]), w)
 
     # ------------------------------------------------------------- sprites
-    def _draw_sprites(self, out, cam: Camera, sprites, view) -> None:
-        """Upright billboards that turn with the yaw, seen through the tilted camera."""
-        W, H = self.w, self.h
-        f = self.focal(cam)
-        dirx, diry = math.cos(cam.yaw), math.sin(cam.yaw)
-        cp, sp = math.cos(cam.pitch), math.sin(cam.pitch)
-        ahead_px, rise_px, lat_px = view["ahead"], view["rise"], view["lat"]
-        items = []
+    def _draw_sprites(self, cam: Camera, sprites, view, scenery) -> None:
+        boards = []
         for s in sprites:
-            rx, ry = s.x - cam.x, s.y - cam.y
-            dist = rx * dirx + ry * diry
             if isinstance(s, ScreenSprite):
-                items.append((dist, 0.0, s))
-                continue
-            if dist < 0.2 or dist > self.max_dist:
-                continue
-            lateral = -rx * diry + ry * dirx
-            if abs(lateral) > dist * 6 + 8:
-                continue
-            items.append((dist, lateral, s))
-        items.sort(key=lambda it: -it[0])             # far to near
-        for dist, lateral, s in items:
-            if isinstance(s, ScreenSprite):
-                self._draw_picture(out, cam, s)
-                continue
-            img = s.image
-            width = s.width if s.width is not None else s.height * img.aspect
-            z0 = s.z - cam.z
-            z1 = z0 + s.height
-            # screen rows of the billboard's top and bottom edge
-            d0, d1 = dist * cp + z0 * sp, dist * cp + z1 * sp        # their camera depths
-            if d0 <= 0.05 and d1 <= 0.05:
-                continue
-            top = H / 2 - (z1 * cp - dist * sp) / d1 * f if d1 > 0.05 else (0.0 if sp < 0 else H)
-            bot = H / 2 - (z0 * cp - dist * sp) / d0 * f if d0 > 0.05 else (H if sp > 0 else 0.0)
-            y0 = max(0, int(math.ceil(top - 0.5)))
-            y1 = min(H, int(math.ceil(bot - 0.5)))
-            if y0 >= y1:
-                continue
-            # depth along the view axis, per row (constant when the camera is level)
-            depth = dist / np.maximum(ahead_px[y0:y1], 1e-3)
-            near, far = float(depth.min()), float(depth.max())
-            l0, l1 = lateral - width / 2, lateral + width / 2
-            left = W / 2 + min(l0 / near, l0 / far) * f
-            right = W / 2 + max(l1 / near, l1 / far) * f
-            x0 = max(0, int(math.ceil(left - 0.5)))
-            x1 = min(W, int(math.ceil(right - 0.5)))
-            if x0 >= x1:
-                continue
-            zbuf = self.depth[x0:x1, y0:y1]
-            if near >= float(zbuf.max()):
-                continue                                 # completely behind walls
-            ty = ((z1 - rise_px[y0:y1] * depth) / s.height * img.h).astype(np.int32)
-            np.clip(ty, 0, img.h - 1, out=ty)
-            lat = lat_px[x0:x1]
-            if (far / near - 1.0) * max(abs(left - W / 2), abs(right - W / 2)) < 0.6:
-                tx = ((lat * ((near + far) / 2) - l0) / width * img.w).astype(np.int32)
-                np.clip(tx, 0, img.w - 1, out=tx)
-                pick = np.ix_(tx, ty)
-                mask = img.mask[pick]
+                draw_picture(self.px, self.depth, view, self.world, s, self.fog)
             else:
-                txf = (lat[:, None] * depth[None, :] - l0) / width * img.w
-                tx = txf.astype(np.int32)
-                on = (txf >= 0) & (tx < img.w)
-                np.clip(tx, 0, img.w - 1, out=tx)
-                pick = (tx, np.broadcast_to(ty[None, :], tx.shape))
-                mask = img.mask[pick] & on
-            depth2 = np.broadcast_to(depth[None, :], zbuf.shape)
-            mask = mask & (depth2 < zbuf)
-            if not mask.any():
-                continue
-            region = out[x0:x1, y0:y1]
-            if s.blend == "shadow":
-                region[mask] *= (1.0 - 0.45 * s.shade)
-                continue
-            c = img.rgb[pick][mask].astype(np.float32)
-            shade = s.shade
-            if not s.fullbright:
-                if self._any_hollow and self.world.indoors(s.x, s.y, s.z + 0.2):
-                    shade *= float(self._indoor_lookup(np.float32(s.x), np.float32(s.y)))
-                elif self.world.shadow is not None and \
-                        s.z + s.height * 0.6 < self.world.shadow_height(s.x, s.y):
-                    shade *= SHADOW_DARKEN + 0.1
-            c *= shade
-            if s.tint is not None:
-                c *= np.asarray(s.tint, np.float32) / 255.0
-            if s.flash > 0:
-                c = c * (1 - s.flash) + 255.0 * s.flash
-            away = math.hypot(dist, lateral)
-            fog = min(1.0, max(0.0, (away - self.fog_start) / (self.max_dist - self.fog_start)))
-            fog = fog * fog * (3 - 2 * fog)
-            if s.blend == "add":
-                region[mask] += c * (1 - fog)
-                continue
-            if fog > 0:
-                c = c * (1 - fog) + self.haze_px[x0:x1, y0:y1][mask] * fog
-            region[mask] = c
-            zbuf[mask] = depth2[mask]
-
-    def _draw_picture(self, out, cam: Camera, s: ScreenSprite) -> None:
-        area = np.s_[s.x0:s.x0 + s.mask.shape[0], s.y0:s.y0 + s.mask.shape[1]]
-        zbuf = self.depth[area]
-        mask = s.mask & (s.depth < zbuf + 0.25)          # feet and bellies may sink into the ground a little
-        if not mask.any():
-            return
-        c = s.rgb[mask].astype(np.float32)
-        if self.world.shadow is not None and s.z < self.world.shadow_height(s.x, s.y):
-            c *= SHADOW_DARKEN + 0.1
-        if s.flash > 0:
-            c = c * (1 - s.flash) + 255.0 * s.flash
-        depth = s.depth[mask]
-        fog = np.clip((depth - self.fog_start) / (self.max_dist - self.fog_start), 0.0, 1.0)
-        fog = (fog * fog * (3 - 2 * fog))[:, None]
-        out[area][mask] = c * (1 - fog) + self.haze_px[area][mask] * fog
-        zbuf[mask] = np.minimum(zbuf[mask], depth)
+                boards.append(s)
+        lists = [scenery] if scenery is not None and len(scenery.items) else []
+        if boards:
+            lists.append(SpriteList(self.world, boards))
+        draw_sprites(self.px, self.depth, cam, view, lists, self.focal(cam), self.fog, self.max_dist)
 
     # ------------------------------------------------------------- particles
-    def draw_particles(self, frame: np.ndarray, cam: Camera, pts: np.ndarray,
-                       colors: np.ndarray, sizes: np.ndarray) -> None:
-        """Splat particles (N,3 world positions) as small squares with a depth test.
+    def draw_particles(self, cam: Camera, pts: np.ndarray, colors: np.ndarray, sizes: np.ndarray) -> None:
+        """Splat particles (N, 3 world positions) as small squares with a depth test.
 
-        ``frame`` is the uint8 frame returned by :meth:`render` (modified in place).
         ``sizes`` are world radii.
         """
         if len(pts) == 0:
@@ -751,30 +584,26 @@ class Renderer:
         f = self.focal(cam)
         dirx, diry = math.cos(cam.yaw), math.sin(cam.yaw)
         cp, sp = math.cos(cam.pitch), math.sin(cam.pitch)
-        rx = pts[:, 0] - cam.x
-        ry = pts[:, 1] - cam.y
-        rz = pts[:, 2] - cam.z
+        rx, ry, rz = pts[:, 0] - cam.x, pts[:, 1] - cam.y, pts[:, 2] - cam.z
         ahead = rx * dirx + ry * diry
         depth = ahead * cp + rz * sp
-        ok = depth > 0.2
-        if not ok.any():
-            return
-        k = f / depth[ok]
-        sx = W / 2 + (-rx * diry + ry * dirx)[ok] * k
-        sy = H / 2 - (rz * cp - ahead * sp)[ok] * k
+        ok = np.flatnonzero(depth > 0.2)
         depth = depth[ok]
-        cols = colors[ok]
-        rad = np.clip(sizes[ok] * k, 0.5, 6.0)
-        r_int = np.maximum(1, np.round(rad)).astype(np.int32)
-        for r in np.unique(r_int):
-            sel = r_int == r
-            offs = np.arange(-(r // 2), r - r // 2)
-            ox, oy = np.meshgrid(offs, offs, indexing="ij")
-            X = (sx[sel][:, None].astype(np.int32) + ox.ravel()[None, :])
-            Y = (sy[sel][:, None].astype(np.int32) + oy.ravel()[None, :])
-            D = np.repeat(depth[sel][:, None], X.shape[1], axis=1)
-            C = np.repeat(cols[sel][:, None, :], X.shape[1], axis=1)
-            inside = (X >= 0) & (X < W) & (Y >= 0) & (Y < H)
-            X, Y, D, C = X[inside], Y[inside], D[inside], C[inside]
-            vis = D < self.depth[X, Y]
-            frame[X[vis], Y[vis]] = C[vis]
+        k = f / depth
+        x = W / 2 + (-rx * diry + ry * dirx)[ok] * k
+        y = H / 2 - (rz * cp - ahead * sp)[ok] * k
+        on = np.flatnonzero((x > -8) & (x < W + 8) & (y > -8) & (y < H + 8))
+        if not len(on):
+            return
+        ok, depth, x, y = ok[on], depth[on], x[on], y[on]
+        size = np.maximum(1, np.round(np.clip(sizes[ok] * k[on], 0.5, 6.0))).astype(np.intp)
+        # one entry per pixel of every square
+        n = size * size
+        who = np.repeat(np.arange(len(n)), n)
+        i, j = np.divmod(np.arange(len(who)) - np.repeat(np.cumsum(n) - n, n), size[who])
+        X = x.astype(np.intp)[who] - (size // 2)[who] + i
+        Y = y.astype(np.intp)[who] - (size // 2)[who] + j
+        inside = np.flatnonzero((X >= 0) & (X < W) & (Y >= 0) & (Y < H))
+        who, spot = who[inside], X[inside] * H + Y[inside]
+        vis = np.flatnonzero(depth[who] < self.depth.ravel()[spot])
+        self.px.ravel()[spot[vis]] = pack(colors[ok])[who[vis]]

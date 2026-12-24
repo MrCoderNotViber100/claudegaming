@@ -286,6 +286,14 @@ class World:
             light[x0 * res:x1 * res, y0 * res:y1 * res] = 1.08 * (1.0 - np.exp(-1.35 * val))
         self.indoor_light = light
 
+    def room_light(self, x: float, y: float) -> float:
+        """Brightness of the room at (x, y), as baked by :meth:`light_rooms`."""
+        lm = self.indoor_light
+        if lm is None:
+            return 0.62
+        res = self.shadow_res
+        return float(lm[min(max(int(x * res), 0), lm.shape[0] - 1), min(max(int(y * res), 0), lm.shape[1] - 1)])
+
     def shadow_height(self, x: float, y: float) -> float:
         if self.shadow is None:
             return -1e3

@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pygame
 
-from .renderer import SpriteImage
+from .sprites import SpriteImage
 
 
 def _surf(w: int, h: int) -> pygame.Surface:

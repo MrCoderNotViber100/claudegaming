@@ -45,9 +45,13 @@ named by `$DRAGONSPIRE_HOME`).
 **A 3D world from a heightmap.** Every cell of the 232 × 180 m map has a height, a wall
 material and a roof material, and cells can be hollow, with a floor and a ceiling. From that
 the raycaster draws streets, houses you can walk into, tall towers, city walls and the
-mountains behind them, in true perspective however far you look up or down. It adds sun shadows, fog, a sky with clouds,
-billboard sprites with depth testing, decals and particles. Pick Low, Medium, High or Ultra
-quality in Settings.
+mountains behind them, in true perspective however far you look up or down. It adds sun
+shadows, fog, a sky with clouds, billboard sprites with depth testing, decals and particles.
+
+**Speed.** Whole matrices of rays are followed at once and colours are mixed as packed
+integers, so plain Python and numpy draw a frame in about 11 ms on a laptop-class processor
+at Medium quality. Settings has the quality (Low, Medium, High, Ultra) and the frame rate
+limit (60 to unlimited); F3 shows the current rate.
 
 ![Rooftops](docs/screenshots/02_rooftops.png)
 
@@ -135,7 +139,9 @@ wounds.
 
 | Module | What it does |
 |--------|--------------|
-| `dragonspire/renderer.py` | the numpy heightmap raycaster: terrain, sprites, decals, particles |
+| `dragonspire/renderer.py` | the numpy raycaster: exact perspective, light, fog, decals, particles |
+| `dragonspire/visibility.py` | what can be seen from where: all rays through the height map at once |
+| `dragonspire/sprites.py` | billboards: people, trees, props, drawn together from one atlas |
 | `dragonspire/world.py`, `worldgen.py` | the height/material map and the town of Eldmoor |
 | `dragonspire/farmland.py`, `landscape.py`, `lair.py` | the village and fields, scenery shared by all, the dragon's nest |
 | `dragonspire/player.py` | first-person physics and every parkour move |

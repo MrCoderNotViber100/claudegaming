@@ -89,6 +89,6 @@ class Particles:
         k = (1.0 - self.life / np.maximum(self.max_life, 1e-4))[:, None]
         return (self.col * (1 - k) + self.col_end * k).clip(0, 255).astype(np.uint8)
 
-    def draw(self, renderer, frame, cam) -> None:
+    def draw(self, renderer, cam) -> None:
         if len(self.life):
-            renderer.draw_particles(frame, cam, self.pos, self.colors(), self.size)
+            renderer.draw_particles(cam, self.pos, self.colors(), self.size)

@@ -195,3 +195,41 @@ def test_the_cast_is_busy_and_well_dressed():
             assert life.get(key, "idle") in ACTIONS, nid
     jobs = {life["job"] for life in story.LIFE.values() if "job" in life}
     assert len(jobs) >= 14
+
+
+# ------------------------------------------------------- pictures are painted ahead of need, a few at a time
+STYLES = story.STYLES
+
+
+def test_a_budget_spreads_painting_over_frames():
+    art = NpcArt()
+    style = STYLES["guard"]
+    art.sprite("guard", style, "front", ("walk", 0))            # known already
+    art.next_frame()
+    painted = len(art.cache)
+    shown = [art.sprite("guard", style, "front", ("walk", i)) for i in range(1, 6)]
+    assert len(art.cache) <= painted + 1                        # one new picture at the most ...
+    assert all(s.image is not None for s in shown)              # ... yet there is something to show for each
+    for _ in range(60):
+        art.next_frame()
+        for i in range(6):
+            art.sprite("guard", style, "front", ("walk", i))
+    pics = {id(art.sprite("guard", style, "front", ("walk", i)).image) for i in range(6)}
+    assert len(pics) == 6                                       # in the end every step has its own
+
+
+def test_a_stand_in_shows_the_same_person_from_the_same_side():
+    art = NpcArt()
+    for key in ("guard", "farmer"):
+        art.sprite(key, STYLES[key], "front", ("idle", 0))
+        art.sprite(key, STYLES[key], "back", ("idle", 0))
+    art.next_frame()
+    art.sprite("guard", STYLES["guard"], "back", ("walk", 1))   # uses up the budget
+    got = art.sprite("farmer", STYLES["farmer"], "back", ("walk", 3))
+    assert got is art.cache[("farmer", "back", ("idle", 0))]
+
+
+def test_without_a_budget_every_picture_is_exact():
+    art = NpcArt()
+    a, b = (art.sprite("guard", STYLES["guard"], "front", ("walk", i)) for i in (0, 3))
+    assert a is not b and len(art.cache) == 2

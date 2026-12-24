@@ -62,6 +62,8 @@ class Dragon:
         self.rng = random.Random(seed)
         self.hp = MAX_HP
         self.max_hp = MAX_HP
+        self.hide = None              # its colours (see dragon_art); None is Vyrmathax' own red
+        self.size = 1.0
         self.enraged = False
         self.colliders: list = []
         self._pending: list = []

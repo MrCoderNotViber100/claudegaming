@@ -5,10 +5,10 @@ from __future__ import annotations
 import math
 import os
 import random
-from collections import defaultdict
 
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
+import numpy as np  # noqa: E402
 import pygame  # noqa: E402
 
 from . import story  # noqa: E402
@@ -16,7 +16,7 @@ from .animals import Animal, build_animal_art  # noqa: E402
 from .audio import Audio  # noqa: E402
 from .challenges import RooftopRun  # noqa: E402
 from .combat import Ballista, FirePatch, sword_strike, update_fire, update_projectiles  # noqa: E402
-from .config import (DEFAULT_QUALITY, MAX_DIST, QUALITY_PRESETS, TARGET_FPS, TEX_SIZE,  # noqa: E402
+from .config import (DEFAULT_QUALITY, MAX_DIST, QUALITY_PRESETS, TEX_SIZE,  # noqa: E402
                      TITLE, WINDOW_SIZE)
 from .cutscene import Cutscene, firework  # noqa: E402
 from .cutscenes import HERO_SPOT, ending, opening  # noqa: E402
@@ -32,7 +32,8 @@ from .particles import Particles  # noqa: E402
 from .player import InputState, Player  # noqa: E402
 from .props import build_prop_images, build_sail_images  # noqa: E402
 from .quests import QUESTS, QuestTracker, active_quests, objective  # noqa: E402
-from .renderer import Decal, Renderer, SpriteInstance  # noqa: E402
+from .renderer import MASKS, Decal, Renderer  # noqa: E402
+from .sprites import SpriteInstance, SpriteList  # noqa: E402
 from .state import GameState  # noqa: E402
 from .textures import build_sky, build_textures  # noqa: E402
 from . import save as savefile  # noqa: E402
@@ -583,15 +584,15 @@ class Game:
             self.renderer = Renderer(self.world, self.textures, self.sky, self.haze, rw, rh)
         else:
             self.renderer.set_resolution(rw, rh)
-        self.frame_surf = pygame.Surface((rw, rh))
+        self.frame_surf = pygame.Surface((rw, rh), 0, 32, MASKS)
 
     def _build_prop_index(self) -> None:
-        self.prop_chunks = defaultdict(list)
+        """Everything that stands still, as one list for the renderer."""
+        out = []
         for i, p in enumerate(self.town.props):
             variants = self.prop_images[p.kind]
-            img = variants[i % len(variants)]
-            inst = SpriteInstance(p.x, p.y, p.z, p.height, img)
-            self.prop_chunks[(int(p.x) // 8, int(p.y) // 8)].append(inst)
+            out.append(SpriteInstance(p.x, p.y, p.z, p.height, variants[i % len(variants)]))
+        self.scenery = SpriteList(self.world, out)
 
     def find_spot(self, x: float, y: float, radius: float = 3.0, clearance: float = 0.45):
         """Nearest flat, dry, unobstructed standing spot near (x, y) at street level."""
@@ -644,6 +645,7 @@ class Game:
             npc.style_key = style_key
             npc.update(0.0, self.world, self.player, self.rng)
             self.npcs.append(npc)
+        self.npc_art.prepare(self.npcs)
 
     def _spawn_animals(self) -> None:
         self.animals = []
@@ -778,24 +780,6 @@ class Game:
         p.pitch += (want_pitch - p.pitch) * k
 
     # ----------------------------------------------------------------- world
-    def visible_sprites(self, cam) -> list:
-        out = []
-        cx, cy = int(cam.x) // 8, int(cam.y) // 8
-        rad = int(MAX_DIST // 8) + 1
-        dx, dy = math.cos(cam.yaw), math.sin(cam.yaw)
-        lim = (MAX_DIST + 6) ** 2
-        for gx in range(cx - rad, cx + rad + 1):
-            for gy in range(cy - rad, cy + rad + 1):
-                chunk = self.prop_chunks.get((gx, gy))
-                if not chunk:
-                    continue
-                ox, oy = gx * 8 + 4 - cam.x, gy * 8 + 4 - cam.y
-                if ox * dx + oy * dy < -7 or ox * ox + oy * oy > lim:
-                    continue
-                out.extend(chunk)
-        out.extend(self.dynamic_sprites(cam))
-        return out
-
     def beast_sprite(self, a: Animal, cam) -> SpriteInstance:
         img = self.animal_art[(a.kind, *a.frame(), a.view_for(cam.x, cam.y))]
         return SpriteInstance(a.x, a.y, a.z, a.height, img, tag=a)
@@ -821,13 +805,8 @@ class Game:
         if stage is not None:
             return stage.sprites(cam)
         out = []
-        lim = MAX_DIST * MAX_DIST
         fx, fy = math.cos(cam.yaw), math.sin(cam.yaw)
-
-        def visible(x, y):
-            dx, dy = x - cam.x, y - cam.y
-            return dx * dx + dy * dy <= lim and dx * fx + dy * fy >= -1.0
-
+        visible = cam.field(MAX_DIST, self.renderer.h / self.renderer.w)
         for npc in self.npcs:
             if not visible(npc.x, npc.y):
                 continue
@@ -1214,6 +1193,12 @@ class Game:
             out.append(Decal(f.x, f.y, f.r, f.z, strength=0.55))
         return out
 
+    def render_view(self, cam, t: float | None = None):
+        """The world as seen by a camera, without the interface: an RGB picture [x, y]."""
+        self.npc_art.next_frame()
+        return self.renderer.render(cam, self.dynamic_sprites(cam), self.time if t is None else t, self.decals(),
+                                    self.scenery)
+
     def draw_world(self) -> None:
         cam = self.current_camera()
         if self.shake > 0.01 and not self.scenes:
@@ -1222,10 +1207,14 @@ class Game:
             cam.yaw += self.rng.uniform(-0.012, 0.012) * k
             cam.pitch += self.rng.uniform(-0.012, 0.012) * k
         show = self.stage() or self
-        frame = self.renderer.render(cam, self.visible_sprites(cam), show.time, self.decals())
-        show.particles.draw(self.renderer, frame, cam)
-        pygame.surfarray.blit_array(self.frame_surf, frame)
+        self.render_view(cam, show.time)
+        show.particles.draw(self.renderer, cam)
+        pygame.surfarray.blit_array(self.frame_surf, self.renderer.px.view(np.int32))
         view = self.frame_surf
+        if show is not self:
+            tone = self.top_scene().tone()
+            if tone != (255, 255, 255):
+                view.fill(tone, special_flags=pygame.BLEND_RGB_MULT)
         if abs(cam.roll) > 0.004:
             w, h = view.get_size()
             rot = pygame.transform.rotozoom(view, math.degrees(cam.roll), 1.12)
@@ -1388,7 +1377,7 @@ class Game:
     def run(self) -> None:
         self.boot()
         while self.running:
-            dt = min(self.clock.tick(TARGET_FPS) / 1000.0, 0.05)
+            dt = min(self.clock.tick(self.settings.max_fps) / 1000.0, 0.05)
             self.fps = self.clock.get_fps()
             self.frame(dt, pygame.event.get())
             pygame.display.flip()

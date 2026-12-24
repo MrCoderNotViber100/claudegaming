@@ -1,5 +1,7 @@
 import math
 
+import pytest
+
 from dragonspire.config import EYE_HEIGHT, PLAYER_RADIUS
 from dragonspire.player import InputState, Player
 from dragonspire.world import World
@@ -242,3 +244,17 @@ def test_standing_still_refills_stamina():
     p.stamina = 40.0
     run(p, w, 1.5)
     assert p.stamina > 60.0
+
+
+@pytest.mark.parametrize("fps", [20, 30, 60, 144, 400])
+def test_jumps_are_the_same_at_every_frame_rate(fps):
+    world = World(40, 40)
+    p = Player(20.0, 20.0, 0.0, 0.0)
+    top, landed = 0.0, None
+    for i in range(int(1.5 * fps)):
+        p.update(1 / fps, InputState(jump=i == 0), world)
+        top = max(top, p.z)
+        if i > 1 and landed is None and p.on_ground:
+            landed = i / fps
+    assert top == pytest.approx(1.383, abs=0.03)
+    assert landed == pytest.approx(0.709, abs=0.06)

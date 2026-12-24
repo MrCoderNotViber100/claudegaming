@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 
 from dragonspire.materials import M
-from dragonspire.renderer import Camera, Renderer, SpriteImage, SpriteInstance
+from dragonspire.renderer import Camera, Renderer
+from dragonspire.sprites import SpriteImage, SpriteInstance
 from dragonspire.textures import build_sky, build_textures
 from dragonspire.world import World
 
@@ -143,3 +144,33 @@ def house_world():
 ])
 def test_hollow_houses_match_the_reference(assets, cam):
     compare(house_world(), assets, cam)
+
+
+@pytest.mark.parametrize("pitch", [-1.1, -0.4, 0.0, 0.5, 1.2])
+def test_field_of_view_test_never_drops_anything_on_the_screen(assets, pitch):
+    r = make(World(64, 64), assets)
+    cam = Camera(32.0, 32.0, 6.0, 0.8, pitch)
+    seen = cam.field(40.0, H / W)
+    rng = np.random.default_rng(3)
+    dropped = 0
+    for x, y, z in rng.uniform((0, 0, 0), (64, 64, 12), (3000, 3)):
+        p = r.project(cam, x, y, z)
+        on_screen = p is not None and 0 <= p[0] < W and 0 <= p[1] < H and math.hypot(x - 32, y - 32) < 40
+        dropped += not seen(x, y)
+        assert seen(x, y) or not on_screen
+    if abs(pitch) < 0.5:
+        assert dropped > 1500                   # and most of what is not
+
+
+@pytest.fixture(scope="module")
+def eldmoor():
+    from dragonspire.worldgen import build_eldmoor
+    return build_eldmoor().world
+
+
+@pytest.mark.parametrize("x,y,yaw,pitch", [
+    (64.0, 94.5, -1.57, 0.0), (76.3, 71.4, -1.55, 0.0), (76.3, 71.4, 1.2, 0.4), (112.3, 98.3, 2.19, -0.53),
+    (203.03, 98.76, 1.45, 0.42),        # right below the eaves of a house
+])
+def test_the_town_matches_the_reference(assets, eldmoor, x, y, yaw, pitch):
+    compare(eldmoor, assets, Camera(x, y, float(eldmoor.height_at(x, y)) + 1.6, yaw, pitch))

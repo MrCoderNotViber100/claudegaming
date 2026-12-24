@@ -7,7 +7,7 @@ import math
 from dataclasses import asdict, dataclass, fields
 from typing import ClassVar
 
-from .config import QUALITY_PRESETS
+from .config import DEFAULT_LIMIT, DEFAULT_QUALITY, FRAME_LIMITS, QUALITY_PRESETS
 from .save import data_dir
 
 
@@ -16,7 +16,8 @@ class Settings:
     sensitivity: float = 1.0
     invert_y: bool = False
     fov: int = 77
-    quality: str = "medium"
+    quality: str = DEFAULT_QUALITY
+    frame_limit: str = DEFAULT_LIMIT      # pictures per second, at most
     master_volume: float = 0.8
     music_volume: float = 0.5
     sfx_volume: float = 0.8
@@ -35,8 +36,15 @@ class Settings:
             v = min(max(v, lo), hi)
             setattr(self, name, int(round(v)) if name == "fov" else float(v))
         if self.quality not in QUALITY_PRESETS:
-            self.quality = "medium"
+            self.quality = DEFAULT_QUALITY
+        if self.frame_limit not in FRAME_LIMITS:
+            self.frame_limit = DEFAULT_LIMIT
         return self
+
+    @property
+    def max_fps(self) -> int:
+        """For ``Clock.tick``: 0 is as many as the machine can do."""
+        return FRAME_LIMITS[self.frame_limit]
 
     @property
     def plane(self) -> float:

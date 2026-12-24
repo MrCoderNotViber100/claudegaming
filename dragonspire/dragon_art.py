@@ -1,4 +1,4 @@
-"""Painting Vyrmathax: a small 3D model drawn straight into the camera's view.
+"""Painting a dragon: a small 3D model drawn straight into the camera's view.
 
 The pose from :mod:`dragon_anim` becomes spheres, membranes, bones and horns.  They
 are projected with the real camera, painted far to near, and handed to the renderer
@@ -14,21 +14,11 @@ import numpy as np
 import pygame
 
 from .dragon_anim import tilt
-from .renderer import ScreenSprite
-
-BODY = (124, 30, 24)
-BODY_HI = (190, 66, 42)
-BELLY = (214, 138, 70)
-JAW = (88, 22, 18)
-SPIKE = (70, 16, 14)
-MEMBRANE = (150, 44, 34)
-BONE = (72, 18, 15)
-HORN = (226, 206, 168)
-EYE = (255, 214, 70)
-MOUTH = (255, 150, 40)
+from .sprites import OPAQUE, ScreenSprite, pack, unpack
 
 NEAR = 0.35                                   # nothing closer than this is drawn
 LIGHT = np.array([-0.45, -0.35, 0.82])        # towards the sun, world axes
+ARGB = (0xFF0000, 0xFF00, 0xFF, 0xFF000000)
 DEPTH_UNIT = 200.0                            # depth map steps per metre
 
 
@@ -38,6 +28,23 @@ def _mix(c0, c1, t):
 
 def _shade(c, k):
     return tuple(max(0, min(255, int(v * k))) for v in c)
+
+
+class Hide:
+    """The colours of a dragon, and the shades of them that its painter needs."""
+
+    def __init__(self, body, light, belly, jaw, spike, membrane, bone, horn=(226, 206, 168), eye=(255, 214, 70),
+                 glow=(255, 120, 30), mouth=(255, 150, 40), fire=((255, 210, 120), (255, 245, 190))):
+        self.spike, self.membrane, self.bone, self.horn = spike, membrane, bone, horn
+        self.eye, self.glow, self.mouth, self.fire = eye, glow, mouth, fire
+        self.bone_light = _mix(bone, light, 0.45)
+        # each kind of ball: its dark side, itself, the lit spot, the belly
+        self.ball = {kind: (_shade(c, 0.76), c, _mix(c, light, 0.75), _mix(belly, c, 0.35))
+                     for kind, c in (("body", body), ("leg", _mix(body, spike, 0.25)), ("jaw", jaw))}
+
+
+VYRMATHAX = Hide(body=(124, 30, 24), light=(190, 66, 42), belly=(214, 138, 70), jaw=(88, 22, 18), spike=(70, 16, 14),
+                 membrane=(150, 44, 34), bone=(72, 18, 15))
 
 
 def _spline(points: np.ndarray, per: int) -> np.ndarray:
@@ -50,12 +57,13 @@ def _spline(points: np.ndarray, per: int) -> np.ndarray:
     return np.concatenate([out.reshape(-1, points.shape[1]), points[-1:]])
 
 
-def build_model(pose: dict) -> tuple:
+def build_model(pose: dict, hide: Hide = VYRMATHAX) -> tuple:
     """(spheres, polygons, bones) in the body frame.
 
     spheres: list of (x, y, z, r, kind); polygons: (points, colour, kind); bones: (a, b, width).
     """
     balls, polys, bones = [], [], []
+    SPIKE, MEMBRANE, HORN = hide.spike, hide.membrane, hide.horn
     spine = _spline(pose["spine"], 5)
     n = len(spine)
     along = np.gradient(spine[:, :3], axis=0)
@@ -147,7 +155,8 @@ def build_model(pose: dict) -> tuple:
 
 def paint_dragon(anim, d, renderer, cam):
     """The dragon as the camera sees it: a :class:`ScreenSprite`, or None when out of view."""
-    balls, polys, bones = build_model(anim.pose)
+    hide, size = d.hide or VYRMATHAX, d.size
+    balls, polys, bones = build_model(anim.pose, hide)
     W, H = renderer.w, renderer.h
     f = renderer.focal(cam)
 
@@ -157,7 +166,7 @@ def paint_dragon(anim, d, renderer, cam):
         pts.extend(q)
     for (a, b, _) in bones:
         pts += [a, b]
-    P = np.array(pts, float)
+    P = np.array(pts, float) * size
     bx, by, bz = tilt(P[:, 0], P[:, 1], P[:, 2], d.pitch, d.roll)
     c, s = math.cos(d.yaw), math.sin(d.yaw)
     rx, ry, rz = d.x + bx * c - by * s - cam.x, d.y + bx * s + by * c - cam.y, d.z + bz - cam.z
@@ -174,10 +183,10 @@ def paint_dragon(anim, d, renderer, cam):
 
     # the part of the screen it covers
     nb = len(balls)
-    rad = np.array([b[3] for b in balls])
+    rad = np.array([b[3] for b in balls]) * size
     pad = np.zeros(len(P))
     pad[:nb] = rad * k[:nb] * 1.1
-    pad[nb:] = 0.12 * k[nb:]
+    pad[nb:] = 0.12 * size * k[nb:]
     x0 = max(0, int(math.floor((sx - pad)[seen].min())) - 1)
     x1 = min(W, int(math.ceil((sx + pad)[seen].max())) + 2)
     y0 = max(0, int(math.floor((sy_ - pad)[seen].min())) - 1)
@@ -186,7 +195,7 @@ def paint_dragon(anim, d, renderer, cam):
         return None
     w, h = x1 - x0, y1 - y0
     ss = 2 if w * h < 0.55 * W * H else 1               # smooth edges, except when it fills the view
-    colour = pygame.Surface((w * ss, h * ss), pygame.SRCALPHA, 32)
+    colour = pygame.Surface((w * ss, h * ss), pygame.SRCALPHA, 32, ARGB)
     zmap = pygame.Surface((w, h), 0, 32)
     X, Y = (sx - x0) * ss, (sy_ - y0) * ss
     Zx, Zy = sx - x0, sy_ - y0
@@ -200,18 +209,28 @@ def paint_dragon(anim, d, renderer, cam):
     world_light = LIGHT / np.linalg.norm(LIGHT)
 
     # painter's order
-    items = [(depth[i], 0, i, i) for i in range(nb) if seen[i]]
-    j = nb
-    for i, (q, _, _) in enumerate(polys):
-        m = len(q)
-        if seen[j:j + m].all():
-            items.append((float(depth[j:j + m].mean()), 1, i, j))
-        j += m
-    for i in range(len(bones)):
-        if seen[j:j + 2].all():
-            items.append((float(depth[j:j + 2].mean()) - 0.03, 2, i, j))
-        j += 2
+    items = [(float(depth[i]), 0, i, i) for i in range(nb) if seen[i]]
+    groups = [(1, i, len(q)) for i, (q, _, _) in enumerate(polys)] + [(2, i, 2) for i in range(len(bones))]
+    sizes = np.array([m for _, _, m in groups])
+    starts = nb + np.cumsum(sizes) - sizes
+    whole = np.logical_and.reduceat(seen, starts)
+    mean = np.add.reduceat(depth, starts) / sizes
+    for (what, i, _), j, ok, z in zip(groups, starts.tolist(), whole.tolist(), mean.tolist()):
+        if ok:
+            items.append((z - 0.03 if what == 2 else z, what, i, j))
     items.sort(key=lambda it: -it[0])
+
+    # how the light falls on each piece of the wings
+    wings = [(i, j) for _, what, i, j in items if what == 1 and polys[i][2] == "membrane"]
+    lit = {}
+    if wings:
+        at = np.array([j for _, j in wings])
+        nrm = np.cross(P[at + 1] - P[at], P[at + 2] - P[at])
+        nrm /= np.linalg.norm(nrm, axis=1)[:, None] + 1e-9
+        turned = np.stack([nrm[:, 0] * c - nrm[:, 1] * s, nrm[:, 0] * s + nrm[:, 1] * c, nrm[:, 2]], 1)
+        lit = dict(zip((i for i, _ in wings), np.abs(turned @ world_light).tolist()))
+    X, Y, Zx, Zy, k, rad = (a.tolist() for a in (X, Y, Zx, Zy, k, rad))     # plain numbers are quicker one by one
+    grain = max(1, ss)
 
     circle, polygon = pygame.draw.circle, pygame.draw.polygon
     glow = 0.5 + 0.5 * math.sin(anim.t * 5.0)
@@ -226,19 +245,19 @@ def paint_dragon(anim, d, renderer, cam):
                 continue                        # inside the camera
             circle(zmap, max(1, int((z - rad[i] * 0.5) * DEPTH_UNIT)), (Zx[j], Zy[j]), rz_)
             if kind == "eye":
-                circle(colour, (255, 120, 30), (px, py), r * 1.55)
-                circle(colour, EYE, (px, py), r)
+                circle(colour, hide.glow, (px, py), r * 1.55)
+                circle(colour, hide.eye, (px, py), r)
                 continue
             if kind == "mouth":
-                circle(colour, MOUTH, (px, py), r)
-                circle(colour, _mix((255, 210, 120), (255, 245, 190), glow), (px, py), r * 0.55)
+                circle(colour, hide.mouth, (px, py), r)
+                circle(colour, _mix(*hide.fire, glow), (px, py), r * 0.55)
                 continue
-            base = JAW if kind == "jaw" else (_mix(BODY, SPIKE, 0.25) if kind == "leg" else BODY)
-            circle(colour, _shade(base, 0.76), (px, py), r)
+            dark, base, light, belly = hide.ball[kind]
+            circle(colour, dark, (px, py), r)
             circle(colour, base, (px + lx * r * 0.14, py + ly * r * 0.14), r * 0.84)
-            if kind == "body" and rad[i] > 0.22 and i < nb:
-                circle(colour, _mix(BELLY, base, 0.35), (px, py + r * 0.6), r * 0.36)
-            circle(colour, _mix(base, BODY_HI, 0.75), (px + lx * r * 0.4, py + ly * r * 0.4), r * 0.42)
+            if kind == "body" and rad[i] > 0.22 * size:
+                circle(colour, belly, (px, py + r * 0.6), r * 0.36)
+            circle(colour, light, (px + lx * r * 0.4, py + ly * r * 0.4), r * 0.42)
         elif what == 1:
             q, col, kind = polys[i]
             m = len(q)
@@ -246,21 +265,16 @@ def paint_dragon(anim, d, renderer, cam):
             if max(max(abs(a), abs(b)) for a, b in shape) > 12000:
                 continue
             if kind == "membrane":
-                u, v = P[j + 1] - P[j], P[j + 2] - P[j]
-                nrm = np.cross(u, v)
-                nrm = nrm / (np.linalg.norm(nrm) + 1e-9)
-                nw = np.array([nrm[0] * c - nrm[1] * s, nrm[0] * s + nrm[1] * c, nrm[2]])
-                lit = abs(float(nw @ world_light))
-                col = _shade(col, 0.52 + 0.62 * lit)
+                col = _shade(col, 0.52 + 0.62 * lit[i])
             polygon(colour, col, shape)
             if kind == "membrane":
-                polygon(colour, _shade(col, 0.72), shape, max(1, ss))
+                polygon(colour, _shade(col, 0.72), shape, grain)
             polygon(zmap, zi, list(zip(Zx[j:j + m], Zy[j:j + m])))
         else:
-            wide = bones[i][2]
+            wide = bones[i][2] * size
             for a, b in ((j, j + 1),):
-                ra = max(1.0, wide * 0.5 * float(k[a]))
-                rb = max(1.0, wide * 0.38 * float(k[b]))
+                ra = max(1.0, wide * 0.5 * k[a])
+                rb = max(1.0, wide * 0.38 * k[b])
                 ax, ay, bx_, by_ = X[a], Y[a], X[b], Y[b]
                 if max(abs(ax), abs(ay), abs(bx_), abs(by_)) > 12000:
                     continue
@@ -269,21 +283,23 @@ def paint_dragon(anim, d, renderer, cam):
                 nx, ny = -dy / ln, dx / ln
                 quad = [(ax + nx * ra * ss, ay + ny * ra * ss), (bx_ + nx * rb * ss, by_ + ny * rb * ss),
                         (bx_ - nx * rb * ss, by_ - ny * rb * ss), (ax - nx * ra * ss, ay - ny * ra * ss)]
-                polygon(colour, BONE, quad)
-                circle(colour, BONE, (ax, ay), ra * ss)
-                circle(colour, BONE, (bx_, by_), rb * ss)
-                hi = _mix(BONE, BODY_HI, 0.45)
-                pygame.draw.line(colour, hi, (ax + lx * ra * ss * 0.4, ay + ly * ra * ss * 0.4),
+                polygon(colour, hide.bone, quad)
+                circle(colour, hide.bone, (ax, ay), ra * ss)
+                circle(colour, hide.bone, (bx_, by_), rb * ss)
+                pygame.draw.line(colour, hide.bone_light, (ax + lx * ra * ss * 0.4, ay + ly * ra * ss * 0.4),
                                  (bx_ + lx * rb * ss * 0.4, by_ + ly * rb * ss * 0.4), max(1, int(rb * ss * 0.6)))
                 polygon(zmap, zi, [(u / ss, v / ss) for u, v in quad])
     if ss > 1:
         # pre-fill the transparent parts so that the edges do not fade to black
         colour = pygame.transform.smoothscale(colour, (w, h))
-    alpha = pygame.surfarray.array_alpha(colour)
-    rgb = pygame.surfarray.array3d(colour)
+    px = pygame.surfarray.array2d(colour).view(np.uint32)               # 0xAARRGGBB
     dep = pygame.surfarray.array2d(zmap).astype(np.float32) / DEPTH_UNIT
-    mask = (alpha > 110) & (dep > 0)
+    alpha = px >> 24
+    on = (alpha > 110) & (dep > 0)
     if ss > 1:
-        edge = mask & (alpha < 250)
-        rgb[edge] = np.minimum(255, rgb[edge].astype(np.float32) * (255.0 / alpha[edge])[:, None]).astype(np.uint8)
-    return ScreenSprite(d.x, d.y, d.z + 2.0, x0, y0, rgb, mask, dep, flash=d.hit_flash * 0.55, tag=d)
+        # colours at the edges are mixed with the empty background: undo that
+        edge = np.nonzero(on & (alpha < 250))
+        rgb = unpack(px[edge]).astype(np.float32) * (255.0 / alpha[edge])[:, None]
+        px[edge] = pack(np.minimum(255, rgb).astype(np.uint8))
+    return ScreenSprite(d.x, d.y, d.z + 2.0, x0, y0, np.where(on, px | OPAQUE, 0).astype(np.uint32), dep,
+                        flash=d.hit_flash * 0.55, tag=d)

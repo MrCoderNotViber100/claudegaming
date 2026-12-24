@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from dragonspire.materials import M
-from dragonspire.renderer import Camera, Renderer, SpriteImage, SpriteInstance
+from dragonspire.renderer import Camera, Renderer
+from dragonspire.sprites import SpriteImage, SpriteInstance
 from dragonspire.textures import build_sky, build_textures
 from dragonspire.world import World
 

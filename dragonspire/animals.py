@@ -8,7 +8,7 @@ import random
 import pygame
 
 from .npc import _angle_diff, view_from
-from .renderer import SpriteImage
+from .sprites import SpriteImage
 
 # height in metres, walking speed, how near a walker may come before they step aside
 KINDS = {
