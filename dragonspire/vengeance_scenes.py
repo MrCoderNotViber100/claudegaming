@@ -180,8 +180,8 @@ def _she_leaves(st) -> None:
     st.dragon.fly([(d.x, d.y, 1.0), (62, 70, 9), (68, 58, 20), (86, 58, 28), (104, 66, 32), (112, 80, 32)], 8.0)
     for x, y in ((60.6, 80.2), (69.0, 61.0), (76.4, 89.0), (101.6, 76.2)):
         st.ignite(x, y, 3.2)
-    for i, nid in enumerate(("greta", "bram", "guard", "monk")):
-        st.who[nid].go([(60.0 + 2.4 * i, 72.0 - i)], "run", 3.0, then="gaze", face=NORTH)
+    for nid, tx, ty in (("greta", 60.0, 72.0), ("bram", 61.8, 71.0), ("guard", 66.2, 70.4), ("monk", 67.6, 69.2)):      # round the well
+        st.who[nid].go([(tx, ty)], "run", 3.0, then="gaze", face=NORTH)
     st.hero.hidden = True
 
 
