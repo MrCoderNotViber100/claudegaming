@@ -49,8 +49,8 @@ mountains behind them, in true perspective however far you look up or down. It a
 shadows, fog, a sky with clouds, billboard sprites with depth testing, decals and particles.
 
 **Speed.** Whole matrices of rays are followed at once and colours are mixed as packed
-integers, so plain Python and numpy draw a frame in about 11 ms on a laptop-class processor
-at Medium quality. Settings has the quality (Low, Medium, High, Ultra) and the frame rate
+integers, so plain Python and numpy draw a frame in about 11 ms
+at Medium quality on a single 2020s server core. Settings has the quality (Low, Medium, High, Ultra) and the frame rate
 limit (60 to unlimited); F3 shows the current rate.
 
 ![Rooftops](docs/screenshots/02_rooftops.png)
