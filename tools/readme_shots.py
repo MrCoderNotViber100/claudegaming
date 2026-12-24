@@ -238,12 +238,14 @@ def night_of_fire(out):
 
 def ashen_pass(out):
     g = tale(4)
-    place(g, 126.5, 30.5, 0.0, 0.05, g.world.height_at(126.5, 30.5))
-    for _ in range(30 * 40):
+    mind, d = g.dragon.mind, g.dragon
+    x, y = mind.at(24.0)
+    place(g, x, y, 0.0, 0.2, g.world.height_at(x, y))
+    for _ in range(30 * 60):
         g.step(DT, InputState())
-        if 4 < g.dragon.mind.gaze[0] - g.player.x < 7:
+        if mind.plan == "sweep" and mind.dir < 0 and 8 < mind.gaze[0] - x < 14:
             break
-    look_at(g, 136.5, 30.0, g.player.z + 1.0)
+    look_at(g, d.x - 1.0, d.y, d.z - 5.0)
     g.toasts.clear()
     save(g, out, "17_ashen_pass")
 

@@ -105,6 +105,27 @@ class Glow:
     color: tuple = (3.6, 1.8, 0.5)       # how much brighter each colour gets close by, in the dark
 
 
+@dataclass
+class Beam:
+    """A cone of light in the air, from one point to another."""
+    x0: float
+    y0: float
+    z0: float
+    x1: float
+    y1: float
+    z1: float
+    r: float                     # how wide it is at its far end
+    color: tuple
+    strength: float = 0.3        # how much of the picture it covers where it is thickest
+
+    def balls(self, n: int = 14) -> list:
+        """It lies within these, for knowing where in the picture it is."""
+        least = math.dist((self.x0, self.y0, self.z0), (self.x1, self.y1, self.z1)) / n
+        at = [i / (n - 1) for i in range(n)]
+        return [Decal(self.x0 + (self.x1 - self.x0) * k, self.y0 + (self.y1 - self.y0) * k, max(self.r * k, least),
+                      self.z0 + (self.z1 - self.z0) * k, deep=0.0) for k in at]
+
+
 class Renderer:
     def __init__(self, world, textures: np.ndarray, sky: np.ndarray, haze: np.ndarray, width: int, height: int,
                  light: Light = DAY):
@@ -350,10 +371,13 @@ class Renderer:
         table, segs = look_around(self.grid, view, cam.yaw, px, py, eye, self.max_dist, self.portal_dist,
                                   self._shadow_at)
         surf = self._surfaces(segs, eye, px, py, t)
-        boxed = [(d, self._box(cam, d)) for d in decals]
+        beams = [d for d in decals if isinstance(d, Beam)]
+        boxed = [(d, self._box(cam, d)) for d in decals if not isinstance(d, Beam)]
         boxed = [(d, box) for d, box in boxed if box is not None]
         for strip in self.strips:
             self._shade(strip, cam, view, table, segs, surf, px, py, eye, t, boxed)
+        for beam in beams:
+            self._beam(cam, beam)
         self._draw_sprites(cam, sprites, view, scenery, [d for d in decals if isinstance(d, Glow)])
         return self.frame
 
@@ -703,6 +727,44 @@ class Renderer:
             lit = [np.minimum(((c >> U4(at)) & U4(255)) * (1 + F4(gain * self.light.gloom) * k), F4(255)).astype(U4) << U4(at)
                    for at, gain in zip((16, 8, 0), color, strict=True)]
             out[j] = lit[0] | lit[1] | lit[2]
+
+    def _beam(self, cam: Camera, d: Beam) -> None:
+        """Light in the air: thickest where the line of sight comes closest to the middle of the cone."""
+        boxes = [box for ball in d.balls() if (box := self._box(cam, ball)) is not None]
+        if not boxes:
+            return
+        a, y0 = (min(box[i] for box in boxes) for i in (0, 2))
+        b, y1 = (max(box[i] for box in boxes) for i in (1, 3))
+        step = 2 if (b - a) * (y1 - y0) < 60000 else 4                  # it is soft: every few pixels will do
+        f, sp, cp = self.focal(cam), math.sin(cam.pitch), math.cos(cam.pitch)
+        cy, sy = math.cos(cam.yaw), math.sin(cam.yaw)
+        lat = ((np.arange(a, b, step, dtype=F4) + F4(step / 2 - self.w / 2)) / F4(f))[:, None]
+        up = ((F4(self.h / 2 - step / 2) - np.arange(y0, y1, step, dtype=F4)) / F4(f))[None, :]
+        ahead, rise = F4(cp) - up * F4(sp), F4(sp) + up * F4(cp)
+        ray = ahead * F4(cy) - lat * F4(sy), ahead * F4(sy) + lat * F4(cy), rise
+        n = math.dist((d.x0, d.y0, d.z0), (d.x1, d.y1, d.z1)) or 1.0
+        axis = (d.x1 - d.x0) / n, (d.y1 - d.y0) / n, (d.z1 - d.z0) / n
+        away = d.x0 - cam.x, d.y0 - cam.y, d.z0 - cam.z                 # from the eye to the tip
+        rr = lat * lat + ahead * ahead + rise * rise
+        ra = sum(r * F4(c) for r, c in zip(ray, axis, strict=True))
+        rw = sum(r * F4(c) for r, c in zip(ray, away, strict=True))
+        aw = F4(sum(p * q for p, q in zip(axis, away, strict=True)))
+        s = np.clip((ra * rw - rr * aw) / np.maximum(rr - ra * ra, F4(1e-6)), F4(0), F4(n))
+        t = np.maximum((rw + s * ra) / rr, F4(0.05))                    # how far along the line of sight, as depth
+        off = sum((r * t - F4(w) - s * F4(c)) ** 2 for r, w, c in zip(ray, away, axis, strict=True))
+        wide = F4(d.r / n) * s + F4(0.12)
+        k = np.maximum(F4(1) - off / (wide * wide), F4(0))
+        k = k * k * k * (F4(1.6) - s * F4(1.0 / n)) * F4(d.strength * 256)     # a bright core, brightest near the tip
+        np.minimum(k, F4(230), out=k)
+        if not k.any():
+            return
+        k, t = (np.repeat(np.repeat(v, step, 0), step, 1)[:b - a, :y1 - y0] for v in (k, t))
+        part = slice(a, b), slice(y0, y1)
+        i, j = np.nonzero((k > 1) & (self.depth[part] > t))
+        k, spot = k[i, j].astype(np.int32), self.frame[part]
+        old = spot[i, j].astype(np.int32)
+        old += ((np.asarray(d.color, np.int32) - old) * k[:, None]) >> 8
+        spot[i, j] = old
 
     # ------------------------------------------------------------- sprites
     def _draw_sprites(self, cam: Camera, sprites, view, scenery, fires=()) -> None:

@@ -12,7 +12,7 @@ from .cutscene import FLAME_RATE
 from .dragon import STUN_BREAK
 from .lair import ARENA, ARENA_FLOOR, ARENA_R, NEST, NEST_FLOOR, PASS
 from .light import GLOAM, NIGHT, SUNRISE
-from .renderer import Decal, Glow, Stripe
+from .renderer import Beam, Decal, Glow, Stripe
 from .rescues import rescues
 from .sprites import SpriteInstance
 from .ui.theme import ALARM, CREAM, GOLD
@@ -512,7 +512,7 @@ class AshenPass(Chapter):
             "She cannot see you under the wardens' stone roofs.",
             "Hum to the egg under a roof, just before you go: it will keep still for a while.",
             "When the egg knocks she comes to look. Be under a roof by then.",
-            "Fire, once thrown, does not turn: keep moving, then hide.")
+            "If she sees you she comes down on the road. Nobody gets past her: go back under a roof and hum.")
     KNOCK = (12.0, 16.0)                      # seconds from one knock to the next
     STIR = 3.0                                # ... of which the egg can be felt stirring
     HUM = 1.8                                 # it takes so long to calm it
@@ -534,7 +534,7 @@ class AshenPass(Chapter):
         self.roof = None                                         # seconds that the cracked roof has left
         mind = Watch([ROAD_START, *[p for p in PASS if ROAD_START[0] < p[0] < ROAD_END[0]], ROAD_END])
         if g.state.flag("cloaked"):
-            mind.PATIENCE = mind.PATIENCE * 1.5
+            mind.PATIENCE, mind.RADIUS = mind.PATIENCE * 1.5, mind.RADIUS * 0.7
         d = self.her(140.0, 31.0, 26.0, mind)
         d.begin()
         n = data.get("shelter")
@@ -588,6 +588,7 @@ class AshenPass(Chapter):
             self.humming, self.stirring = None, False
             self.knock_in = self.CALM
             self.hummed.add(i)
+            g.dragon.mind.lose_interest()
             g.particles.emit(p.x + 0.5 * math.cos(p.yaw), p.y + 0.5 * math.sin(p.yaw), p.z + 1.1, 8, (255, 214, 130),
                              color_end=(170, 90, 40), speed=0.3, life=1.4, spread=0.2, up=0.4, size=0.025)
             self.tell("It keeps still, as if it were listening. Now would be the time to go.", seconds=3.5)
@@ -613,8 +614,9 @@ class AshenPass(Chapter):
         read = g.state.flag(f"mark:{s}")
         if near and not read:
             yield Interactable("mark", "Read what is scratched here", lambda: self.read(s), "A warden's hand")
-        if s not in self.hummed and self.humming is None:
-            yield Interactable("egg", "Hum to the egg", lambda: self.hum(s), "It will keep still for a while")
+        if self.humming is None and (s not in self.hummed or g.dragon.mind.plan == "block"):
+            what = "She hears a dragon's lullaby, and nobody who sings it" if g.dragon.mind.on_road else "It will keep still for a while"
+            yield Interactable("egg", "Hum to the egg", lambda: self.hum(s), what)
         if near and read:
             yield Interactable("mark", "Read it again", lambda: self.read(s), "A warden's hand")
 
@@ -666,13 +668,28 @@ class AshenPass(Chapter):
         g, kind = self.game, e[0]
         if kind == "spotted":
             g.sfx_at("roar", g.dragon.x, g.dragon.y, 1.5)
-            g.add_toast("She has seen you! Get under a roof!", ALARM, 3.0)
+            g.add_toast("She has seen you! Back under a roof!", ALARM, 3.0)
             g.shake = max(g.shake, 0.6)
-            return True
-        return False
+        elif kind == "landed":
+            g.sfx_at("stomp", g.dragon.x, g.dragon.y, 1.4)
+            g.shake = max(g.shake, 0.7)
+            g.particles.emit(g.dragon.x, g.dragon.y, g.dragon.z + 0.3, 40, (150, 140, 128), color_end=(90, 86, 80), speed=4.0, life=1.0, spread=1.2, up=0.8, gravity=3.0, size=0.12)
+        elif kind == "shoved":
+            g._event_effects(e[1])
+            g.sfx_at("hit", g.dragon.x, g.dragon.y, 1.0)
+            g.shake = max(g.shake, 0.6)
+        elif kind == "gone":
+            g.add_toast("She is off again, on ahead.", CREAM, 3.0)
+        else:
+            return kind in ("warn", "breath_start", "player_hit") and g.dragon.mind.plan == "block" and self.burning_run(e)
+        return True
 
     def rise(self) -> None:
         super().rise()
+        d = self.game.dragon
+        d.x, d.y = d.mind.at(d.mind.length)
+        d.z, d.vx, d.vy, d.vz = d.mind.HEIGHT + 8.0, 0.0, 0.0, 0.0
+        d.begin()
         self.knock_in, self.stirring = 12.0, False
         self.humming, self.roof = None, None
         self.hummed.clear()
@@ -686,13 +703,16 @@ class AshenPass(Chapter):
         return [(ahead[0].x, ahead[0].y, GOLD, "Shelter")]
 
     def decals(self) -> list:
-        mind = self.game.dragon.mind
+        d, mind = self.game.dragon, self.game.dragon.mind
+        if mind.on_road:
+            return self.stripe()
         x, y = mind.gaze
         z = self.game.world.surface_at(x, y, 0.0)
         hot = mind.exposure > 0.05 or mind.plan != "sweep"
         beat = 0.85 + 0.15 * math.sin(self.time * (14.0 if hot else 4.0))
         gain = (3.4, 1.2, 0.5) if hot else (2.4, 2.0, 1.2)
-        return [Glow(x, y, z, mind.RADIUS * 1.35, tuple(c * beat for c in gain)),
+        beam = Beam(*d.head_pos(), x, y, z, mind.RADIUS, FIRE_ORANGE if hot else GAZE, 0.55 if hot else 0.45)
+        return [Glow(x, y, z, mind.RADIUS * 1.35, tuple(c * beat for c in gain)), beam,
                 Decal(x, y, mind.RADIUS, z, strength=0.75 if hot else 0.5, color=FIRE_ORANGE if hot else GAZE, deep=2.6, band=(0.94, 1.0))]
 
     def sprites(self, cam, visible) -> list:
@@ -708,7 +728,9 @@ class AshenPass(Chapter):
             out.append(("The egg stirs", 1.0 - self.knock_in / self.STIR, (240, 170, 60), "She will hear it"))
         if self.roof is not None and self.roof > 0:
             out.append(("The roof", self.roof / self.HOLDS, (240, 150, 50) if self.roof > 3 else (240, 60, 30), "It is coming down!"))
-        if mind.exposure > 0.02 or mind.plan != "sweep":
+        if mind.on_road:
+            out.append(("She bars the road", min(1.0, mind.alone / mind.WAITS), ALARM, "She will go off again" if mind.alone else "Get back under a roof, and hum"))
+        elif mind.exposure > 0.02 or mind.plan in ("strike", "listen"):
             seen, heard = mind.plan == "strike", mind.plan == "listen"
             looking = "She is looking... the grey cloak blurs you" if self.game.state.flag("cloaked") else "She is looking..."
             out.append(("eye", 1.0 if seen else mind.exposure, ALARM if seen else (250, 200, 90),

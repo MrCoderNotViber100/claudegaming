@@ -56,16 +56,19 @@ north gate when the player is ready.
 
 ### III. The Ashen Pass
 
-Cindrath flies up and down over the road; a ring of light on the ground shows where she is looking. Wardens' shelters
-(stone roofs over the road) hide the player. In the ring without a roof an eye fills; when it is full she throws
-fire. Each shelter is a checkpoint, and no two are alike: the second has lost half its roof, the fourth comes down nine
+Cindrath flies up and down over the road, low enough to be seen; a beam from her eyes and a ring of light on the ground
+show where she is looking. Often she turns back half-way, so letting the light go by once is not always enough. Wardens'
+shelters (stone roofs over the road) hide the player. In the ring without a roof an eye fills; when it is full she lands
+six to fourteen metres ahead, before the next roof if there is room, and bars the road: whoever comes near is thrown back,
+and a stripe glows for a second before she burns it. She goes when nobody has been in sight for four seconds, or at once
+if someone under a roof hums. Where there is no room to land (the last few metres) she throws fire instead. Each shelter is a checkpoint, and no two are alike: the second has lost half its roof, the fourth comes down nine
 seconds after one steps under it, and before it the road has a gap to jump. Under a roof one can hum to the egg, once,
 and it will not knock for sixteen seconds: hum, wait for the light to pass, go. At every stop the wardens who stole
 the egg scratched a line on a stone. They wrote them coming down, so the player reads the theft backwards and ends
-with the small grey one who watched. Mirela's cloak gives half as much time again in the light, and shows on the arms.
-The egg slows the player to four fifths of walking speed, she recognises them in
-about half a second, fires four shots and lingers where she saw them. (Played by bots: running through costs a third
-to half of one's health, going from roof to roof costs none and takes three to four times as long.)
+with the small grey one who watched. Mirela's cloak makes the light a third narrower and gives half as much time again in
+it, and shows on the arms. The egg slows the player to four fifths of walking speed and she recognises them in about half
+a second. (Played by bots: of twenty that never stopped sixteen died on the way; those that hid and hummed all came
+through, though one died once.)
 
 ### IV. Father's Bones
 

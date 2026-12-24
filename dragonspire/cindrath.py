@@ -288,15 +288,25 @@ class Raid:
 
 # -------------------------------------------------------------------- watching
 class Watch:
-    """Fly up and down a road and look for somebody on it."""
+    """Fly up and down a road and look for somebody on it.
+
+    Whoever she is sure of finds her on the road ahead of them: she comes down there and burns
+    what lies before her, until they are back under a roof and she has lost interest.
+    """
 
     RADIUS = 5.0                  # of the ground she sees
     SPEED = 8.0                   # of her gaze along the road
-    HEIGHT = 17.0
+    HEIGHT = 11.0                 # low enough to be seen from the road
     PATIENCE = 0.55               # seconds in her gaze before she is sure
     DAMAGE = 36.0                 # of each ball of fire: this road is for hiding, not for running
     LINGER = 2.6                  # ... and that she goes on looking where she last saw somebody
-    label, stripe, danger = "", None, None
+    AHEAD, NEAR, FAR = 9, 6, 14   # metres before somebody at which she comes down: best, least and most
+    COME = 1.3                    # seconds that takes
+    WARN, BURN, REST = 1.1, 0.8, 1.3          # she shows where she will burn, burns it, and draws breath
+    HALF, REACH = 2.4, 18.0       # half the width of that stripe, and its length
+    CLOSE = 3.6                   # nobody gets nearer to her than this
+    WAITS = 4.0                   # seconds that she stays once there is nobody to be seen
+    label, danger = "", None
 
     def __init__(self, path, seed: int = 5):
         self.path = [tuple(map(float, p)) for p in path]
@@ -311,7 +321,16 @@ class Watch:
         self.gaze = self.at(self.g)
         self.exposure = 0.0               # 0..1: how sure she is
         self.volley, self.cooldown, self.timer = 0, 0.0, 0.0
-        self.at_sound, self.stay = self.gaze, 1.6
+        self.at_sound, self.stay, self.waited = self.gaze, 1.6, 0.0
+        self.stripe, self.burnt, self.alone, self.shoved = None, False, 0.0, 0.0
+        self.doubt = self._doubt()
+
+    def _doubt(self) -> list:
+        """Where on this way along the road she will turn her head back, and from where on again."""
+        if self.rng.random() < 0.35:
+            return []
+        at = self.length * self.rng.uniform(0.25, 0.75)
+        return [at, at - self.dir * self.rng.uniform(8.0, 13.0)]
 
     def begin(self, d) -> None:
         pass
@@ -319,7 +338,16 @@ class Watch:
     def call(self, x: float, y: float) -> None:
         """Something is heard at (x, y): she hurries to look there."""
         if self.plan == "sweep":
-            self.plan, self.timer, self.at_sound, self.stay = "listen", 0.0, (x, y), 1.6
+            self.plan, self.timer, self.waited, self.at_sound, self.stay = "listen", 0.0, 0.0, (x, y), 1.6
+
+    def lose_interest(self) -> None:
+        """There is nothing here after all: she will soon be off."""
+        if self.plan == "block":
+            self.alone = max(self.alone, self.WAITS - 0.5)
+
+    @property
+    def on_road(self) -> bool:
+        return self.plan in ("come", "block")
 
     def at(self, s: float) -> tuple:
         """The point ``s`` metres along the road."""
@@ -346,33 +374,137 @@ class Watch:
             return False
         return world.line_of_sight(*d.head_pos(), player.x, player.y, player.z + 1.2)
 
+    def _room(self, world, player):
+        """Where on the road ahead of somebody she can stand, as (x, y, z); None if nowhere."""
+        s, roof, best = self.along(player.x, player.y), False, None
+        for ahead in range(1, self.FAR + 1):
+            x, y = self.at(s + ahead)
+            if world.hollow[int(x), int(y)]:
+                roof = True                                      # past it she bars the way on, but not the way to it
+                continue
+            around = [world.height_at(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+            if ahead < self.NEAR or s + ahead > self.length - 1.0 or max(around) - min(around) > 0.8:
+                continue
+            if best is None or (roof, abs(ahead - self.AHEAD)) < best[0]:
+                best = (roof, abs(ahead - self.AHEAD)), (x, y, world.height_at(x, y))
+        return best and best[1]
+
     def think(self, d, dt: float, world, player, ev: list) -> None:
+        if self.plan in ("come", "block", "leave"):
+            getattr(self, "_" + self.plan)(d, dt, world, player, ev)
+            return
         seen = self.sees(d, world, player)
         if self.plan == "sweep":
             if self.pause > 0:
                 self.pause -= dt
             else:
+                before = self.g
                 self.g += self.dir * self.SPEED * dt
-                if not 0.0 < self.g < self.length:
+                if self.doubt and min(before, self.g) <= self.doubt[0] <= max(before, self.g):
+                    self.doubt.pop(0)
+                    self.dir, self.pause = -self.dir, 0.5
+                elif not 0.0 < self.g < self.length:
                     self.g = min(max(self.g, 0.0), self.length)
                     self.dir, self.pause = -self.dir, 1.0
+                    self.doubt = self._doubt()
             self._look(self.at(self.g), dt)
         elif self.plan == "listen":
             self._look(self.at_sound, dt)
-            if math.dist(self.gaze, self.at_sound) < 0.5:
+            near = math.hypot(d.x - self.gaze[0], d.y - self.gaze[1]) < 13.0
+            self.waited += dt
+            if math.dist(self.gaze, self.at_sound) < 0.5 and (near or self.waited > 6.0):
                 self.timer += dt
-                if self.timer > self.stay:                       # nothing here
-                    self.plan, self.g = "sweep", self.along(*self.gaze)
-                    self.dir = self.rng.choice((-1.0, 1.0))
+                if self.timer > self.stay:                       # nothing here: whoever it was has gone on, or back
+                    self.plan, self.g, self.doubt = "sweep", self.along(*self.gaze), []
+                    self.dir = 1.0 if (self.along(player.x, player.y) > self.g) == (self.rng.random() < 0.75) else -1.0
         else:
             self._strike(d, dt, seen, player, ev)
             self._fly(d, dt, world)
             return
         self.exposure = min(1.0, self.exposure + dt / self.PATIENCE) if seen else max(0.0, self.exposure - dt / 1.2)
         if self.exposure >= 1.0:
-            self.plan, self.timer, self.volley, self.cooldown = "strike", 0.0, 4, 0.1
             ev.append(("spotted",))
+            self.timer, room = 0.0, self._room(world, player)
+            if room is None:
+                self.plan, self.volley, self.cooldown = "strike", 4, 0.1
+            else:
+                self.plan, self.p0, self.v0, self.p1 = "come", (d.x, d.y, d.z), (d.vx, d.vy, d.vz), room
+                return
         self._fly(d, dt, world)
+
+    def _face(self, d, player, dt: float) -> None:
+        d.yaw += _angle_diff(math.atan2(player.y - d.y, player.x - d.x), d.yaw) * min(1.0, dt * 6.0)
+
+    def _come(self, d, dt: float, world, player, ev: list) -> None:
+        """Down onto the road."""
+        self.timer += dt
+        d.move_to(*hermite(self.p0, self.v0, self.p1, (0.0, 0.0, -5.0), self.COME, self.timer), dt, turn=False)
+        self._face(d, player, dt)
+        self.gaze = player.x, player.y
+        if self.timer >= self.COME:
+            d.x, d.y, d.z = self.p1
+            d.vx = d.vy = d.vz = 0.0
+            d._set("ground")
+            self.plan, self.timer, self.alone, self.stripe = "block", -0.4, 0.0, None
+            ev.append(("landed",))
+
+    def _block(self, d, dt: float, world, player, ev: list) -> None:
+        """Nobody gets past.  A stripe glows, burns, and after a breath it begins again."""
+        n = math.hypot(player.x - d.x, player.y - d.y)
+        hidden = not player.alive or world.indoors(player.x, player.y, player.z + 0.1) or n > 24.0
+        self.alone = self.alone + dt if hidden else 0.0
+        self.shoved = max(0.0, self.shoved - dt)
+        if n < self.CLOSE and not hidden:
+            back = self.along(player.x, player.y) - 6.0                    # back the way they came, wherever they stand
+            bx, by = self.at(back)
+            k = math.hypot(bx - player.x, by - player.y) or 1.0
+            player.vx, player.vy = (bx - player.x) / k * 9.0, (by - player.y) / k * 9.0
+            if self.shoved <= 0:
+                self.shoved = 1.0
+                ev.append(("shoved", player.damage(10.0 * (1.0 - d.fire_resist))))
+        self.timer += dt
+        if self.stripe is None:
+            self._face(d, player, dt)
+            self.gaze = player.x, player.y
+            if self.alone >= self.WAITS:
+                self._up(d, world, ev)
+            elif self.timer >= 0 and not hidden:
+                ux, uy = (player.x - d.x) / max(n, 0.1), (player.y - d.y) / max(n, 0.1)
+                self.stripe = d.x + ux * 2.0, d.y + uy * 2.0, d.x + ux * self.REACH, d.y + uy * self.REACH, self.HALF
+                self.timer, self.burnt = 0.0, False
+                ev.append(("warn", self.stripe))
+            return
+        if self.timer < self.WARN:
+            return
+        if d.breathing <= 0:
+            ev.append(("breath_start",))
+        d.breathing = 0.2
+        along, side = beside(self.stripe, player.x, player.y)
+        if not self.burnt and not hidden and -1.0 < along < self.REACH and abs(side) < self.HALF + 0.2:
+            self.burnt = True
+            ev.append(("player_hit", self.DAMAGE, player.damage(self.DAMAGE * (1.0 - d.fire_resist))))
+        if self.timer >= self.WARN + self.BURN:
+            self.stripe, self.timer, d.breathing = None, -self.REST, 0.0
+
+    def _up(self, d, world, ev: list) -> None:
+        self.gaze = d.x, d.y
+        self.dir = 1.0                                           # on ahead: whoever hides behind her has a moment
+        self.g = self.s = self.along(d.x, d.y)
+        x, y = self.at(self.g + 7.0)
+        self.p0, self.v0 = (d.x, d.y, d.z), (0.0, 0.0, 2.0)
+        self.p1 = x, y, min(world.height_at(x, y), 12.0) + self.HEIGHT
+        self.plan, self.timer, self.exposure, self.stripe, d.breathing = "leave", 0.0, 0.0, None, 0.0
+        d._set("fly")
+        d.flap = 1.5 * math.pi
+        ev += [("takeoff",), ("gone",)]
+
+    def _leave(self, d, dt: float, world, player, ev: list) -> None:
+        self.timer += dt
+        d.move_to(*hermite(self.p0, self.v0, self.p1, (4.0, 0.0, 0.0), 2.0, self.timer), dt)
+        self.gaze = d.x, d.y
+        if self.timer >= 2.0:
+            self.plan, self.pause = "sweep", 0.0
+            self.g = self.s = self.along(d.x, d.y)
 
     def _strike(self, d, dt: float, seen: bool, player, ev: list) -> None:
         """Throw fire for as long as she sees anybody."""
@@ -388,7 +520,7 @@ class Watch:
                 self.cooldown = 0.5
         if self.timer > 3.2 or (not seen and self.timer > 1.2) or (self.volley == 0 and self.cooldown <= 0):
             self.plan, self.exposure = "listen", 0.4             # where did they go?
-            self.timer, self.at_sound, self.stay = 0.0, self.gaze, self.LINGER
+            self.timer, self.waited, self.at_sound, self.stay = 0.0, 0.0, self.gaze, self.LINGER
 
     def _look(self, at, dt: float) -> None:
         dx, dy = at[0] - self.gaze[0], at[1] - self.gaze[1]

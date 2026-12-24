@@ -153,7 +153,8 @@ from his nest before that. She has come to do to the town what the town did to h
 - **The Quiet Hour.** Smoke, embers, and a town that cannot agree on what you should do. Everyone
   has something to say about it, and some of them know how to fight her.
 - **The Ashen Pass.** Carry something fragile up the mountain while she searches the road for
-  you. Move from shelter to shelter, not all of which can be trusted, and keep out of the light.
+  you. Move from shelter to shelter, not all of which can be trusted, and keep out of the light of
+  her eyes: if she sees you she comes down in your way, and nobody gets past her.
   The people who came this way before you left something to read.
 - **Father's Bones.** The ballistae are ash. Stand in front of a tower, let her charge, and be
   somewhere else when she arrives. She may stop, once. What you do then is up to you.

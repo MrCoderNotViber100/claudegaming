@@ -6,7 +6,7 @@ import pytest
 from dragonspire.chapters import AshenPass
 from dragonspire.game import Game
 from dragonspire.player import InputState
-from dragonspire.renderer import Decal
+from dragonspire.renderer import Beam, Decal, Stripe
 
 DT = 1 / 30
 
@@ -174,8 +174,85 @@ def test_the_cloak_can_be_seen_to_help(shared):
         g.tale.go(4)
         ch, mind = g.tale.chapter, g.dragon.mind
         mind.exposure = 0.3
-        seen[cloak] = mind.PATIENCE, [b[3] for b in ch.bars() if b[0] == "eye"], ch.held()[0]
+        seen[cloak] = mind.PATIENCE, [b[3] for b in ch.bars() if b[0] == "eye"], ch.held()[0], mind.RADIUS
     assert seen[True][0] >= 1.4 * seen[False][0]
     assert "cloak" in seen[True][1][0].lower() and "cloak" not in seen[False][1][0].lower()
     assert seen[True][2] != seen[False][2]                        # grey sleeves round the egg
+    assert seen[True][3] < 0.75 * seen[False][3]                  # and one can see how much less she sees
     g.draw()
+
+
+def test_her_eyes_can_be_seen(g):
+    d = g.dragon
+    beam = [x for x in g.tale.chapter.decals() if isinstance(x, Beam)]
+    assert len(beam) == 1
+    assert math.dist((beam[0].x0, beam[0].y0, beam[0].z0), d.head_pos()) < 0.5
+    assert math.dist((beam[0].x1, beam[0].y1), d.mind.gaze) < 0.1 and beam[0].r == pytest.approx(d.mind.RADIUS, abs=0.3)
+    g.draw()
+
+
+# ----------------------------------------------------------------- she comes down
+def seen_at(g, x, seconds=6.0):
+    """Stand at ``x`` on the road until she has come down."""
+    mind, w = g.dragon.mind, g.world
+    y = mind.at(mind.along(x, 30.5))[1]
+    g.player.respawn(x, y, w.surface_at(x, y, w.height_at(x, y) + 0.5), 0.0)
+    mind.g, mind.gaze = mind.along(x, y), (x, y)
+    mind.s = mind.g + 9.0
+    g.dragon.x, g.dragon.y = mind.at(mind.s)
+    g.dragon.z = w.height_at(x, y) + mind.HEIGHT
+    mind.exposure = 0.95
+    for _ in range(int(seconds / DT)):
+        g.step(DT, InputState())
+        if mind.plan == "block":
+            return mind
+    raise AssertionError(mind.plan)
+
+
+def test_whoever_is_seen_finds_her_in_the_way(g):
+    shelter = g.tale.ground.shelters[0]
+    mind = seen_at(g, shelter.x + 5.0)
+    assert g.dragon.x > g.player.x + 4.0 and g.dragon.z < g.player.z + 3.0
+    assert not any(isinstance(d, Beam) for d in g.tale.chapter.decals())
+    run(g, 0.8)
+    assert any(isinstance(d, Stripe) for d in g.tale.chapter.decals())
+    assert any("road" in b[0].lower() and "roof" in b[3] for b in g.tale.chapter.bars())
+    g.draw()
+    go_to(g, shelter)
+    run(g, 0.3)
+    assert mind.plan == "block"
+    g.tale.chapter.hum(0)
+    run(g, AshenPass.HUM + 3.0)
+    assert mind.plan in ("leave", "sweep") and g.dragon.state == "fly"
+
+
+def test_after_a_defeat_she_is_in_the_air(g):
+    seen_at(g, g.tale.ground.shelters[1].x + 5.0)
+    g.player.god = False
+    g.player.damage(1000.0)
+    g.tale.chapter.rise()
+    assert g.dragon.state == "fly" and g.dragon.mind.plan == "sweep" and g.dragon.z > 6.0
+
+
+def test_nobody_simply_walks_through(g):
+    """Always onward, never waiting: that was possible once."""
+    p, w, mind = g.player, g.world, g.dragon.mind
+    for seed in range(4):
+        g.tale.go(4)
+        mind = g.dragon.mind
+        mind.rng.seed(seed)
+        g.player.god = False
+        run(g, seed * 2.0)
+        p.respawn(93.0, 30.6, w.surface_at(93.0, 30.6, 0.0), 0.0)
+        t, worst = 0.0, 0.0
+        while g.tale.stage == 4 and p.alive and t < 45:
+            t += DT
+            x, y = mind.at(mind.along(p.x, p.y) + 3.0)
+            nxt = next((s for s in g.tale.ground.shelters if 0.4 < s.x - p.x < 4.5), None)
+            x, y = (nxt.x + 0.3, nxt.y) if nxt else (x, y)
+            p.yaw = math.atan2(y - p.y, x - p.x)
+            edge = w.surface_at(p.x + math.cos(p.yaw) * 0.45, p.y + math.sin(p.yaw) * 0.45, p.z + 0.2) < p.z - 1.2
+            rise = max(w.surface_at(p.x + math.cos(p.yaw) * k, p.y + math.sin(p.yaw) * k, p.z + 0.2) for k in (0.5, 0.8)) - p.z
+            g.step(DT, InputState(forward=1.0, jump=(rise > 0.38 or edge) and p.on_ground, jump_held=rise > 0.3 or not p.on_ground))
+            worst = max(worst, p.x)
+        assert g.tale.stage == 4, f"seed {seed}: through after {t:.0f} s"

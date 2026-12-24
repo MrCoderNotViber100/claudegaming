@@ -287,3 +287,19 @@ def test_street_lamps_burn_by_night_and_not_by_day(tmp_path, monkeypatch):
         assert pane() > 550 > 1.4 * day                          # nothing of the night's blue on it
     g.set_light(SUNRISE)
     assert pane() < 400
+
+
+# ------------------------------------------------------------------- the beam
+def test_a_beam_of_light_hangs_in_the_air_and_walls_cut_it_off(tex):
+    from dragonspire.renderer import Beam
+    w = World(40, 40)
+    cam = Camera(20.0, 30.0, 1.6, -np.pi / 2, 0.0)
+    beam = Beam(20.0, 14.0, 12.0, 20.0, 18.0, 0.0, 3.0, (255, 236, 170), 0.5)
+    r = make(w, tex, GLOAM)
+    changed = (picture(r, cam, [], 0.0, [beam]) != picture(r, cam, [], 0.0)).any(axis=2)
+    mid = W // 2
+    assert changed[mid - 3:mid + 3, :H // 2].any()               # against the sky
+    assert not changed[:4].any() and not changed[-4:].any()      # and not everywhere
+    w.set_rect(0, 24, 40, 26, 30.0, M.ROCK, M.ROCK)
+    r = make(w, tex, GLOAM)
+    assert np.array_equal(picture(r, cam, [], 0.0, [beam]), picture(r, cam, [], 0.0))     # behind a wall nobody sees it

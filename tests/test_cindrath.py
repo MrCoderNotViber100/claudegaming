@@ -161,6 +161,21 @@ def test_she_sweeps_the_road_from_end_to_end():
     assert min(seen) < 14 and max(seen) > 106
 
 
+def test_now_and_then_she_looks_back():
+    """Otherwise it would be enough to let the light go by once."""
+    w, d, p = canyon(), watcher(), Dummy(50, 5, 20.0)
+    back, last, way = [], d.mind.gaze[0], None
+    for _ in range(int(120 / DT)):
+        d.update(DT, w, p)
+        step, last = d.mind.gaze[0] - last, d.mind.gaze[0]
+        if abs(step) > 1e-6:
+            if way is not None and (step > 0) != way:
+                back.append(last)
+            way = step > 0
+    inside = [x for x in back if 15 < x < 105]
+    assert 4 <= len(inside) <= 16
+
+
 def test_the_gaze_moves_no_faster_than_a_runner():
     w, d, p = canyon(), watcher(), Dummy(50, 5, 20.0)
     last, top = d.mind.gaze[0], 0.0
@@ -171,11 +186,87 @@ def test_the_gaze_moves_no_faster_than_a_runner():
     assert top < 14.0
 
 
-def test_standing_in_her_gaze_brings_fire():
+def until(d, w, p, plan, seconds=30.0):
+    ev = []
+    for _ in range(int(seconds / DT)):
+        ev += [(0.0, *e) for e in d.update(DT, w, p)]
+        if d.mind.plan == plan:
+            return ev
+    raise AssertionError(f"never {plan}, but {d.mind.plan}")
+
+
+def test_whoever_she_sees_finds_her_on_the_road():
+    """She comes down further up, between them and where they are going, and says where she will burn."""
+    w, d, p = canyon(), watcher(), Dummy(70, 30)
+    ev = until(d, w, p, "block")
+    assert "spotted" in kinds(ev) and p.hurt == 0
+    assert d.state == "ground" and abs(d.z) < 0.2 and 7.0 < d.x - p.x < 15.0 and abs(d.y - 30) < 1.0
+    ev = run(d, w, p, 0.7)
+    assert d.mind.stripe is not None and p.hurt == 0             # a warning first
+    x0, _, x1, _, half = d.mind.stripe
+    assert x1 < p.x < x0 and half > 2.0
+    ev = run(d, w, p, 1.6)
+    assert "player_hit" in kinds(ev) and p.hurt == pytest.approx(Watch.DAMAGE)
+
+
+def test_back_under_a_roof_one_is_safe_and_she_goes():
     w, d, p = canyon(), watcher(), Dummy(60, 30)
-    ev = run(d, w, p, 30.0)
-    ks = kinds(ev)
-    assert "spotted" in ks and "fireball" in ks
+    until(d, w, p, "block")
+    p.x = 51.5
+    ev = run(d, w, p, 7.0)
+    assert p.hurt == 0 and "gone" in kinds(ev)
+    assert d.state == "fly" and d.z > 8.0 and d.mind.plan == "sweep" and d.mind.exposure == 0.0
+
+
+def test_she_lets_nobody_past():
+    w, d, p = canyon(), watcher(), Dummy(70, 30)
+    until(d, w, p, "block")
+    x = d.x
+    p.x = x - 2.0
+    ev = run(d, w, p, 0.2)
+    assert "shoved" in kinds(ev) and p.vx < -5.0 and p.hurt > 0
+    hurt = p.hurt
+    ev = run(d, w, p, 0.3)
+    assert "shoved" not in kinds(ev) and p.hurt == hurt          # not every frame
+
+
+def test_pushing_on_does_not_help():
+    w, d, p = canyon(), watcher(), Dummy(70, 30)
+    until(d, w, p, "block")
+    top = 0.0
+    for _ in range(int(6 / DT)):
+        d.update(DT, w, p)
+        p.vx = max(p.vx, -9.0) + 2.8 * (p.vx >= 0)              # they walk whenever they are not being thrown
+        p.x += p.vx * DT
+        p.vx = 0.0
+        top = max(top, p.x)
+    assert top < d.x - 1.5
+
+
+def test_when_she_hears_something_she_comes_near_enough_to_see():
+    w, d, p = canyon(), watcher(), Dummy(20, 30)
+    run(d, w, p, 1.0)
+    assert d.x > 60
+    d.mind.call(20.0, 30.0)
+    near = []
+    run(d, w, p, 9.0, lambda t: near.append(abs(d.x - 20)) if d.mind.plan == "listen" else None)
+    assert min(near) < 14.0
+
+
+def test_near_the_end_of_the_road_she_throws_fire():
+    """No room to land there."""
+    w, d, p = canyon(), watcher(), Dummy(106, 30)
+    ev = run(d, w, p, 12.0)
+    assert "spotted" in kinds(ev) and "fireball" in kinds(ev)
+
+
+def test_with_a_reset_she_is_in_the_air_again():
+    w, d, p = canyon(), watcher(), Dummy(70, 30)
+    until(d, w, p, "block")
+    d.mind.reset()
+    d.begin()
+    ev = run(d, w, p, 0.5)
+    assert d.state == "fly" and d.mind.plan == "sweep" and d.mind.stripe is None and "player_hit" not in kinds(ev)
 
 
 def test_a_shelter_hides_you():
@@ -197,13 +288,13 @@ def test_a_glimpse_is_forgiven():
 
 
 def test_she_lingers_where_she_saw_somebody():
-    w, d, p = canyon(), watcher(), Dummy(60, 30)
+    w, d, p = canyon(), watcher(), Dummy(104, 30)
     ev = []
     while "spotted" not in kinds(ev):
         ev += run(d, w, p, 0.5)
     p.x = 51.5                                                   # under the roof
     near = []
-    run(d, w, p, 4.0, lambda t: near.append(math.dist(d.mind.gaze, (60, 30))))
+    run(d, w, p, 4.0, lambda t: near.append(math.dist(d.mind.gaze, (104, 30))))
     assert max(near[60:]) < 9.0                                  # still about
 
 
