@@ -2,8 +2,8 @@ import math
 
 import pytest
 
-from dragonspire.combat import Ballista, Projectile, sword_strike, update_projectiles
-from dragonspire.dragon import Dragon
+from dragonspire.combat import BOLT_DAMAGE, Ballista, Projectile, sword_strike, update_projectiles
+from dragonspire.dragon import GROUND_MAX, Dragon
 from dragonspire.player import Player
 from dragonspire.world import World
 
@@ -111,8 +111,6 @@ def test_fire_breath_needs_the_player_in_front():
 
 def test_sword_damage_doubles_on_the_head_while_stunned():
     d = Dragon(40.0, 32.0, 0.0, arena=ARENA)
-    d.state = "ground"
-    assert d.take_damage(50, "sword", "head") == 50
     d.state = "stunned"
     assert d.take_damage(50, "sword", "head") == 100
     assert d.take_damage(50, "sword", "body") == 50
@@ -206,7 +204,52 @@ def test_heavy_blows_shake_off_the_stun():
     assert d.state == "ground"
     assert any(e[0] == "shake_off" for e in events)
     assert math.hypot(p.vx, p.vy) > 3.0               # flung away from the dragon
-    assert d.take_damage(50, "sword", "head") == 50   # no longer doubled
+    assert d.take_damage(50, "sword", "head") < 50    # no longer doubled
+
+
+def test_on_its_feet_its_scales_turn_the_blade():
+    """Hacking away at it wins nothing: each time it has to be shot down again."""
+    w = flat_world()
+    p = god_player(40.0, 36.0)
+    d = Dragon(40.0, 32.0, 0.0, arena=ARENA)
+    d.force_stun(40.0, 32.0, w)
+    d.stun_time = 0.0
+    d.update(DT, w, p)
+    assert d.state == "ground"
+    body, head = d.take_damage(50, "sword", "body"), d.take_damage(50, "sword", "head")
+    assert body == 12.5 and head == 25.0
+    before, t = d.hp, 0.0
+    while d.state == "ground" and t < 8.0:
+        d.take_damage(50, "sword", "body")
+        d.update(DT, w, p)
+        t += DT
+    assert before - d.hp <= GROUND_MAX and t < 4.0               # it has had enough, and takes to the air
+    assert d.state == "takeoff"
+    d.force_stun(40.0, 32.0, w)
+    d.stun_time = 0.0
+    d.update(DT, w, p)
+    assert d.take_damage(50, "sword", "body") == 12.5            # and the next time it is as before
+
+
+def test_it_takes_four_falls():
+    w, p = flat_world(), god_player()
+    d = flying_dragon(w, p)
+    falls = 0
+    while d.state not in ("dying", "dead"):
+        falls += 1
+        d.state = "fly"
+        d.take_damage(BOLT_DAMAGE, "bolt")
+        if d.state == "dying":
+            break
+        d.force_stun(40.0, 32.0, w)
+        while d.state == "stunned":
+            d.take_damage(50, "sword", "head")
+            d.update(DT, w, p)
+        while d.state in ("ground", "takeoff"):
+            d.take_damage(50, "sword", "body")
+            d.update(DT, w, p)
+        assert falls < 8
+    assert falls == 4
 
 
 def test_bolts_glance_off_a_dragon_on_the_ground():

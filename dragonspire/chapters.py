@@ -434,10 +434,6 @@ class NightOfFire(Chapter):
                 img = flames[int(self.time * FLAME_RATE + i * 3) % len(flames)]
                 k = min(1.0, 0.2 + f.age)
                 out.append(SpriteInstance(f.x, f.y, f.z - 0.1, f.size * k, img, fullbright=True))
-        for i, f in enumerate(g.fire_patches):
-            if visible(f.x, f.y):
-                img = flames[int(self.time * FLAME_RATE + i * 5) % len(flames)]
-                out.append(SpriteInstance(f.x, f.y, f.z - 0.1, 1.6 * min(1.0, f.life), img, fullbright=True))
         return out + self.straw(visible) + [s for r in self.rescues.values() for s in r.sprites() if visible(s.x, s.y)]
 
     def decals(self) -> list:

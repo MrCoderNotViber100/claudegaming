@@ -159,3 +159,88 @@ def test_the_dragons_wounds_survive_saving_and_loading():
     assert g2.dragon.hp == g.dragon.hp == 700.0 and g2.dragon.state == "dormant"
     g2.apply_save({**data, "dragon_hp": "nonsense"})
     assert g2.dragon.hp == g2.dragon.max_hp                    # a damaged value never breaks the fight
+
+
+def test_one_is_told_that_its_scales_turn_the_blade():
+    g = _arena_game()
+    g.state.give("dragonbane")
+    d, p = g.dragon, g.player
+    cx, cy = g.town.poi["arena_center"]
+    p.god = True
+    d.force_stun(cx, cy, g.world)
+    d.stun_time = 0.0
+    said = []
+    for i in range(150):
+        hx, hy, _ = d.center()
+        p.respawn(hx + 2.4, hy, d.z, math.pi)
+        if i % 15 == 0 and d.state == "ground":
+            g.attack()
+        g.step(1 / 30, InputState())
+        said += [words for words, *_ in g.toasts if "scales" in words and words not in said]
+    assert len(said) == 1
+
+
+def _brought_down(g, b):
+    """Shoot it down from ``b``, and let it come to its feet and fly up again; what is said meanwhile."""
+    d, p, said = g.dragon, g.player, []
+    p.god = True
+    p.respawn(b.x, b.y, b.z, 0.0)
+    g.last_ballista = b
+    g._projectile_event(("bolt_hit", "body", 80.0, d.x, d.y, d.z))
+    d.force_stun(*g.town.poi["arena_center"], g.world)
+    d.stun_time = 0.0
+    p.respawn(d.x + 9.0, d.y, d.z, math.pi)
+    for _ in range(30 * 14):
+        g.step(1 / 30, InputState())
+        said += [words for words, *_ in g.toasts if words not in said]
+        if d.state == "fly":
+            break
+    return said
+
+
+def test_it_sets_fire_to_the_ballista_that_brought_it_down():
+    g = _arena_game()
+    b, other = g.ballistae[0], g.ballistae[1]
+    said = _brought_down(g, b)
+    assert b.burning > 10.0 and not b.ready and other.ready
+    assert any("ballista" in words and "another" in words for words in said)
+    g.player.respawn(b.x, b.y, b.z, 0.0)
+    assert "fire" in g.interact_target().prompt.lower()
+    before = len(g.projectiles)
+    g.fire_ballista(b)
+    assert not any(s.kind == "bolt" for s in g.projectiles[before:])
+    g.draw()
+    names = [(m[0], m[1]) for m in g.compass_markers()]
+    assert (b.x, b.y) not in names and (other.x, other.y) in names
+    for _ in range(int(b.burning * 30) + 40):
+        b.update(1 / 30)
+    assert b.ready
+    _brought_down(g, other)
+    assert other.burning > 0 and b.burning == 0
+
+
+def test_after_a_defeat_every_ballista_can_be_used():
+    g = _arena_game()
+    _brought_down(g, g.ballistae[2])
+    assert g.ballistae[2].burning > 0
+    g.player.god = False
+    g.player.damage(1e4)
+    g.respawn()
+    assert all(b.ready for b in g.ballistae)
+
+
+def test_burning_ground_is_seen_to_burn():
+    from dragonspire.combat import FirePatch
+    g = _arena_game()
+    cx, cy = g.town.poi["arena_center"]
+    g.player.respawn(cx, cy + 4.0, g.world.height_at(cx, cy + 4.0), -math.pi / 2)
+    z = g.world.height_at(cx, cy)
+
+    def flames():
+        return [s for s in g.dynamic_sprites(g.player.camera()) if any(getattr(s, "image", None) is f for f in g.flame_images)]
+    assert not flames()
+    g.fire_patches = [FirePatch(cx, cy, z), FirePatch(cx, cy - 3, z, r=2.0, life=20.0)]
+    small, large = sorted(flames(), key=lambda s: s.y, reverse=True)
+    assert small.fullbright and large.height > small.height > 0.8
+    g.fire_patches[0].life = 0.3                                 # it dies down
+    assert max(flames(), key=lambda s: s.y).height < small.height

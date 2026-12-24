@@ -18,7 +18,7 @@ from .challenges import RooftopRun  # noqa: E402
 from .combat import Ballista, FirePatch, sword_strike, update_fire, update_projectiles  # noqa: E402
 from .config import (DEFAULT_QUALITY, MAX_DIST, QUALITY_PRESETS, TEX_SIZE,  # noqa: E402
                      TITLE, WINDOW_SIZE)
-from .cutscene import Cutscene, firework  # noqa: E402
+from .cutscene import FLAME_RATE, Cutscene, firework  # noqa: E402
 from .cutscenes import HERO_SPOT, ending, opening  # noqa: E402
 from .dialogue import DialogueRunner  # noqa: E402
 from .dragon import Dragon  # noqa: E402
@@ -124,6 +124,8 @@ class Game:
         self.fire_patches: list = []
         self.sword_swing = None          # seconds into the current swing, or None
         self.sword_cd = 0.0
+        self.last_ballista = self.shot_from = None       # the last one fired; the one that brought the dragon down
+        self.told_of_scales = False      # why it does so little to strike a dragon that is on its feet
         self.sword_struck = False
         self.using = False               # is E, or the button of the sword, held down?
         self.sword_shown = 0.0
@@ -339,6 +341,7 @@ class Game:
         self.dragon = Dragon(px, py, self.world.height_at(px, py), arena=(cx, cy, ARENA_FLOOR, ARENA_R), seed=7)
         self.dragon_anim = DragonAnimator()
         self.ballistae = [Ballista(x, y, z) for (x, y, z) in town.tower_tops]
+        self.last_ballista = self.shot_from = None
         self.projectiles = []
         self.fire_patches = []
         self.victory_timer = None
@@ -378,6 +381,7 @@ class Game:
         d = self.dragon
         bolt = b.fire(cam.yaw, cam.pitch, target=d if d is not None and d.hittable else None)
         if bolt is not None:
+            self.last_ballista = b
             self.projectiles.append(bolt)
             self.sfx("ballista")
             self.shake = max(self.shake, 0.35)
@@ -413,7 +417,12 @@ class Game:
                 self.sfx_at("hit", x, y, 1.0)
                 self.particles.emit(x, y, z, 22, (255, 200, 120), color_end=(120, 20, 10), speed=4.0, life=0.5,
                                     spread=0.2, up=1.0, gravity=6.0, size=0.05)
-                self.callouts.append([f"-{int(dealt)}" + ("  HEAD!" if part == "head" and dealt > dmg else ""), 1.0])
+                glanced = self.tale is None and dealt < dmg and self.dragon.state in ("intro", "ground", "takeoff")
+                self.callouts.append(["Its scales turn the blade" if glanced else
+                                      f"-{int(dealt)}" + ("  HEAD!" if part == "head" and dealt > dmg else ""), 1.0])
+                if glanced and not self.told_of_scales:
+                    self.told_of_scales = True
+                    self.add_toast("Its scales turn the blade. Shoot it down again, and strike while it lies there.", GOLD, 6.0)
                 self.shake = max(self.shake, 0.25)
         if self.sword_swing > 0.42:
             self.sword_swing = None
@@ -470,6 +479,9 @@ class Game:
             self.shake = max(self.shake, 0.9)
         elif kind in ("takeoff", "flap"):
             self.sfx_at("wing", d.x, d.y, 1.0 if kind == "takeoff" else 0.6)
+            if kind == "takeoff" and self.shot_from is not None:
+                self._burn_ballista(self.shot_from)
+                self.shot_from = None
         elif kind == "fireball":
             self.projectiles.append(e[1])
             self.sfx_at("fireball", hx, hy, 0.9)
@@ -528,6 +540,19 @@ class Game:
     def after_victory(self) -> None:
         self.audio.play_music("town")
 
+    def _burn_ballista(self, b) -> None:
+        """It remembers where the bolt came from: the next one has to come from elsewhere."""
+        d = self.dragon
+        hx, hy, hz = d.head_pos()
+        b.burning = b.BURNS
+        self.fire_patches.append(FirePatch(b.x, b.y, b.z, 1.9, b.BURNS, 9.0))
+        self.sfx_at("breath", hx, hy, 1.3)
+        way = b.x - hx, b.y - hy, b.z + 1.0 - hz
+        self.particles.emit(hx, hy, hz, 90, (255, 220, 120), color_end=(150, 30, 10), speed=math.hypot(*way) * 1.6, life=0.9,
+                            spread=0.2, gravity=-1.0, size=0.14, drag=0.6, direction=way, cone=0.08)
+        self.particles.emit(b.x, b.y, b.z + 0.8, 70, (255, 200, 90), color_end=(120, 30, 10), speed=3.5, life=1.3, spread=0.6, up=1.6, size=0.11)
+        self.add_toast("It has set that ballista on fire! Use another!", ALARM, 4.5)
+
     def _projectile_event(self, e) -> None:
         kind = e[0]
         if kind == "explode":
@@ -551,6 +576,7 @@ class Game:
                                 spread=0.3, up=1.0, gravity=5.0, size=0.07)
             if dealt > 0:
                 if dealt >= 50:
+                    self.shot_from = self.last_ballista
                     self.add_toast(f"Direct hit! -{int(dealt)}", GOLD, 2.5)
                 else:
                     self.add_toast(f"The bolt glances off its hide. -{int(dealt)}", CREAM, 2.5)
@@ -932,6 +958,10 @@ class Game:
         for b in self.ballistae:
             if visible(b.x, b.y) and math.hypot(b.x - cam.x, b.y - cam.y) > 2.5:
                 out.append(SpriteInstance(b.x, b.y, b.z, 1.4, fx_img["ballista"]))
+        for i, f in enumerate(self.fire_patches):
+            if visible(f.x, f.y):
+                img = self.flame_images[int(self.time * FLAME_RATE + i * 5) % len(self.flame_images)]
+                out.append(SpriteInstance(f.x, f.y, f.z - 0.1, 1.2 * f.r * min(1.0, 0.25 + f.life), img, fullbright=True))
         for s in self.projectiles:
             if visible(s.x, s.y):
                 if s.kind == "fireball":
@@ -987,8 +1017,10 @@ class Game:
             yield self._bell_target
         for b in self.ballistae:
             if math.hypot(p.x - b.x, p.y - b.y) < 2.0 and p.z >= b.z - 0.6:
-                prompt = "Fire the ballista" if b.ready else f"Ballista reloading... {b.cooldown:.0f}s"
-                yield Interactable("Ballista", prompt, lambda b=b: self.fire_ballista(b), "Aim at the dragon")
+                prompt = ("Fire the ballista" if b.ready else f"The ballista is on fire... {b.burning:.0f}s" if b.burning > 0
+                          else f"Ballista reloading... {b.cooldown:.0f}s")
+                yield Interactable("Ballista", prompt, lambda b=b: self.fire_ballista(b),
+                                   "Use one of the others" if b.burning > 0 else "Aim at the dragon")
 
     def manned_ballista(self):
         p = self.player
@@ -1237,6 +1269,11 @@ class Game:
         if trial is not None and trial.active:
             x, y, _ = trial.next_checkpoint()
             out.append((x, y, GOLD, f"Checkpoint {trial.next_index + 1}/{len(trial.checkpoints)}"))
+        d, p = self.dragon, self.player
+        if d is not None and self.fight_active and d.state in ("intro", "takeoff", "fly", "dive", "ground"):
+            for b in sorted((b for b in self.ballistae if b.burning <= 0), key=lambda b: math.hypot(b.x - p.x, b.y - p.y)):
+                out.append((b.x, b.y, GOLD, "" if out else "Ballista"))
+            return out
         for i, qid in enumerate(active_quests(self.state)[:3]):
             t = self.objective_target(qid)
             if t is None:
@@ -1277,6 +1314,9 @@ class Game:
             self.dragon.reset_to_perch()
             self.projectiles = []
             self.fire_patches = []
+            self.shot_from = None
+            for b in self.ballistae:
+                b.cooldown = b.burning = 0.0
             self.audio.play_music("town")
         x, y, z, yaw = self.respawn_point
         self.player.respawn(x, y, z, yaw)
@@ -1383,7 +1423,7 @@ class Game:
             weapon.draw_held(self, *held, self.screen)
             return
         b = self.manned_ballista()
-        if b is not None:
+        if b is not None and b.burning <= 0:
             weapon.draw_ballista_view(self, b, self.screen)
         elif self.sword_shown > 0 or self.sword_swing is not None:
             weapon.draw_sword(self, self.screen)

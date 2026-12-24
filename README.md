@@ -124,7 +124,9 @@ collapses when it is shot down. It sleeps in its nest of bones and gold, in a cr
 across at the end of the Ashen Pass, until you walk in. Then it takes to the air and circles, hurling fireballs and diving to breathe
 fire. Man the **ballistae** on the five towers to shoot it down. While it lies stunned,
 run in and strike its **head** with your sword (double damage). Hit it hard enough and it
-throws you off and fights on the ground, with bites, tail sweeps and fire breath. Below
+throws you off and fights on the ground, with bites, tail sweeps and fire breath. On its feet
+its scales turn the blade, so it has to be shot down again, and it remembers where the bolt came
+from: that ballista burns, and you need another tower. Below
 35% health it becomes enraged and the lava rises. Kill it to free Eldmoor.
 
 ![Drawing the sword](docs/screenshots/14_sword.png)

@@ -21,6 +21,8 @@ BREATH_RANGE = 11.5
 BREATH_HALF_ANGLE = math.radians(26)
 STUN_BREAK = 200.0        # damage a stun window absorbs before the dragon throws the player off
 GROUND_BOLT_MULT = 0.25   # bolts glance off a dragon on the ground: the ballistae are for the sky
+GROUND_SWORD_MULT = {"head": 0.5}          # ... and so do swords while it is on its feet; elsewhere a quarter
+GROUND_MAX = 40.0         # what it takes from swords before it has enough and flies up again
 SPIT_RANGE = 30.0
 
 # body-frame hit spheres per pose: (forward, side, up, radius, part)
@@ -42,7 +44,7 @@ LABELS = {
     "dive": "It's diving - get behind cover!",
     "fall": "Hit! It's falling!",
     "stunned": "Stunned - strike its head!",
-    "ground": "Keep clear of its jaws and tail",
+    "ground": "Its scales turn the blade - back to the towers!",
     "takeoff": "It's taking to the air!",
     "dying": "Vyrmathax falls...",
 }
@@ -103,6 +105,7 @@ class Dragon:
         self.spat = 0.0                  # jaws open for a moment after a fireball
         self._seen_yaw = self.yaw
         self.hit_flash = 0.0
+        self.hacked = 0.0                # by swords since it last got to its feet
         self.away = 0.0
         self.death_reported = False
         for c in self.colliders:
@@ -206,6 +209,9 @@ class Dragon:
         if kind == "bolt" and not self.airborne:
             mult = GROUND_BOLT_MULT
         dealt = min(self.hp, amount * mult)
+        if kind == "sword" and self.state in ("intro", "ground", "takeoff"):
+            dealt = min(self.hp, amount * GROUND_SWORD_MULT.get(part, 0.25), max(0.0, GROUND_MAX - self.hacked))
+            self.hacked += dealt
         self.hp -= dealt
         self.hit_flash = 1.0
         if self.state == "stunned":
@@ -228,6 +234,8 @@ class Dragon:
     def _set(self, state: str) -> None:
         self.state = state
         self.timer = 0.0
+        if state == "stunned":
+            self.hacked = 0.0
         if state == "takeoff":
             self.flap = 1.5 * math.pi        # wings raised, ready for the first down-beat
 
@@ -605,7 +613,8 @@ class Dragon:
             elif high and self.spit_cd <= 0 and dist < SPIT_RANGE and abs(ang) < 0.5:
                 self.action = ("spit", 0.5)
                 ev.append(("windup", "spit"))
-        if self.timer >= (6.0 if self.enraged else 8.0) and self.action is None and self.breathing <= 0:
+        enough = self.timer >= (6.0 if self.enraged else 8.0) or self.hacked >= GROUND_MAX
+        if enough and self.action is None and self.breathing <= 0:
             self._set("takeoff")
             ev.append(("takeoff",))
 

@@ -131,18 +131,21 @@ class Ballista:
     """A siege crossbow on a tower top. Fire it with E; it needs time to reload."""
 
     RELOAD = 4.5
+    BURNS = 24.0                 # seconds that nobody can use it after the dragon has set it on fire
 
     def __init__(self, x: float, y: float, z: float):
         self.x, self.y, self.z = float(x), float(y), float(z)
         self.cooldown = 0.0
+        self.burning = 0.0
         self.yaw = 0.0
 
     @property
     def ready(self) -> bool:
-        return self.cooldown <= 0.0
+        return self.cooldown <= 0.0 and self.burning <= 0.0
 
     def update(self, dt: float) -> None:
         self.cooldown = max(0.0, self.cooldown - dt)
+        self.burning = max(0.0, self.burning - dt)
 
     def muzzle(self):
         return self.x, self.y, self.z + 1.25
