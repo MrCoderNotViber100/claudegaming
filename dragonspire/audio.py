@@ -809,6 +809,66 @@ def _music_lament() -> np.ndarray:
     return _norm(out, 0.66)
 
 
+HUSH_STEPS = ["D3", "Eb3", "D3", "C3", "D3", "F3", "Eb3", "D3"]
+HUSH_CALL = [("-", 4), ("A4", 1), ("Bb4", 3), ("-", 4), ("A4", 1), ("G4", 3), ("-", 4), ("D5", 1), ("Eb5", 3),
+             ("-", 2), ("D5", 2), ("A4", 4)]
+
+
+def _music_hush() -> np.ndarray:
+    """Holding one's breath on a mountain road: a heart that beats, and few notes, each with room round it."""
+    beat = 60.0 / 66.0
+    bar = 4 * beat
+    length = 8 * bar
+    ev: list = []
+    heart = _band(kick(), 0, 160)
+    heart *= np.minimum(1.0, np.arange(len(heart)) / _n(0.02))    # no click where it sets in
+    for b in range(8):
+        t0 = b * bar
+        for s in (0, 2):
+            ev.append((t0 + s * beat, heart, 0.60))
+            ev.append((t0 + s * beat + 0.24, heart, 0.36))
+        f = note(HUSH_STEPS[b])
+        ev.append((t0, pluck(f, 3.4, bright=0.22, decay=0.8), 0.36))
+        ev.append((t0 + 1.5 * beat, pluck(f * 1.5, 2.6, bright=0.2, decay=0.9), 0.13))
+        ev.append((t0 + 3 * beat, pluck(f * 2.0, 2.6, bright=0.2, decay=0.9), 0.11))
+    _melody(ev, HUSH_CALL, beat, 0.0, 0.26, inst=lambda f, d: pluck(f, d, bright=0.35, decay=0.9), ring=2.2)
+    out = _loop(length, ev) + _drone(length, (note("D2"), note("Eb3") / 2, note("A2")), 0.05, swell=2)
+    return _norm(out, 0.6)
+
+
+CINDRATH_RIFF = [("D3", .5), ("D3", .5), ("F3", .5), ("D3", .5), ("Bb2", .5), ("C3", .5), ("D3", 1),
+                 ("D3", .5), ("D3", .5), ("A3", .5), ("G3", .5), ("F3", .5), ("E3", .5), ("C3", 1)]
+
+
+def _music_cindrath() -> np.ndarray:
+    """The lament again, but shouted: its melody on horns over war drums."""
+    beat = 60.0 / 144.0
+    bar = 4 * beat
+    length = 16 * bar
+    rng = _rng("cindrath", 0)
+    ev: list = []
+    low, snare = kick(), tabor(rng)
+    toms = [tom(rng, p) for p in (88, 112, 72)]
+    for b in range(16):
+        t0 = b * bar
+        for s in range(8):
+            t = t0 + s * beat / 2
+            if s in (0, 3, 6):                              # three against four: she never lands where one expects
+                ev.append((t, low, 0.85))
+            if s in (2, 6):
+                ev.append((t, snare, 0.38))
+            if s in (1, 4, 7):
+                ev.append((t, toms[(b + s) % 3], 0.36))
+        if b % 4 == 3:
+            for i in range(4):
+                ev.append((t0 + (3 + i / 4) * beat, toms[i % 3], 0.3 + 0.06 * i))
+    for rep in range(8):
+        _melody(ev, CINDRATH_RIFF, beat, rep * 2 * bar, 0.38, inst=lambda f, d: pluck(f, d, bright=0.85, decay=3.2), ring=0.2)
+    _melody(ev, LAMENT_AIR, beat, 0.0, 0.36, inst=brass)
+    out = _loop(length, ev) + _drone(length, (note("D2"), note("A2")), 0.08, swell=8)
+    return _norm(out, 0.8)
+
+
 def _music_wind() -> np.ndarray:
     length = 12.0
     L = _n(length)
@@ -823,7 +883,8 @@ def _music_wind() -> np.ndarray:
     return _norm(base * gust, 0.6)
 
 
-MUSIC = {"town": _music_town, "boss": _music_boss, "victory": _music_victory, "ember": _music_ember, "lament": _music_lament}
+MUSIC = {"town": _music_town, "boss": _music_boss, "victory": _music_victory, "ember": _music_ember, "lament": _music_lament,
+         "hush": _music_hush, "cindrath": _music_cindrath}
 AMBIENCE = {"wind": _music_wind}
 MUSIC_NAMES = tuple(MUSIC)
 

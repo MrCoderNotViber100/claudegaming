@@ -397,7 +397,7 @@ class QuietHour(Chapter):
 # ------------------------------------------------------------------ III. the pass
 class AshenPass(Chapter):
     """With the egg, from shelter to shelter, while she searches the road."""
-    light, music = GLOAM, "lament"
+    light, music = GLOAM, "hush"
     start = (87.5, 31.0, 0.0)
     keeps_place = False
     hands_full = True
@@ -523,7 +523,7 @@ class AshenPass(Chapter):
 # ------------------------------------------------------------------ IV. the duel
 class FathersBones(Chapter):
     """No ballistae.  She charges, and the towers still stand."""
-    light, music = GLOAM, "lament"
+    light, music = GLOAM, "hush"
     keeps_place = False
     sounds = (("wing", 0.2),)
     tips = ("Stand with a tower at your back. When the stripe stops moving, step aside.",
@@ -583,7 +583,7 @@ class FathersBones(Chapter):
         self.shout_in -= dt
         if d.state == "dormant" and self.tale.stage == 5 and p.alive and g.in_arena():
             d.wake()
-            g.audio.play_music("boss")
+            g.audio.play_music("cindrath")
             g.add_toast("Cindrath, Daughter of Ash", ALARM, 4.0)
             g.add_toast("The ballistae are ashes. The towers still stand.", CREAM, 6.0)
         if self.tale.stage == 6:
@@ -649,7 +649,7 @@ class FathersBones(Chapter):
             g.add_toast("She will not stop at one charge now!", ALARM, 4.0)
             return True
         if kind == "leave":
-            g.audio.play_music("lament")
+            g.audio.play_music("hush")
             return True
         if kind == "beaten":
             g.sfx_at("roar", d.x, d.y, 0.8)
@@ -690,7 +690,7 @@ class FathersBones(Chapter):
     def rise(self) -> None:
         g = self.game
         g.dragon.reset_to_perch()
-        g.audio.play_music("lament")
+        g.audio.play_music("hush")
 
     def to_dict(self) -> dict:
         d = self.game.dragon

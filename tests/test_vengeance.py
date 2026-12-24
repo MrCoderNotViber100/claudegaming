@@ -493,3 +493,50 @@ def test_the_screens_work_in_every_chapter(game, stage):
         frames(game, 2)
         frames(game, 1, [key(pygame.K_ESCAPE)])
         assert game.top_scene() is None
+
+
+# ------------------------------------------------------- between the stories
+def test_from_the_credits_straight_into_the_second_story(game):
+    game.boot()
+    game.start_new_game()
+    game.scenes.clear()
+    game.state.set_flag("dragon_slain")
+    savefile.unlock_vengeance()
+    game.push_scene(screens.VictoryScene(game, dict(game.player.stats)))
+    frames(game, 5, [key(pygame.K_v)])
+    assert game.tale is None and isinstance(game.top_scene(), screens.VictoryScene)      # not by accident
+    frames(game, 70)
+    frames(game, 1, [key(pygame.K_v)])
+    assert game.tale is not None
+    skip(game)
+    assert game.tale.stage == 1
+    assert savefile.load_game()["state"]["flags"].count("dragon_slain") == 1             # the first story was saved on the way
+
+
+def test_nothing_of_the_egg_is_left_in_the_first_game(game):
+    t = begin(game)
+    game.open_gate()
+    t.go(4)
+    game.pending.clear()
+    game.scenes.clear()
+    frames(game, 5)
+    assert game.player.pace < 1 and t.chapter.held()[0] == "egg"
+    game.boot()
+    game.start_new_game()
+    game.scenes.clear()
+    frames(game, 5)
+    assert game.player.pace == 1.0
+
+
+def test_what_one_carries_is_in_the_picture(game):
+    begin(game)
+    game.scenes.clear()
+
+    def corner():
+        frames(game, 1)
+        return pygame.surfarray.array3d(game.screen)[1020:1180, 600:].astype(int)
+    empty = corner()
+    game.tale.chapter.fill()
+    full = corner()
+    blue = [int(((p[..., 2] > p[..., 0] + 50) & (p[..., 2] > 120)).sum()) for p in (empty, full)]
+    assert blue[1] > blue[0] + 800                               # water can be seen in the bucket
