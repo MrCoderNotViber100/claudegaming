@@ -200,6 +200,8 @@ class DragonAnimator:
                     return ("rear", 13.0) if left > 0.14 else ("bite", 24.0)
                 if name in ("breath", "spit"):
                     return "rear", 8.0
+                if name == "charge":
+                    return "crouch", 9.0
             if self.last_action == "bite" and self.after < 0.18:
                 return "bite", 22.0
             return "stand", 5.0
@@ -257,7 +259,7 @@ class DragonAnimator:
         # the jaws stop just short of whoever stands before them
         room = 9.0
         if player is not None and d.state == "ground":
-            room = max(2.3, math.hypot(player.x - d.x, player.y - d.y) - 1.7)
+            room = max(2.3, (math.hypot(player.x - d.x, player.y - d.y) - 1.7) / d.size)
         self.reach = ease(self.reach, min(room, 6.0), 14.0)
 
         # attacks
@@ -384,6 +386,6 @@ class DragonAnimator:
         x += ahead * math.cos(pitch) * math.cos(yaw)
         y += ahead * math.cos(pitch) * math.sin(yaw)
         z += ahead * math.sin(pitch) + up
-        x, y, z = tilt(x, y, z, d.pitch, d.roll)
+        x, y, z = (v * d.size for v in tilt(x, y, z, d.pitch, d.roll))
         c, s = math.cos(d.yaw), math.sin(d.yaw)
         return d.x + x * c - y * s, d.y + x * s + y * c, d.z + z

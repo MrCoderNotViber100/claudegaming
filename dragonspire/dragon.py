@@ -53,6 +53,7 @@ def _angle_diff(a: float, b: float) -> float:
 
 
 class Dragon:
+    name = "Vyrmathax"
     title = "Vyrmathax, the Ash-Wing"
 
     def __init__(self, x: float, y: float, z: float = 0.0, arena=(170.5, 31.5, 8.0, 19.0), seed: int = 0):
@@ -159,6 +160,7 @@ class Dragon:
         for fw, sd, up, rad, part in POSE_SPHERES[self.pose]:
             if self.pitch or self.roll:
                 fw, sd, up = tilt(fw, sd, up, self.pitch, self.roll)
+            fw, sd, up, rad = (v * self.size for v in (fw, sd, up, rad))
             out.append((self.x + f[0] * fw + r[0] * sd, self.y + f[1] * fw + r[1] * sd, self.z + up, rad, part))
         return out
 
@@ -240,13 +242,34 @@ class Dragon:
             self.flap += dt * (7.5 if self.state == "takeoff" else 6.0)
             if before < 0 <= math.sin(self.flap):
                 ev.append(("flap",))
+        self._think(dt, world, player, ev)
+        self._attitude(dt)
+        self.spat = 0.35 if any(e[0] == "fireball" for e in ev) else max(0.0, self.spat - dt)
+        self._sync_colliders(world)
+        return ev
+
+    def _intro(self, ev: list) -> None:
+        if self.timer >= 2.6:
+            self._set("takeoff")
+            ev.append(("takeoff",))
+
+    def _dazed(self, player, ev: list) -> bool:
+        """Lying stunned; returns whether that is over."""
+        broke = self.stun_damage >= STUN_BREAK
+        if not broke and self.timer < self.stun_time:
+            return False
+        ev.append(("recover",))
+        if broke:
+            ev.append(("shake_off", self._shake_off(player)))
+        return True
+
+    def _think(self, dt: float, world, player, ev: list) -> None:
+        """What to do next, by state."""
         st = self.state
         if st == "dormant":
             pass
         elif st == "intro":
-            if self.timer >= 2.6:
-                self._set("takeoff")
-                ev.append(("takeoff",))
+            self._intro(ev)
         elif st == "takeoff":
             self._takeoff(dt)
         elif st == "fly":
@@ -256,15 +279,11 @@ class Dragon:
         elif st == "fall":
             self._fall(dt, world, ev)
         elif st == "stunned":
-            broke = self.stun_damage >= STUN_BREAK
-            if broke or self.timer >= self.stun_time:
+            if self._dazed(player, ev):
                 self._set("ground")
                 self.action = None
                 self.action_cd = 0.6
                 self.breath_cd = 1.2
-                ev.append(("recover",))
-                if broke:
-                    ev.append(("shake_off", self._shake_off(player)))
         elif st == "ground":
             self._ground(dt, world, player, ev)
         elif st == "dying":
@@ -284,10 +303,6 @@ class Dragon:
             if self.away > 5.0:
                 self.reset_to_perch()
                 ev.append(("leave",))
-        self._attitude(dt)
-        self.spat = 0.35 if any(e[0] == "fireball" for e in ev) else max(0.0, self.spat - dt)
-        self._sync_colliders(world)
-        return ev
 
     def _attitude(self, dt: float) -> None:
         """Lean into turns and follow the flight path with the nose."""
@@ -596,7 +611,7 @@ class Dragon:
     # ---------------------------------------------------------- colliders
     def _ensure_colliders(self, world) -> None:
         if not self.colliders and hasattr(world, "add_collider"):
-            c = world.add_collider(self.x, self.y, 1.8, self.z + 3.0)
+            c = world.add_collider(self.x, self.y, 1.8 * self.size, self.z + 3.0 * self.size)
             c.active = False
             self.colliders.append(c)
 
@@ -606,7 +621,7 @@ class Dragon:
         c = self.colliders[0]
         grounded = self.state in ("stunned", "ground") or (self.state in ("dying", "dead") and self.fall is None)
         if grounded:
-            top = self.z + (2.2 if self.pose == "lying" else 3.0)
+            top = self.z + (2.2 if self.pose == "lying" else 3.0) * self.size
             if abs(c.x - self.x) > 1e-3 or abs(c.y - self.y) > 1e-3 or abs(c.top - top) > 1e-3:
                 world.move_collider(c, self.x, self.y, top)
             c.active = True
