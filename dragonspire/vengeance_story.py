@@ -131,12 +131,16 @@ _say("aldric", ("a", N(
     [("flag:heard_aldric", "Still here? So am I. It is what I am best at, it seems."),
      (None, "You will want to shout at me. Please do. I have been waiting four winters for somebody to.")], [
         O("Why did you take it?", "why", once="aldric_why"), O("Why did you keep it?", "keep", once="aldric_keep"),
+        O("If I just showed it to her?", "show", once="aldric_show"),
         O("What do you want me to do up there?", "want", once="aldric_want"), O("Later.", None)], do=["set:heard_aldric"])),
      ("why", N("The harvest had failed. A dragon's egg buys grain for a whole valley. The wardens knew a nest, and he was away. "
                "I said yes. It took about as long as it takes to say.", next="a")),
      ("keep", N("Because it was warm. I meant to sell it. Then I meant to take it back. Then he had burned a farm with people in "
                 "it, and I could not find the words for why. So I put it by my own fire. It has slept well. I have not.",
                 next="a")),
+     ("show", N("We did that. The second winter I had it held up on the wall, so that he would come within reach of the ballistae. And he "
+                "came, so carefully. ... She will have watched, from the rocks. If she sees an egg and a blade together, she will not think "
+                "what you would like her to think.", next="a")),
      ("want", N("Bring Pip home. About the rest I have no right to want anything. I sent twelve men up that mountain, and two "
                 "came back, and even then I did not say it. I let you go up after them. This time you go up knowing.", next="a")))
 _say("bram", ("a", N(
@@ -224,17 +228,23 @@ _say("hilde", ("a", N(
               "say it was right, to anyone who asks. That's what I can give you.", next="a")),
      ("go", N("Then go quietly. And, runner - it's knocking. Did you know it's knocking?", do=["tale:depart"], leave="I know.")))
 
-# the question ---------------------------------------------------------------
-_say("question",
-     ("a", N("She tries to rise, and one wing will not answer. She stops trying. In the nest behind her Pip has gone quite "
-             "still. From the last shelter on the road, very faintly, you can hear something knocking. She has heard it too. "
-             "It is the first time that she has not been looking at you.", [
-                 O("Fetch the egg, and set it down before her.", "mercy"), O("Raise Dragonbane.", "sword"),
-                 O("Step back. (Not yet.)", None)])),
-     ("mercy", N("She could kill you with it in your arms. She has every reason that you would have.", [
-         O("Bring it to her.", None, do=["tale:mercy"]), O("Wait.", "a")])),
-     ("sword", N("One stroke. Nobody in Eldmoor would ever blame you. Nobody blamed you the last time.", [
-         O("Let it fall.", None, do=["tale:vengeance"]), O("Lower the sword.", "a")])))
+# in the crater --------------------------------------------------------------
+CANNOT_RISE = ("She tries to rise, and one wing will not answer. She stops trying.",
+               "From the last shelter on the road, very faintly, something knocks.",
+               "She has heard it too. It is the first time that she has not been looking at you.")
+# what comes back to who listened: (the conversation in which it was said, the words); None is always there
+MEMORIES = {
+    "egg": ((None, "It is warm, and heavier than it looks."), ("granny", "Granny:  \"Hold it lower. Against the ribs. That's it.\""),
+            ("rosalind", "Rosalind:  \"It's the same cloth on both sides.\""), ("tomas", "Old Tomas:  \"They hide in the rocks when they are told to.\""),
+            ("maeve", "Sister Maeve:  \"I think it is the one that costs you something.\""),
+            ("aldric", "Lord Aldric:  \"It took about as long as it takes to say.\""),
+            ("nell", "Nell:  \"I've already put it out.\""),
+            (None, "She could kill you with it in your arms. She has every reason that you would have.")),
+    "blade": ((None, "One stroke. Nobody blamed you the last time."), ("hilde", "Captain Hilde:  \"Whatever else you do, I'll say it was right.\""),
+              ("bram", "Bram:  \"And nobody has to do this again.\""), ("finn", "Finn:  \"It doesn't say who was watching.\""),
+              ("greta", "Greta:  \"You can't kill anybody on an empty stomach, either.\""),
+              (None, "Up in the nest, Pip has gone quite still.")),
+}
 
 # afterwards -----------------------------------------------------------------
 _say("pip_after", ("a", N([

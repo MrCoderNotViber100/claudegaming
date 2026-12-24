@@ -369,8 +369,57 @@ def test_the_end_of_the_pass_is_the_crater(game):
 
 
 # --------------------------------------------------------------- the duel
+def lay_the_egg_down(g):
+    c = g.tale.chapter
+    s = g.tale.ground.shelters[-1]
+    put(g, s.x, s.y, s.z)
+    assert "egg" in g.interact_target().prompt
+    g.interact()
+    assert c.held() is None and not c.hands_full
+
+
+def test_she_does_not_believe_in_an_egg_beside_a_sword(game):
+    """She has seen that before, from the rocks: she will not have it, and she will not burn it either."""
+    t = begin(game, 5)
+    c, d, p = t.chapter, game.dragon, game.player
+    assert c.held()[0] == "egg" and c.hands_full and game.state.count("dragon_egg") == 1
+    p.god = False
+    x, y = game.town.poi["arena_center"]
+    p.respawn(x, y, game.world.max_height_in_circle(x, y, p.radius), 0.0)
+    assert d.state == "dormant"
+    frames(game, int(12 / DT))
+    assert d.state == "ground" and d.mind.plan == "wary" and not d.show_bar
+    assert 7.0 < math.hypot(d.x - p.x, d.y - p.y) < 14.0         # she came to see
+    assert p.health == p.max_health and not game.projectiles
+    assert any("trick" in line.lower() for line in c.heard_lines)
+    assert "safe" in c.markers()[0][3].lower()
+    lay_the_egg_down(game)
+    assert game.state.count("dragon_egg") == 0 and c.sprites(None, lambda x, y: True)
+    put(game, x, y)
+    frames(game, int(4 / DT))
+    assert d.show_bar and d.mind.plan not in (None, "wary")
+
+
+@pytest.mark.parametrize("x, y", [(168.0, 39.0), (156.5, 31.5), (180.0, 36.0), (170.5, 24.5)])
+def test_wherever_one_stands_she_comes_down_to_look_at_the_egg(game, x, y):
+    begin(game, 5)
+    put(game, x, y)
+    frames(game, int(5 / DT))
+    d = game.dragon
+    assert d.mind.plan == "wary" and 6.0 < math.hypot(d.x - x, d.y - y) < 14.0 and d.z < 8.5
+
+
+def test_with_the_egg_in_safety_first_the_duel_begins_at_once(game):
+    begin(game, 5)
+    lay_the_egg_down(game)
+    put(game, *game.town.poi["arena_center"])
+    frames(game, 5)
+    assert game.dragon.show_bar
+
+
 def test_a_tower_comes_down(game):
     t = begin(game, 5)
+    lay_the_egg_down(game)
     x, y = game.town.poi["arena_center"]
     put(game, x, y)
     frames(game, 5)
@@ -396,6 +445,7 @@ def test_a_saved_duel_goes_on_where_it_was(game):
 
 def beaten(g):
     t = begin(g, 5)
+    lay_the_egg_down(g)
     x, y = g.town.poi["arena_center"]
     put(g, x, y - 6)
     frames(g, 2)
@@ -406,30 +456,87 @@ def beaten(g):
     return t
 
 
-def test_when_she_cannot_rise_there_is_a_question(game):
+def test_when_she_cannot_rise_the_hero_is_not_asked_but_can_act(game):
     t = beaten(game)
     assert t.stage == 6 and game.light is SUNRISE
-    hx, hy, _ = game.dragon.head_pos()
-    put(game, hx + 1.2, hy)
-    game.player.yaw = math.pi
-    target = game.interact_target()
-    assert target is not None
-    game.interact()
-    scene = game.top_scene()
-    assert isinstance(scene, DialogueScene)
-    first = [o["text"] for o in scene.runner.options()]
-    assert len(first) == 3
-    scene.choose(2)                                              # not yet
-    assert game.top_scene() is None and t.stage == 6
+    assert game.top_scene() is None                              # no menu between them
+    names = [m[3] for m in t.chapter.markers()]
+    assert any("egg" in n for n in names) and "Cindrath" in names
+    assert t.chapter.thought() is not None
 
 
-@pytest.mark.parametrize("which, ending", [(0, "mercy"), (1, "vengeance")])
-def test_both_answers_lead_to_an_ending(game, which, ending):
+def to_her_head(g, away=1.4):
+    hx, hy, _ = g.dragon.head_pos()
+    n = math.hypot(hx - g.dragon.x, hy - g.dragon.y)
+    put(g, hx + (hx - g.dragon.x) / n * away, hy + (hy - g.dragon.y) / n * away)
+    g.player.yaw = math.atan2(hy - g.player.y, hx - g.player.x)
+
+
+def fetch_the_egg(g):
+    c = g.tale.chapter
+    put(g, c.egg.x - 1.0, c.egg.y, c.egg.z)
+    assert "egg" in g.interact_target().prompt
+    g.interact()
+    assert c.held()[0] == "egg" and c.hands_full and not c.sprites(None, lambda x, y: True)
+
+
+def test_the_egg_is_carried_to_her(game):
     t = beaten(game)
-    t.chapter.ask()
-    game.top_scene().choose(which)
-    assert isinstance(game.top_scene(), DialogueScene)          # are you sure?
-    game.top_scene().choose(0)
+    frames(game, int(3 / DT))
+    fetch_the_egg(game)
+    assert t.stage == 6
+    game.state.set_flag("heard:granny")
+    to_her_head(game)
+    game.attack()                                                # both hands are full
+    assert t.stage == 6 and game.top_scene() is None
+    game.interact()
+    assert isinstance(game.top_scene(), Cutscene)
+    skip(game)
+    assert t.stage == 7 and game.state.flag("mercy")
+    game.scenes.clear()
+
+
+def test_the_sword_is_raised_before_it_falls(game):
+    t = beaten(game)
+    to_her_head(game)
+    game.attack()                                                # still in the swing of the fight: that does not count
+    assert t.chapter.held() is None and game.top_scene() is None
+    frames(game, int(3 / DT))
+    game.attack()
+    assert t.chapter.held()[0] == "blade"
+    game.attack()                                                # a double click is no decision
+    assert game.top_scene() is None
+    frames(game, int(1.5 / DT))
+    to_her_head(game, 9.0)
+    frames(game, 2)
+    assert t.chapter.held() is None                              # lowered again
+    to_her_head(game)
+    game.attack()
+    frames(game, int(1.5 / DT))
+    game.interact()
+    assert isinstance(game.top_scene(), Cutscene)
+    skip(game)
+    assert t.stage == 7 and game.state.flag("vengeance")
+    game.scenes.clear()
+
+
+def test_what_people_said_comes_back_on_the_way(game):
+    beaten(game)
+    game.state.set_flag("heard:granny")
+    frames(game, int(20 / DT))
+    fetch_the_egg(game)
+    heard = set()
+    for _ in range(int(30 / DT)):
+        frames(game, 1)
+        if game.tale.chapter.thought():
+            heard.add(game.tale.chapter.thought()[0])
+    assert any("ribs" in h for h in heard) and not any("cloth" in h for h in heard)
+
+
+@pytest.mark.parametrize("ending", ["mercy", "vengeance"])
+def test_both_deeds_lead_to_an_ending(game, ending):
+    t = beaten(game)
+    t.finish(ending)
     assert isinstance(game.top_scene(), Cutscene)
     skip(game)
     assert isinstance(game.top_scene(), screens.TaleOverScene)
@@ -550,7 +657,7 @@ def test_the_egg_is_in_your_arms_from_the_hall_to_the_crater(game):
     assert game.sword_swing is None
     begin(game, 4)
     assert game.state.count("dragon_egg") == 1
-    begin(game, 5)
+    begin(game, 7)
     assert game.state.count("dragon_egg") == 0
 
 
@@ -580,7 +687,7 @@ def test_a_new_chapter_says_a_thing_once(game):
     for stage in (2, 4, 5):
         begin(game, stage)
         frames(game, 2)
-        said = [t[0] for t in game.toasts]
+        said = [t[0] for t in game.toasts] + [words for words, _ in game.tale.chapter.thoughts]
         assert said and objective(game.state, "vengeance") not in said
 
 
@@ -747,3 +854,71 @@ def test_no_long_wait_when_the_light_changes(game):
     game.skies.clear()
     game.begin_vengeance()
     assert {light.name for light in (DAY, GLOAM, NIGHT, SUNRISE)} <= set(game.skies)
+
+
+def test_a_stripe_under_ones_feet_cannot_be_missed(game):
+    """The way out is shown, whichever way one looks."""
+    from dragonspire.ui import hud
+    t = begin(game, 1)
+    p, mind = game.player, game.dragon.mind
+    put(game, 64.0, 80.0)
+    assert t.chapter.danger() is None
+    mind.stripe = (64.0, 60.0, 64.0, 90.0, 2.2)                  # along the street; the nearer edge is east
+    p.x = 64.8
+    ux, uy = t.chapter.danger()
+    assert ux > 0.9 and abs(uy) < 0.1
+    shots = []
+    for shown in (True, False):
+        surf = pygame.Surface((1280, 720))
+        if not shown:
+            mind.stripe = None
+        hud.draw_hud(game, surf)
+        shots.append(pygame.surfarray.array3d(surf)[:, :, 0].astype(int))
+    changed = (shots[0] - shots[1]) > 40
+    assert changed[:30].mean() > 0.5 and changed[-30:].mean() > 0.5           # the edge of the picture glows
+    p.x = 70.0                                                   # beside it
+    mind.stripe = (64.0, 60.0, 64.0, 90.0, 2.2)
+    assert t.chapter.danger() is None
+
+
+def test_the_compass_shows_where_she_comes_from(game):
+    t = begin(game, 1)
+    d = game.dragon
+    assert not any(m[3] == "Cindrath" for m in t.chapter.markers())
+    d.mind.wait = 0.0
+    frames(game, 4)
+    assert any(m[3] == "Cindrath" and (m[0], m[1]) == (d.x, d.y) for m in t.chapter.markers())
+
+
+def test_a_tower_that_will_stop_her_shines(game):
+    from dragonspire.renderer import Glow
+    t = begin(game, 5)
+    lay_the_egg_down(game)
+    mind, stone = game.dragon.mind, t.ground.stones[0]
+    mind.stripe, mind.baited, mind.target = (160, 30, 160, 40, 1.7), True, stone
+    glows = [g for g in t.chapter.decals() if isinstance(g, Glow)]
+    assert len(glows) == 1 and math.hypot(glows[0].x - stone.x, glows[0].y - stone.y) < 0.1
+    mind.baited = False
+    assert not [g for g in t.chapter.decals() if isinstance(g, Glow)]
+
+
+def test_when_the_egg_knocks_in_the_middle_of_the_fight(game):
+    """She stops and listens.  What one does then is remembered."""
+    for deed, flag in ((False, "waited"), (True, "struck")):
+        t = begin(game, 5)
+        lay_the_egg_down(game)
+        d = game.dragon
+        put(game, 170.5, 36.0)
+        d.hp = 190.0
+        d.mind.falls = 3
+        for _ in range(int(60 / DT)):
+            frames(game, 1)
+            if d.mind.plan == "listen":
+                break
+        assert d.mind.plan == "listen" and any("hear" in line.lower() for line in t.chapter.heard_lines)
+        if deed:
+            d.take_damage(50, "sword", "body")
+        for _ in range(int(9 / DT)):
+            frames(game, 1)
+        assert d.mind.plan != "listen" and d.hp > 100
+        assert game.state.flag(flag) and not game.state.flag({"waited": "struck", "struck": "waited"}[flag])

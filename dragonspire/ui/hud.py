@@ -11,7 +11,7 @@ from ..materials import M
 from ..quests import QUESTS, active_quests, objective
 from ..textures import material_colors
 from .icons import coin_icon
-from .theme import CREAM, GOLD, GOLD_DARK, font, text, wrap
+from .theme import CREAM, GOLD, GOLD_DARK, font, rich, text, wrap
 
 MINI = 180          # minimap size in pixels
 MINI_SCALE = 3      # pixels per metre on the minimap
@@ -98,6 +98,7 @@ def draw_compass(game, surf) -> None:
         else:
             pygame.draw.line(surf, (150, 130, 100), (x, y0 + 10), (x, y0 + ch - 10), 1)
     # markers
+    rows = [[], []]                                          # what is written below, so that nothing is written over it
     for mx, my, color, label in game.compass_markers():
         b = math.atan2(my - p.y, mx - p.x)
         x = xpos(b)
@@ -112,8 +113,11 @@ def draw_compass(game, surf) -> None:
         pygame.draw.polygon(surf, color, pts)
         pygame.draw.polygon(surf, (30, 20, 10), pts, 1)
         if label:
-            text(surf, f"{label}  {int(d)} m", font(15, bold=True), color, (x, y0 + ch + 11), anchor="midtop",
-                 shadow=(0, 0, 0))
+            label = f"{label}  {int(d)} m"
+            w = font(15, bold=True).size(label)[0] / 2 + 5
+            row = 0 if all(abs(x - at) > w + half_w for at, half_w in rows[0]) else 1
+            rows[row].append((x, w))
+            text(surf, label, font(15, bold=True), color, (x, y0 + ch + 11 + 16 * row), anchor="midtop", shadow=(0, 0, 0))
     pygame.draw.line(surf, GOLD, (W // 2, y0 - 2), (W // 2, y0 + 6), 2)
 
 
@@ -201,10 +205,61 @@ def _draw_eye(surf, cx: int, cy: int, frac: float, color) -> None:
     pygame.draw.ellipse(surf, CREAM, (cx - 5, cy - 14, 10, 28), 1)
 
 
+_EDGE: dict = {}
+
+
+def _edge(size) -> pygame.Surface:
+    """A picture that is orange all round its rim and clear in the middle."""
+    if size not in _EDGE:
+        _EDGE.clear()
+        w, h = size
+        x = np.minimum(np.arange(w), np.arange(w)[::-1])[:, None] / (h * 0.17)
+        y = np.minimum(np.arange(h), np.arange(h)[::-1])[None, :] / (h * 0.17)
+        k = np.clip(1.0 - np.minimum(x, y), 0.0, 1.0) ** 1.6
+        s = pygame.Surface(size, pygame.SRCALPHA)
+        s.fill((255, 104, 24, 0))
+        pygame.surfarray.pixels_alpha(s)[:] = (k * 215).astype(np.uint8)
+        _EDGE[size] = s
+    return _EDGE[size]
+
+
+def draw_danger(game, surf, way) -> None:
+    """The ground one stands on will burn: the rim of the picture glows, and an arrow shows the way out."""
+    W, H = surf.get_size()
+    beat = 0.5 + 0.5 * math.sin(game.time * 14.0)
+    edge = _edge((W, H))
+    edge.set_alpha(int(190 + 65 * beat))
+    surf.blit(edge, (0, 0))
+    a = _angle_diff(math.atan2(way[1], way[0]), game.player.yaw)              # 0: straight ahead, up on the picture
+    k = H / 720.0
+    cx, cy = W / 2 + math.sin(a) * 120 * k, H / 2 - math.cos(a) * 120 * k
+    r = (34 + 6 * beat) * k
+    ux, uy = math.sin(a), -math.cos(a)
+    points = [(ux * r, uy * r), (-ux * r * 0.55 - uy * r * 0.8, -uy * r * 0.55 + ux * r * 0.8), (-ux * r * 0.2, -uy * r * 0.2),
+              (-ux * r * 0.55 + uy * r * 0.8, -uy * r * 0.55 - ux * r * 0.8)]
+    points = [(cx + x, cy + y) for x, y in points]
+    pygame.draw.polygon(surf, (255, 214, 120), points)
+    pygame.draw.polygon(surf, (60, 16, 4), points, max(1, int(3 * k)))
+
+
+def draw_thought(surf, said, y: int) -> None:
+    """Something to read, at the bottom of the picture."""
+    words, k = said
+    img = rich(words, 23, (238, 226, 204))
+    plate = pygame.Surface((img.get_width() + 44, img.get_height() + 16), pygame.SRCALPHA)
+    plate.fill((14, 10, 8, 150))
+    plate.blit(img, (22, 8))
+    plate.set_alpha(int(255 * k))
+    surf.blit(plate, plate.get_rect(midbottom=(surf.get_width() // 2, y)))
+
+
 def draw_tale(game, surf) -> None:
     """What the chapter of a tale has to show: how the fire spreads, whether one is seen ..."""
     W, H = surf.get_size()
     y = H - 70
+    said = game.tale.chapter.thought()
+    if said is not None:
+        draw_thought(surf, said, H - 128)
     for what, frac, color, words in game.tale.chapter.bars():
         if what == "eye":
             _draw_eye(surf, W // 2, int(H * 0.27), frac, color)
@@ -237,6 +292,9 @@ def draw_hud(game, surf) -> None:
     p = game.player
     st = game.state
     s = game.settings
+    way = game.tale.chapter.danger() if game.tale is not None else None
+    if way is not None:                                      # below everything else
+        draw_danger(game, surf, way)
     # crosshair
     pygame.draw.circle(surf, (0, 0, 0), (W // 2, H // 2), 4, 1)
     pygame.draw.circle(surf, (255, 255, 255), (W // 2, H // 2), 3, 1)
@@ -285,6 +343,10 @@ def draw_hud(game, surf) -> None:
         text(surf, boss.title, font(24, bold=True), (240, 200, 160), (W // 2, H - 76), anchor="midbottom",
              shadow=(0, 0, 0))
         _bar(surf, bx, H - 70, bw, 16, boss.hp / boss.max_hp, (170, 40, 30) if not boss.enraged else (230, 90, 20))
+        for at in getattr(boss, "notches", ()):              # where she will fall
+            x = bx + int(bw * at)
+            pygame.draw.line(surf, (24, 14, 10), (x, H - 70), (x, H - 55), 4)
+            pygame.draw.line(surf, (236, 200, 120), (x, H - 70), (x, H - 55), 2)
         if boss.state_label:
             text(surf, boss.state_label, font(17, bold=True), CREAM, (W // 2, H - 44), anchor="midtop",
                  shadow=(0, 0, 0))

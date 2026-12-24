@@ -382,7 +382,7 @@ class Game:
         p = self.player
         if p is None or not p.alive or self.sword_cd > 0:
             return
-        if self.tale is not None and self.tale.chapter.hands_full:
+        if self.tale is not None and (self.tale.chapter.hands_full or self.tale.chapter.strike()):
             return
         self.sword_cd = 0.45
         self.sword_swing = 0.0
@@ -1370,7 +1370,7 @@ class Game:
         if self.player is None or not self.player.alive or self.scenes:
             return
         held = self.tale.chapter.held() if self.tale is not None else None
-        if held is not None and (held[0] == "egg" or (self.sword_shown <= 0 and self.sword_swing is None)):
+        if held is not None and (held[0] != "bucket" or (self.sword_shown <= 0 and self.sword_swing is None)):
             weapon.draw_held(self, *held, self.screen)
             return
         b = self.manned_ballista()

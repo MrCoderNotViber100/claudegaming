@@ -256,7 +256,7 @@ def test_she_aims_then_locks_then_charges():
 
 
 def test_once_hurt_she_burns_the_crater_before_she_lands():
-    for falls in (0, 1, 2):
+    for falls, burns in ((0, 0), (1, 1), (2, 1), (3, 2)):
         w, stones = ring()
         d, p = duellist(stones), Dummy(46, 40, 8.0)
         d.mind.falls, d.mind.spit = falls, 0
@@ -264,7 +264,7 @@ def test_once_hurt_she_burns_the_crater_before_she_lands():
         ev = run(d, w, p, 40.0, lambda t: seen.append((d.mind.plan, d.mind.stripe)))
         ks = kinds(ev)
         first = ks[:ks.index("aim")]
-        assert first.count("warn") == falls, falls
+        assert first.count("warn") == burns, falls
         assert ("scorch" in first) == (falls > 0)
         assert ("player_hit" in first) == (falls > 0)             # who stands still is burnt
         if falls:
@@ -473,3 +473,89 @@ def test_she_comes_down_through_the_air(falls):
         plan = d.mind.plan
     assert landings >= 4
     assert inside * DT < 0.05 * landings
+
+
+def test_one_new_thing_after_every_fall():
+    """First she burns, then she charges twice, in the end both."""
+    seen = []
+    for falls in range(4):
+        w, stones = ring()
+        d, p = duellist(stones, y=24.0), Dummy(46, 40, 8.0)
+        d.mind.falls, d.mind.spit = falls, 0
+        ks = [k for k in kinds(run(d, w, p, 40.0)) if k in ("warn", "charge", "takeoff")][1:]
+        ks = ks[:ks.index("takeoff")]
+        seen.append((ks.count("warn"), ks.count("charge")))
+    assert seen == [(0, 1), (1, 1), (1, 2), (2, 2)]
+
+
+def test_way_out_of_a_stripe():
+    from dragonspire.cindrath import way_out
+    s = (10.0, 0.0, 10.0, 30.0, 2.0)
+    assert way_out(s, 11.0, 5.0) == pytest.approx((1.0, 0.0))
+    assert way_out(s, 9.5, 5.0) == pytest.approx((-1.0, 0.0))
+    assert way_out(s, 14.0, 5.0) is None and way_out(s, 10.0, 40.0) is None
+    w = World(40, 40)
+    w.set_rect(12, 0, 15, 40, 6.0, M.TIMBER, M.ROOF_RED)         # a house on that side
+    assert way_out(s, 11.0, 5.0, w, 0.0) == pytest.approx((-1.0, 0.0))
+
+
+def test_before_the_last_fall_she_listens():
+    w, stones = ring()
+    for strike in (False, True):
+        d, p = duellist(stones, y=24.0), Dummy(46, 40, 8.0)
+        d.hp, d.mind.falls, d.mind.spit = 200.0, 3, 0
+        d.mind.sound = (0.0, 40.0)
+        ev = []
+        while "listen" not in kinds(ev):
+            ev += run(d, w, p, 0.2)
+            assert len(ev) < 400
+        assert "warn" not in kinds(ev) and "aim" not in kinds(ev)
+        run(d, w, p, 1.5)
+        assert d.hittable and abs(math.cos(d.yaw) + 1) < 0.1     # she looks towards the sound
+        if strike:
+            assert 0 < d.take_damage(70, "sword", "head") <= 60
+        ks = kinds(run(d, w, p, 8.0))
+        assert ("struck" in ks) == strike and ("heard" in ks) == (not strike)
+        assert not d.beaten
+        ks = kinds(run(d, w, p, 60.0))
+        assert "listen" not in ks and "charge" in ks             # once is enough
+
+
+def test_her_strength_is_marked_in_falls():
+    w, stones = ring()
+    d = duellist(stones)
+    assert d.notches == pytest.approx((0.25, 0.5, 0.75))
+    d.window = 270.0
+    assert len(d.notches) == 2
+
+
+def on_the_ground(falls=0):
+    w, stones = ring()
+    d, p = duellist(stones, y=24.0), Dummy(46, 40, 8.0)
+    d.mind.falls = falls
+    for _ in range(int(40 / DT)):
+        d.update(DT, w, p)
+        if d.mind.plan == "aim":
+            return w, d, p
+    raise AssertionError("she never landed")
+
+
+def test_she_does_not_give_up_at_once_when_somebody_ducks():
+    w, d, p = on_the_ground()
+    z, p.z = p.z, 11.0                                           # a hop, a pillar, a moment
+    run(d, w, p, 0.5)
+    p.z = z
+    assert d.mind.plan == "aim"
+    assert "charge" in kinds(run(d, w, p, 4.0))
+
+
+def test_who_hides_from_her_is_soon_looked_for_from_elsewhere():
+    """Not another round of circling, spitting and burning: she lands somewhere else."""
+    w, d, p = on_the_ground(falls=1)
+    s = min(d.mind.stones, key=lambda s: abs(math.hypot(s.x - d.x, s.y - d.y) - 14.0))
+    n = math.hypot(s.x - d.x, s.y - d.y)
+    p.x, p.y = s.x + (s.x - d.x) / n * (s.r + 1.2), s.y + (s.y - d.y) / n * (s.r + 1.2)
+    ks = kinds(run(d, w, p, 1.7))
+    assert "takeoff" in ks
+    ks = kinds(run(d, w, p, 6.0))
+    assert "aim" in ks and "warn" not in ks and "fireball" not in ks

@@ -22,6 +22,9 @@ ARGB = (0xFF0000, 0xFF00, 0xFF, 0xFF000000)
 DEPTH_UNIT = 200.0                            # depth map steps per metre
 
 
+LIFT = 0.3                # a dragon is painted that much lighter than the stones around it, or one would lose it by night
+
+
 def _mix(c0, c1, t):
     return tuple(int(a + (b - a) * t) for a, b in zip(c0, c1))
 
@@ -172,7 +175,8 @@ def build_model(pose: dict, hide: Hide = VYRMATHAX) -> tuple:
 
 def paint_dragon(anim, d, renderer, cam):
     """The dragon as the camera sees it: a :class:`ScreenSprite`, or None when out of view."""
-    hide, size = (d.hide or VYRMATHAX).toned(renderer.light.tone), d.size
+    tone = tuple(round(t + (1.0 - t) * LIFT, 3) for t in renderer.light.tone)
+    hide, size = (d.hide or VYRMATHAX).toned(tone), d.size
     balls, polys, bones = build_model(anim.pose, hide)
     W, H = renderer.w, renderer.h
     f = renderer.focal(cam)

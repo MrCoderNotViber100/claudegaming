@@ -662,13 +662,14 @@ class Renderer:
             return
         dx, dy = dx / length, dy / length
         off = np.abs((wy - F4(d.y0)) * F4(dx) - (wx - F4(d.x0)) * F4(dy))
-        j = np.flatnonzero((off < d.half) & (flat == 1))
+        j = np.flatnonzero(off < d.half)
         if not len(j):
             return
         along = (wx[j] - F4(d.x0)) * F4(dx) + (wy[j] - F4(d.y0)) * F4(dy)
         k = off[j] / F4(d.half)
         w = np.where(k > 0.8, F4(1.0), np.where((along - F4(d.march) + k * F4(d.half)) % F4(2.4) < 0.7, F4(0.7), F4(0.22)))
         w *= F4(max(0.0, min(1.0, d.strength)) * 256)
+        w[flat[j] != 1] *= F4(0.35)                              # up the walls as well, but faintly
         w[(along < 0) | (along > length)] = 0
         w = w.astype(U4)
         out[j] = blend(out[j], U4(256) - w, U4(d.color[0] << 16 | d.color[1] << 8 | d.color[2]), w)

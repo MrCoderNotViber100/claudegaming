@@ -148,9 +148,7 @@ class Vengeance:
     # ------------------------------------------------------- what the game asks
     def act(self, what: str) -> None:
         """An action in a conversation: ``tale:...``."""
-        if what in ("mercy", "vengeance"):
-            self.game.pending.append(lambda: self.finish(what))
-        elif what == "depart":
+        if what == "depart":
             self.game.pending.append(self._depart)
 
     def _depart(self) -> None:

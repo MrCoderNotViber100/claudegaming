@@ -101,6 +101,56 @@ def draw_ballista_view(game, ballista, surf) -> None:
                          border_radius=4)
 
 
+def _arms_image() -> pygame.Surface:
+    """Two forearms coming up from below and closing round a grip in the middle of the upper edge."""
+    if "arms" in _CACHE:
+        return _CACHE["arms"]
+    w, h = 760, 640
+    big = pygame.Surface((w, h), pygame.SRCALPHA)
+    for side, top in ((1, 96), (-1, 40)):                   # the right hand holds the lower part of the grip
+        a, b = pygame.Vector2(w / 2 + side * 14, top + 6), pygame.Vector2(w / 2 + side * 270, h + 40)
+        d = (b - a).normalize()
+        n = pygame.Vector2(-d.y, d.x)
+        n = n if n.x > 0 else -n
+        length = (b - a).length()
+        for i in range(64):                                 # round, lit from the left
+            u = i / 63 * 2 - 1
+            shade = 0.50 + 0.5 * math.sqrt(max(0.0, 1 - (u * 0.95 + 0.35) ** 2)) if abs(u * 0.95 + 0.35) < 1 else 0.5
+            for t0, t1, w0, w1, c in ((0.05, 0.36, 20, 33, (96, 66, 44)), (0.34, 1.0, 40, 78, (74, 80, 104))):
+                p0, p1 = a + d * length * t0 + n * u * w0, a + d * length * t1 + n * u * w1
+                pygame.draw.line(big, tuple(int(v * shade) for v in c), p0, p1, 4)
+        for t, half in ((0.10, 23), (0.21, 28), (0.32, 33)):            # straps of the bracer
+            m = a + d * length * t
+            pygame.draw.line(big, (52, 34, 24), m - n * half, m + n * half, 7)
+            pygame.draw.circle(big, (170, 140, 80), m - n * half * 0.2, 4)
+        for t in (0.37, 0.52, 0.70, 0.88):                              # folds of the sleeve
+            m = a + d * length * t
+            half = 40 + (78 - 40) * (t - 0.34) / 0.66
+            pygame.draw.arc(big, (46, 50, 68), (m.x - half, m.y - 16, half * 2, 34), math.pi * 1.05, math.pi * 1.95, 4)
+        for k in range(4):                                              # fingers round the grip
+            x, y = w / 2 + side * 4, top - 22 + k * 15
+            pygame.draw.ellipse(big, (66, 44, 30), (x - 25, y - 8, 50, 18))
+            pygame.draw.ellipse(big, (122, 86, 58), (x - 23, y - 8, 44, 13))
+        pygame.draw.ellipse(big, (104, 72, 48), (w / 2 + side * 20 - 13, top - 28, 26, 58))
+    _CACHE["arms"] = big
+    return big
+
+
+def draw_raised(game, amount: float, surf) -> None:
+    """Dragonbane in both hands, lifted over somebody who cannot get up: point down.  ``amount``: how far it is up."""
+    W, H = surf.get_size()
+    k = H / 720.0
+    e = amount * amount * (3 - 2 * amount)
+    img = pygame.transform.rotozoom(_sword_image(True), 180.0, k * 1.35)
+    x = W * 0.5 + math.sin(game.time * 23.0) * 1.6 * e + math.sin(game.time * 1.7) * 5
+    top = H * (1.05 - 0.97 * e)                                 # of the grip, which is at the upper end now
+    surf.blit(img, img.get_rect(midtop=(int(x), int(top))))
+    arms = _arms_image()
+    if k != 1.0:
+        arms = pygame.transform.rotozoom(arms, 0.0, k)
+    surf.blit(arms, arms.get_rect(midtop=(int(x), int(top + 6 * k))))
+
+
 def _hand(s, x: int, y: int, side: int) -> None:
     """A gloved hand under something, thumb up; ``side`` -1 is the left one."""
     pygame.draw.polygon(s, (72, 52, 40), [(x + side * 150, y + 130), (x + side * 80, y + 130), (x + side * 26, y + 40), (x + side * 66, y + 8)])
@@ -168,6 +218,9 @@ def _bucket_image(full: bool) -> pygame.Surface:
 
 def draw_held(game, what: str, amount: float, surf) -> None:
     """Both hands round an egg, or a bucket at one's side.  ``amount``: how far it stirs, or how full it is."""
+    if what == "blade":
+        draw_raised(game, amount, surf)
+        return
     W, H = surf.get_size()
     p = game.player
     sway = math.sin(p.bob_phase) * p.bob_amount

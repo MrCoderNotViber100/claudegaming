@@ -17,6 +17,7 @@ SIZE = 0.72
 MAX_HP = 800.0                   # as much as four falls take
 RUN_DAMAGE = 26.0
 CHARGE_DAMAGE = 30.0
+LISTEN_HURT = 60.0                # what a stroke does to her while she is listening to something else
 REFUGE = 1.9                      # who stands higher than this above the crater floor is breathed at, not charged
 
 
@@ -45,6 +46,23 @@ def beside(stripe, x: float, y: float) -> tuple:
     return (x - x0) * ux + (y - y0) * uy, (y - y0) * ux - (x - x0) * uy
 
 
+def way_out(stripe, x: float, y: float, world=None, z: float = 0.0):
+    """Which way to run to get off a stripe, as (dx, dy); None for who does not stand on it."""
+    along, side = beside(stripe, x, y)
+    x0, y0, x1, y1, half = stripe
+    n = math.hypot(x1 - x0, y1 - y0) or 1.0
+    if not -1.0 < along < n + 1.0 or abs(side) > half + 0.25:
+        return None
+    vx, vy = -(y1 - y0) / n, (x1 - x0) / n
+    ways = [(half - s * side, (vx * s, vy * s)) for s in (1.0, -1.0)]
+
+    def cost(way) -> float:
+        far, (dx, dy) = way
+        blocked = world is not None and max(world.height_at(x + dx * k, y + dy * k) for k in (far * 0.5, far, far + 0.6)) > z + 1.3
+        return far + 8.0 * blocked
+    return min(ways, key=cost)[1]
+
+
 class Cindrath(Dragon):
     name = "Cindrath"
     title = "Cindrath, Daughter of Ash"
@@ -69,11 +87,21 @@ class Cindrath(Dragon):
     # ----------------------------------------------------------- queries
     @property
     def hittable(self) -> bool:
-        return self.state == "stunned" and not self.beaten
+        return (self.state == "stunned" or self.listening) and not self.beaten
+
+    @property
+    def listening(self) -> bool:
+        return getattr(self.mind, "plan", None) == "listen" and isinstance(self.mind, Duel)
 
     @property
     def show_bar(self) -> bool:
-        return isinstance(self.mind, Duel) and self.state != "dormant" and not self.beaten
+        return isinstance(self.mind, Duel) and self.state != "dormant" and self.mind.plan not in ("come", "wary") and not self.beaten
+
+    @property
+    def notches(self) -> tuple:
+        """Where on her bar the falls are that it takes, 0..1."""
+        n = math.ceil(self.max_hp / self.window - 1e-6)
+        return tuple(1.0 - self.window * k / self.max_hp for k in range(n - 1, 0, -1))
 
     @property
     def state_label(self) -> str:
@@ -84,9 +112,13 @@ class Cindrath(Dragon):
     def take_damage(self, amount: float, kind: str, part: str = "body") -> float:
         if not self.hittable or amount <= 0:
             return 0.0
-        dealt = min(self.hp, amount * (2.0 if part == "head" else 1.0), self.window - self.stun_damage)
+        if self.listening:                      # she was not even looking
+            self.mind.struck = True
+            dealt = min(self.hp - 1.0, amount, LISTEN_HURT)
+        else:
+            dealt = min(self.hp, amount * (2.0 if part == "head" else 1.0), self.window - self.stun_damage)
+            self.stun_damage += dealt
         self.hp -= dealt
-        self.stun_damage += dealt
         self.hit_flash = 1.0
         if self.hp <= 0:
             self.beaten = True
@@ -152,6 +184,11 @@ class Raid:
     @property
     def label(self) -> str:
         return ""
+
+    @property
+    def danger(self):
+        """The stripe one had better not stand on."""
+        return self.stripe
 
     def begin(self, d) -> None:
         self.plan, self.a = "circle", math.atan2(d.y - self.cy, d.x - self.cx)
@@ -257,7 +294,7 @@ class Watch:
     PATIENCE = 0.55               # seconds in her gaze before she is sure
     DAMAGE = 36.0                 # of each ball of fire: this road is for hiding, not for running
     LINGER = 2.6                  # ... and that she goes on looking where she last saw somebody
-    label = ""
+    label, stripe, danger = "", None, None
 
     def __init__(self, path, seed: int = 5):
         self.path = [tuple(map(float, p)) for p in path]
@@ -384,32 +421,83 @@ class Duel:
     """Circle and throw fire, land, take aim, charge.  A charge follows a straight line."""
 
     HALF = 1.7                    # half the width of the stripe
+    BURNS = (0, 1, 1, 2)          # stripes she burns before she lands, by falls: one new thing after each
+    LISTEN = 7.0                  # seconds
+    PATIENCE = 1.1                # ... before she looks for somebody from another place
+    spit = 2                      # fireballs before she lands, at most
     TIMES = {"circle": (4.2, 3.4, 2.6), "aim": (1.8, 1.45, 1.2), "lock": (0.55, 0.5, 0.42), "charge": (19.0, 22.0, 25.0)}
     LABELS = {"circle": "She is choosing her line", "burn": "Get off the glowing ground!", "settle": "She is coming down!", "back": "She is coming round!",
               "aim": "She takes aim - get a tower behind you!", "lock": "NOW - step aside!", "charge": "NOW - step aside!",
-              "skid": "She is turning round!", "dive": "Get off that tower!"}
+              "skid": "She is turning round!", "listen": "She is listening to something", "dive": "Get off that tower!"}
 
     def __init__(self, stones, seed: int = 9):
         self.stones = list(stones)
         self.rng = random.Random(seed)
         self.falls = 0                    # how often she has been brought down
-        self.spit = 1                     # fireballs before she lands
         self.raid = Raid((0.0, 0.0), seed=seed)     # once hurt she burns a stripe or two first
+        self.sound = (0.0, 0.0)           # where the egg is
+        self.listened, self.patience = False, 1.0
         self.reset()
 
     def reset(self) -> None:
         self.plan, self.t, self.stripe, self.baited = None, 0.0, None, False
         self.left, self.away, self.rammed, self.runs = 0, 0.0, False, 0
+        self.hark = self.struck = self.again = False
+        self.blind = 0.0                  # seconds since she lost sight of whom she aims at
 
     @property
     def label(self) -> str:
+        if self.baited and self.plan == "aim":
+            return "A tower is in her way - stand still!"
         return self.LABELS.get(self.plan, "")
 
+    @property
+    def danger(self):
+        """The stripe one had better not stand on.  While she aims it follows one about, and that is as it should be."""
+        return self.stripe if self.plan in ("burn", "lock", "charge") else None
+
     def timing(self, what: str) -> float:
-        return self.TIMES[what][min(self.falls, 2)]
+        return self.TIMES[what][min(self.falls, 2)] * (self.patience if what == "aim" else 1.0)
 
     def begin(self, d) -> None:
         self._circle(d)
+        if self.again:                                           # only to look from somewhere else
+            self.again, self.seconds, self.shots, self.runs = False, 0.5, 0, 0
+
+    # ------------------------------------------------------------ on the nest
+    def beware(self, d, world, player) -> None:
+        """Somebody comes with an egg in their arms and a sword on their back: she comes down to see."""
+        d.vx = d.vy = 0.0
+        for d.vz in (9.0, 14.0, 20.0):                           # over the edge of the nest
+            spot = self._landing(d, world, player, gap=10.0)
+            if spot is not None:
+                break
+        else:
+            d._set("ground")
+            self._set("wary")
+            return
+        d._set("fly")
+        self.p0, self.v0, self.p1 = (d.x, d.y, d.z), (0.0, 0.0, d.vz), (*spot, d.floor)
+        self.seconds = self._landing_time(d, self.p1)
+        self._set("come")
+
+    def _do_come(self, d, dt, world, player, ev) -> None:
+        d.move_to(*hermite(self.p0, self.v0, self.p1, (0.0, 0.0, 0.0), self.seconds, self.t), dt)
+        if self.t >= self.seconds:
+            d.x, d.y, d.z = self.p1
+            d._set("ground")
+            self._set("wary")
+            ev.append(("wary",))
+
+    def rouse(self, d) -> None:
+        """Enough of that."""
+        if self.plan in ("come", "wary"):
+            self._set(None)
+            d._set("takeoff")
+
+    def _do_wary(self, d, dt, world, player, ev) -> None:
+        d.vx = d.vy = d.vz = 0.0
+        d.yaw += max(-3.0 * dt, min(3.0 * dt, _angle_diff(math.atan2(player.y - d.y, player.x - d.x), d.yaw)))
 
     def _set(self, plan: str) -> None:
         self.plan, self.t = plan, 0.0
@@ -419,8 +507,8 @@ class Duel:
         self.stripe = None
         self.seconds = self.timing("circle") if seconds is None else seconds
         self.a = math.atan2(d.y - d.cy, d.x - d.cx)
-        self.shots, self.shot_in = self.spit, 0.9
-        self.runs = min(self.falls, 2)
+        self.shots, self.shot_in = min(self.spit, 1 + min(self.falls, 1)), 0.9
+        self.runs = self.BURNS[min(self.falls, 3)]
 
     def think(self, d, dt: float, world, player, ev: list) -> None:
         self.t += dt
@@ -450,10 +538,14 @@ class Duel:
             d._start_dive(player)                                # nobody hides on a tower
             self._set("dive")
             ev.append(("dive",))
-        elif self.runs > 0:
+        elif self.runs > 0 and not self._last(d):
             self._burn(d, world, player, ev)
         else:
             self._land(d, world, player)
+
+    def _last(self, d) -> bool:
+        """Is one more fall enough, and has she not listened yet?"""
+        return not self.listened and d.hp <= d.window
 
     def _burn(self, d, world, player, ev) -> None:
         self.runs -= 1
@@ -463,8 +555,8 @@ class Duel:
     def _do_burn(self, d, dt, world, player, ev) -> None:
         self.raid.think(d, dt, world, player, ev)
         self.stripe = self.raid.stripe
-        if self.raid.plan != "circle":
-            return
+        if self.raid.plan == "approach" or self.stripe is not None:
+            return                                               # once it has burnt there is nothing more to wait for
         if self.runs > 0 and getattr(player, "alive", True):
             self._burn(d, world, player, ev)
         else:
@@ -494,6 +586,7 @@ class Duel:
         self.p0, self.v0, self.p1 = (d.x, d.y, d.z), (d.vx, d.vy, d.vz), (*spot, d.floor)
         self.seconds = self._landing_time(d, self.p1)
         self.left = 1 if self.falls >= 2 else 0
+        self.hark = self._last(d)
         self._set("settle")
 
     def _do_dive(self, d, dt, world, player, ev) -> None:
@@ -501,12 +594,12 @@ class Duel:
         if d.state == "fly":
             self._circle(d)
 
-    def _landing(self, d, world, player):
-        """A clear spot near the rim, with a clear line to the player and some way to go."""
-        best = None
-        r = d.radius - 4.2
-        for i in range(24):
-            a = i * math.pi / 12
+    def _landing(self, d, world, player, gap: float = 17.0):
+        """A clear spot with a clear line to the player and some way to go: near the rim, or as close as ``gap`` says."""
+        best, want = None, gap
+        rim = d.radius - 4.2
+        for i in range(24 if want > 12.0 else 72):
+            a, r = i * math.pi / 12, rim * (1.0, 0.7, 0.4)[i // 24]
             x, y = d.cx + r * math.cos(a), d.cy + r * math.sin(a)
             gap = math.hypot(player.x - x, player.y - y)
             if gap < 9.0 or any(math.hypot(s.x - x, s.y - y) < s.r + 2.2 for s in self.stones):
@@ -517,7 +610,7 @@ class Duel:
                 continue
             if not self._free(d, world, (x, y, d.floor)):
                 continue
-            score = abs(gap - 17.0) + 0.25 * math.hypot(d.x - x, d.y - y) + self.rng.uniform(0.0, 5.0)
+            score = abs(gap - want) + 0.25 * math.hypot(d.x - x, d.y - y) + self.rng.uniform(0.0, 5.0)
             if best is None or score < best[0]:
                 best = (score, x, y)
         return best[1:] if best is not None else None
@@ -539,13 +632,35 @@ class Duel:
         d.move_to(*hermite(self.p0, self.v0, self.p1, (0.0, 0.0, 0.0), self.seconds, self.t), dt)
         if self.t >= self.seconds:
             d.x, d.y, d.z = self.p1
-            self._aim(d, ev)
+            if self.hark:
+                self._listen(d, ev)
+            else:
+                self._aim(d, ev)
+
+    def _listen(self, d, ev: list) -> None:
+        """There is something she has to hear."""
+        d._set("ground")
+        d.vx = d.vy = d.vz = 0.0
+        self.hark, self.listened, self.struck = False, True, False
+        self._set("listen")
+        ev.append(("listen",))
+
+    def _do_listen(self, d, dt, world, player, ev) -> None:
+        want = math.atan2(self.sound[1] - d.y, self.sound[0] - d.x)
+        d.yaw += max(-2.4 * dt, min(2.4 * dt, _angle_diff(want, d.yaw)))
+        if self.struck:
+            ev.append(("struck",))
+        elif self.t >= self.LISTEN:
+            ev.append(("heard",))
+        else:
+            return
+        self._up(d, ev)
 
     # ----------------------------------------------------------- on the ground
     def _aim(self, d, ev: list, share: float = 1.0) -> None:
         d._set("ground")
         d.vx = d.vy = d.vz = 0.0
-        self.seconds = self.timing("aim") * share
+        self.seconds, self.blind = self.timing("aim") * share, 0.0
         self._set("aim")
         ev.append(("aim",))
 
@@ -555,9 +670,12 @@ class Duel:
         d.yaw += max(-turn, min(turn, _angle_diff(want, d.yaw)))
         d.action = ("charge", max(0.05, self.seconds - self.t))
         self._line(d, world)
-        if player.z > d.floor + REFUGE or not world.line_of_sight(d.x, d.y, d.floor + 1.5, player.x, player.y, player.z + 1.0):
-            self._up(d, ev)                                      # she does not charge at what she cannot see
-        elif self.t >= self.seconds:
+        lost = player.z > d.floor + REFUGE or not world.line_of_sight(d.x, d.y, d.floor + 1.5, player.x, player.y, player.z + 1.0)
+        self.blind = self.blind + dt if lost else 0.0
+        if self.blind > self.PATIENCE:
+            self.again = player.z <= d.floor + REFUGE            # she does not charge at what she cannot see
+            self._up(d, ev)
+        elif self.t >= self.seconds and not lost:
             self._set("lock")
             ev.append(("lock",))
 
@@ -650,7 +768,6 @@ class Duel:
         ev += [("crash_stone", stone), ("crash",), ("stunned",)]
         stone.broken = True
         self.falls += 1
-        self.spit = 1 + self.falls
         if self.falls == 2:
             d.enraged = True
             ev.append(("enrage",))

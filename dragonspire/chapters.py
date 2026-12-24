@@ -6,7 +6,7 @@ import math
 
 from . import vengeance_story as words
 from .blaze import Blaze
-from .cindrath import Cindrath, Duel, Raid, Watch
+from .cindrath import Cindrath, Duel, Raid, Watch, way_out
 from .combat import FirePatch
 from .cutscene import FLAME_RATE
 from .dragon import STUN_BREAK
@@ -20,6 +20,7 @@ from .vengeance_world import ROAD_END, ROAD_START, crumble, shatter
 EGG = "dragon_egg"                            # in the pack, while it is in one's arms
 SHARP = 270.0                                 # of her strength that one fall costs her, once Bram has seen to the sword
 FIRE_ORANGE, SAFE_GOLD, GAZE = (255, 84, 24), (255, 214, 90), (255, 236, 170)
+SHINE = (3.2, 2.5, 0.7)                       # of a tower that will stop her
 SMOKE = ((64, 60, 58), (100, 96, 94))
 GLOWS = 4                                     # so many fires light their surroundings: the nearest
 
@@ -38,6 +39,8 @@ class Chapter:
         self.tale = tale
         self.game = tale.game
         self.time = 0.0
+        self.thoughts = []                    # [words, seconds left], one after the other
+        self.heard_lines = []                 # what was called out to one, newest last
 
     # ---- to be filled in
     def enter(self, data: dict) -> None:
@@ -48,11 +51,19 @@ class Chapter:
 
     def update(self, dt: float) -> None:
         self.time += dt
+        if self.thoughts:
+            self.thoughts[0][1] -= dt
+            if self.thoughts[0][1] <= 0:
+                del self.thoughts[0]
 
     def player_events(self, events) -> None:
         pass
 
     def dragon_event(self, e) -> bool:
+        return False
+
+    def strike(self) -> bool:
+        """A swing of the sword; returns whether it meant something else here."""
         return False
 
     def targets(self):
@@ -86,6 +97,35 @@ class Chapter:
         return {}
 
     # ---- shared
+    def think(self, *lines, seconds: float = 4.2) -> None:
+        """Something to read at the bottom of the picture, line after line."""
+        self.thoughts += [[line, seconds] for line in lines]
+
+    def tell(self, *lines, seconds: float = 4.2) -> None:
+        """The same, but now: whatever else was to be read has had its time."""
+        self.thoughts.clear()
+        self.think(*lines, seconds=seconds)
+
+    def thought(self):
+        """(words, how clearly to be seen 0..1), or None."""
+        if not self.thoughts:
+            return None
+        words_, left = self.thoughts[0]
+        return words_, max(0.0, min(1.0, left * 2.0))
+
+    def danger(self):
+        """The way (dx, dy) off the ground that will burn, for who stands on it."""
+        g = self.game
+        p, stripe = g.player, g.dragon.mind.danger if g.dragon is not None else None
+        if stripe is None or not p.alive or p.spared or g.world.indoors(p.x, p.y, p.z + 0.1):
+            return None
+        return way_out(stripe, p.x, p.y, g.world, p.z)
+
+    def her_mark(self) -> list:
+        """Where she comes from, once she has chosen where to burn."""
+        d = self.game.dragon
+        return [(d.x, d.y, ALARM, "Cindrath")] if d is not None and d.mind.stripe is not None else []
+
     def burning_run(self, e) -> bool:
         """What it looks and sounds like when she burns a stripe of ground."""
         g, kind, d = self.game, e[0], self.game.dragon
@@ -325,13 +365,13 @@ class NightOfFire(Chapter):
         g, p = self.game, self.game.player
         if self.tale.stage == 2:
             x, y = self.tale.ground.pip
-            return [(x, y, ALARM, "Pip")]
+            return [(x, y, GOLD, "Pip"), *self.her_mark()]
         left = sorted((s for s in self.blaze.souls if not s.safe), key=lambda s: math.hypot(s.x - p.x, s.y - p.y))
         out = [(s.x, s.y, GOLD if i == 0 else (240, 170, 90), words.SOUL_NAMES[s.id] if i == 0 else "") for i, s in enumerate(left)]
         if not self.blaze.bucket and g.player.alive:
             x, y, _ = min(self.blaze.water, key=lambda w: math.hypot(w[0] - p.x, w[1] - p.y))
             out.append((x, y, (110, 170, 230), ""))
-        return out
+        return out + self.her_mark()
 
     def sprites(self, cam, visible) -> list:
         g, out = self.game, []
@@ -534,7 +574,7 @@ class AshenPass(Chapter):
 
 # ------------------------------------------------------------------ IV. the duel
 class FathersBones(Chapter):
-    """No ballistae.  She charges, and the towers still stand."""
+    """No ballistae.  She charges, and the towers still stand.  And when she cannot rise, there is an egg, and a sword."""
     light, music = GLOAM, "hush"
     keeps_place = False
     sounds = (("wing", 0.2),)
@@ -546,29 +586,60 @@ class FathersBones(Chapter):
               "warn": ("\"The ground's glowing! Like in the square!\"", "\"She's coming round again!\""),
               "lock": ("\"Jump aside! NOW!\"", "\"NOW!\"", "\"Move!\""),
               "rammed": ("\"Get up! Please get up!\"",),
-              "crash_stone": ("\"She hit it! She hit the tower!\"", "\"Is she all right?\"", "\"Don't... don't hurt her too much!\"")}
+              "crash_stone": ("\"She hit it! She hit the tower!\"", "\"Is she all right?\"", "\"Don't... don't hurt her too much!\""),
+              "wary": ("\"She thinks it's a TRICK! Put it somewhere safe!\"",),
+              "listen": ("\"Wait! WAIT! She can HEAR it!\"",),
+              "heard": ("\"Did you see? She was LISTENING!\"",),
+              "struck": ("\"She wasn't even looking at you!\"",)}
+    KNOCKS = (0.6, 1.5, 3.4, 5.0)             # when the egg knocks while she listens
+    REACH = 3.4                               # how close to her one has to be, in the end
+
+    def __init__(self, tale):
+        super().__init__(tale)
+        self.carrying = True                  # the egg is in one's arms
+        self.blade = None                     # seconds since the sword was raised over her
+        self.still = 0.0                      # seconds until a hand that was fighting is a hand again
+
+    @property
+    def hands_full(self) -> bool:
+        return self.carrying
+
+    @property
+    def pace(self) -> float:
+        return AshenPass.pace if self.carrying else 1.0
 
     def enter(self, data: dict) -> None:
         g, ground = self.game, self.tale.ground
-        g.state.items.pop(EGG, None)
         d = self.her(*NEST, NEST_FLOOR, Duel(ground.stones))
         d.window = SHARP if g.state.flag("keen") else STUN_BREAK
-        self.shout_in, self.heard = 0.0, {}
+        self.shout_in, self.heard, self.met = 0.0, {}, 0.0
+        self.knock_at, self.pushed = 0.0, 0.0
         self.crumbs(data.get("broken"))
         try:
             d.hp = max(1.0, min(d.max_hp, float(data.get("hp", d.max_hp))))
             d.mind.falls = max(0, min(3, int(data.get("falls", 0))))
         except (TypeError, ValueError, OverflowError):
             d.hp, d.mind.falls = d.max_hp, 0
-        d.mind.spit, d.enraged = 1 + d.mind.falls, d.mind.falls >= 2
+        d.enraged = d.mind.falls >= 2
+        d.mind.listened = g.state.flag("waited") or g.state.flag("struck")
         self.tale.cast({})
         self.tale.add("pip", (NEST[0] - 1.6, NEST[1] + 2.6), z=NEST_FLOOR, job="wave", face=math.pi / 2).carries = 60.0
-        s = ground.shelters[-1]
+        s = self.haven = ground.shelters[-1]
         self.egg = SpriteInstance(s.x - 0.9, s.y + 1.1, s.z, 0.75, g.prop_images["dragon_egg"][0])
+        d.mind.sound = (self.egg.x, self.egg.y)
         if data:
             self.place(s.x, s.y, 0.0, s.z)
         else:
             self.remember(s.x, s.y, 0.0, s.z)
+        self._take(not data.get("laid", bool(data)))
+
+    def _take(self, carrying: bool) -> None:
+        """Have the egg in one's arms, or leave it where it lies."""
+        self.carrying = carrying
+        if carrying:
+            self.game.state.items[EGG] = 1
+        else:
+            self.game.state.items.pop(EGG, None)
 
     def crumbs(self, broken) -> None:
         """Towers that had already fallen."""
@@ -579,44 +650,151 @@ class FathersBones(Chapter):
 
     def reach(self, stage: int) -> None:
         g = self.game
-        if stage == 5:
-            g.add_toast("You lay the egg in the last shelter, out of harm's way.", GOLD, 6.0)
+        if stage == 5 and self.carrying:
+            self.think("There is the nest. There is Pip, waving with both arms.", "And there is she.")
         elif stage == 6:
             d = g.dragon
             if not d.beaten:                                     # out of a save
                 d.hp, d.beaten = 0.0, True
                 x, y = ARENA
                 d.force_stun(x, y, g.world)
+            self._take(False)
+            self.still = 2.6
             g.set_light(SUNRISE)
             g.audio.play_music("lament")
             g.projectiles, g.fire_patches = [], []
+            self.tell(*words.CANNOT_RISE)
 
+    # ------------------------------------------------------------- playing
     def update(self, dt: float) -> None:
         super().update(dt)
         g, d, p = self.game, self.game.dragon, self.game.player
         self.shout_in -= dt
-        if d.state == "dormant" and self.tale.stage == 5 and p.alive and g.in_arena():
-            d.wake()
+        if self.tale.stage == 6:
+            self._afterwards(dt)
+        elif self.carrying:
+            self._beware(dt)
+        elif p.alive and g.in_arena() and (d.state == "dormant" or d.mind.plan in ("come", "wary")):
+            self.thoughts.clear()
+            if d.state == "dormant":
+                d.wake()
+            else:
+                d.mind.rouse(d)
+                g.sfx_at("roar", d.x, d.y, 1.4)
             g.audio.play_music("cindrath")
             g.add_toast("Cindrath, Daughter of Ash", ALARM, 4.0)
             g.add_toast("The ballistae are ashes. The towers still stand.", CREAM, 6.0)
-        if self.tale.stage == 6:
-            if g.rng.random() < dt * 8:
-                x, y, z = d.center()
-                g.particles.emit(x, y, z, 1, (255, 170, 90), color_end=(120, 80, 70), speed=0.4, life=2.4, spread=1.1, up=0.9,
-                                 size=0.035)
+        if d.listening:
+            self.knock_at += dt
+            if any(self.knock_at - dt < k <= self.knock_at for k in self.KNOCKS):
+                g.sfx("egg_knock", 0.8)
 
+    def _beware(self, dt: float) -> None:
+        """She has seen an egg held up beside a blade before."""
+        g, d, p = self.game, self.game.dragon, self.game.player
+        self.pushed -= dt
+        if d.state == "dormant" and p.alive and g.in_arena():
+            d.mind.beware(d, g.world, p)
+            self.met = 0.0
+            g.sfx_at("wing", d.x, d.y, 1.0)
+            self.tell("She has seen the egg.")
+        if d.mind.plan != "wary":
+            return
+        before, self.met = self.met, self.met + dt
+        if before < 0.4 <= self.met:
+            g.sfx_at("growl", d.x, d.y, 0.8)
+            self.tell("She stretches out her neck towards it. She is making a very small sound.", "Then she sees the sword.")
+        if before < 6.0 <= self.met:
+            g.sfx_at("roar", d.x, d.y, 1.6)
+            g.shake = max(g.shake, 1.0)
+            self.shout("wary")
+        away = math.hypot(p.x - d.x, p.y - d.y)
+        if away < 7.5 and self.pushed <= 0:                      # no closer
+            self.pushed = 1.2
+            g.sfx_at("roar", d.x, d.y, 1.4)
+            g.shake = max(g.shake, 0.9)
+            p.vx += (p.x - d.x) / max(away, 0.5) * 9.0
+            p.vy += (p.y - d.y) / max(away, 0.5) * 9.0
+            p.vz = max(p.vz, 3.0)
+
+    def _afterwards(self, dt: float) -> None:
+        g, d = self.game, self.game.dragon
+        self.still = max(0.0, self.still - dt)
+        if self.blade is not None:
+            self.blade += dt
+            if self._away() > self.REACH + 1.4:
+                self.blade = None
+                self.tell("You lower it.", seconds=2.0)
+        if g.rng.random() < dt * 8:
+            x, y, z = d.center()
+            g.particles.emit(x, y, z, 1, (255, 170, 90), color_end=(120, 80, 70), speed=0.4, life=2.4, spread=1.1, up=0.9, size=0.035)
+        self.knock_at += dt
+        if self.knock_at > 6.5:
+            self.knock_at = 0.0
+            if self.carrying:
+                g.sfx("egg_knock", 0.7)
+            else:
+                g.sfx_at("egg_knock", self.egg.x, self.egg.y, 1.0)
+
+    def _away(self) -> float:
+        """How far one stands from her head, or from her side."""
+        p, d = self.game.player, self.game.dragon
+        hx, hy, _ = d.head_pos()
+        return min(math.hypot(p.x - hx, p.y - hy), math.hypot(p.x - d.x, p.y - d.y))
+
+    # --------------------------------------------------------------- deeds
+    def lay_down(self) -> None:
+        """Out of harm's way."""
+        self._take(False)
+        self.game.sfx("set_down", 0.8)
+        self.tell("You lay it where no fire can reach it.", seconds=3.0)
+        self.game.pending_autosave = self.game.autosave
+
+    def take_up(self) -> None:
+        self._take(True)
+        self.game.sfx("egg_stir", 0.7)
+        self._remember("egg")
+
+    def raise_blade(self) -> None:
+        if self.blade is None and self.still <= 0:
+            self.blade = 0.0
+            self.game.sword_swing = None
+            self.game.sfx("strain", 0.4)
+            self._remember("blade")
+
+    def let_fall(self) -> None:
+        if self.blade is not None and self.blade > 0.9:          # a double click is no decision
+            self.tale.finish("vengeance")
+
+    def strike(self) -> bool:
+        if self.tale.stage != 6 or self._away() > self.REACH:
+            return False
+        if self.blade is None:
+            self.raise_blade()
+        else:
+            self.let_fall()
+        return True
+
+    def _remember(self, what: str) -> None:
+        """What people said in the quiet hour, to who listened to them."""
+        said = [line for who, line in words.MEMORIES[what] if who is None or self.game.state.flag("heard:" + who)]
+        self.tell(*said[:7], seconds=4.4)
+
+    # -------------------------------------------------------------- events
     def shout(self, what: str) -> None:
         """Pip, from the nest."""
         lines = self.SHOUTS[what]
         n = self.heard.get(what, 0)
-        if self.shout_in > 0 or n >= len(lines) + 2:
+        urgent = what in ("wary", "listen", "heard", "struck")
+        if self.shout_in > 0 and not urgent or n >= len(lines) + 2:
             return
         self.heard[what] = n + 1
         self.shout_in = 2.5
-        self.game.add_toast("Pip: " + lines[n % len(lines)], (150, 205, 250), 3.0)
+        line = lines[n % len(lines)]
+        self.heard_lines.append(line)
+        self.game.add_toast("Pip: " + line, (150, 205, 250), 4.0 if urgent else 3.0)
         if self.game.npc("pip") is not None:
-            self.game.npc("pip").say(lines[n % len(lines)].strip('"'), 2.5)
+            self.game.npc("pip").say(line.strip('"'), 2.5)
 
     def dragon_event(self, e) -> bool:
         g, d, kind = self.game, self.game.dragon, e[0]
@@ -650,6 +828,21 @@ class FathersBones(Chapter):
             self.shout(kind)
             g.pending_autosave = g.autosave
             return True
+        if kind == "listen":
+            self.knock_at = 0.0
+            g.audio.play_music("hush")
+            self.shout(kind)
+            self.tell("Down the road, something knocks. She has stopped.", seconds=5.0)
+            return True
+        if kind in ("heard", "struck"):
+            g.state.set_flag("waited" if kind == "heard" else "struck")
+            if kind == "heard":
+                d.mind.patience = 1.3                            # her heart is not in it any more
+            g.sfx_at("roar", d.x, d.y, 0.7 if kind == "heard" else 1.5)
+            g.audio.play_music("cindrath")
+            self.shout(kind)
+            g.pending_autosave = g.autosave
+            return True
         if kind == "stunned":
             g.add_toast("She is dazed! Strike her head!", GOLD, 3.0)
             return True
@@ -667,39 +860,61 @@ class FathersBones(Chapter):
             return True
         if kind == "beaten":
             g.sfx_at("roar", d.x, d.y, 0.8)
-            g.add_toast("Cindrath cannot rise.", GOLD, 6.0)
             self.tale.go(6)
             return True
         if kind == "warn":
             self.shout(kind)
         return (kind in ("warn", "scorch") or d.mind.plan == "burn") and self.burning_run(e)
 
-    def ask(self) -> None:
-        """What is the sword for?"""
-        from .dialogue import DialogueRunner
-        from .ui.dialogue_box import DialogueScene
-        g = self.game
-        g.push_scene(DialogueScene(g, _Head(g.dragon), DialogueRunner(words.TALK["question"], g.state), g.dragon_portrait()))
-
+    # ------------------------------------------------------------- showing
     def targets(self):
         from .game import Interactable
-        g = self.game
-        if self.tale.stage == 6:
-            hx, hy, _ = g.dragon.head_pos()
-            if min(math.hypot(g.player.x - hx, g.player.y - hy), math.hypot(g.player.x - g.dragon.x, g.player.y - g.dragon.y)) < 3.4:
-                yield Interactable("Cindrath", "Decide", self.ask, "She cannot rise")
+        p, s, e = self.game.player, self.haven, self.egg
+        if self.carrying and self.tale.stage == 5:
+            if math.hypot(p.x - s.x, p.y - s.y) < 2.6 and abs(p.z - s.z) < 1.5:
+                yield Interactable("egg", "Lay the egg down", self.lay_down, "No fire can reach it here")
+        elif self.tale.stage == 6:
+            if self.carrying:
+                if self._away() < self.REACH:
+                    yield Interactable("Cindrath", "Set the egg down before her", lambda: self.tale.finish("mercy"), "And take your hands away")
+            elif math.hypot(p.x - e.x, p.y - e.y) < 2.4 and abs(p.z - e.z) < 1.5:
+                yield Interactable("egg", "Take the egg", self.take_up, "To her")
+            elif self._away() < self.REACH and self.still <= 0:
+                if self.blade is None:
+                    yield Interactable("Cindrath", "Raise Dragonbane", self.raise_blade, "She cannot rise")
+                else:
+                    yield Interactable("Cindrath", "Let it fall", self.let_fall, "Step back to lower it")
 
     def markers(self) -> list:
-        d = self.game.dragon
+        d, s = self.game.dragon, self.haven
         if self.tale.stage == 6:
-            return [(d.x, d.y, GOLD, "Cindrath")]
-        return [(*ARENA, ALARM, "The crater")] if d.state == "dormant" else []
+            her = (d.x, d.y, GOLD, "Cindrath")
+            return [her] if self.carrying else [(self.egg.x, self.egg.y, GOLD, "The egg"), her]
+        if self.carrying and d.mind.plan == "wary":
+            return [(s.x, s.y, GOLD, "Somewhere safe")]
+        if self.carrying or d.state == "dormant" or d.mind.plan in ("come", "wary"):
+            return [(*ARENA, ALARM, "The crater")]
+        return self.her_mark() if d.mind.plan == "burn" else []
 
     def sprites(self, cam, visible) -> list:
-        return [self.egg] if visible(self.egg.x, self.egg.y) else []
+        return [self.egg] if not self.carrying and visible(self.egg.x, self.egg.y) else []
 
     def decals(self) -> list:
-        return self.stripe() if self.tale.stage == 5 else []
+        mind = self.game.dragon.mind
+        if self.tale.stage != 5:
+            return []
+        out = self.stripe()
+        if out and mind.baited and mind.target is not None:      # the tower itself says so, too
+            beat = 0.8 + 0.2 * math.sin(self.time * 12.0)
+            out.append(Glow(mind.target.x, mind.target.y, ARENA_FLOOR + 3.2, 6.5, tuple(c * beat for c in SHINE)))
+        return out
+
+    def held(self):
+        if self.carrying:
+            return "egg", 0.0
+        if self.blade is not None:
+            return "blade", min(1.0, self.blade / 0.7)
+        return None
 
     def rise(self) -> None:
         g = self.game
@@ -709,16 +924,8 @@ class FathersBones(Chapter):
 
     def to_dict(self) -> dict:
         d = self.game.dragon
-        return {"hp": d.hp, "falls": d.mind.falls, "broken": [i for i, s in enumerate(self.tale.ground.stones) if s.broken]}
-
-
-class _Head:
-    """Whom one talks to when the other one cannot answer."""
-    name, title, id = "Cindrath", "Daughter of Ash", "cindrath"
-
-    def __init__(self, dragon):
-        self.x, self.y, z = dragon.head_pos()
-        self.z, self.height, self.talking = z - 0.6, 1.0, False
+        return {"hp": d.hp, "falls": d.mind.falls, "laid": not self.carrying,
+                "broken": [i for i, s in enumerate(self.tale.ground.stones) if s.broken]}
 
 
 # ------------------------------------------------------------------ the morning after

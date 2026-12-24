@@ -40,7 +40,7 @@ QUESTS = {
         3: "Hear them out, then see Captain Hilde at the north gate",
         4: "Carry the egg up the Ashen Pass, unseen",
         5: "Bring Cindrath to the ground: lure her into the towers",
-        6: "Cindrath cannot rise. Decide.",
+        6: "Cindrath cannot rise. The egg is down the road; the sword is in your hand",
         7: "The morning after",
     }),
 }

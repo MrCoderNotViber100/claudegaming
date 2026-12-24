@@ -605,6 +605,14 @@ def _sfx_egg_stir(rng, v):
     return _norm(hum + _noise(rng, n, 300, 1600) * _bump(n, 2.0) * 0.3, 0.5)
 
 
+def _sfx_set_down(rng, v):
+    """Something heavy laid on straw, with care."""
+    n = _n(0.7)
+    t = _time(n)
+    straw = _noise(rng, n, 1500, 6000) * _bump(n, 1.6) * (0.5 + 0.5 * np.abs(_band(rng.uniform(-1, 1, n), 0, 40)))
+    return _norm(straw * 0.5 + np.sin(TAU * 82 * t) * _decay(t, 14.0, 0.02), 0.45)
+
+
 SFX = {
     "step": _sfx_step, "jump": _sfx_jump, "land": _sfx_land, "land_hard": _sfx_land_hard, "roll": _sfx_roll,
     "slide": _sfx_slide, "wallrun": _sfx_wallrun, "vault": _sfx_vault, "splash": _sfx_splash, "coin": _sfx_coin,
@@ -615,7 +623,7 @@ SFX = {
     "ballista": _sfx_ballista, "wing": _sfx_wing, "checkpoint": _sfx_checkpoint, "beep": _sfx_beep,
     "go": _sfx_go, "bird": _sfx_bird, "heal": _sfx_heal, "shop": _sfx_shop, "breath": _sfx_breath,
     "stomp": _sfx_stomp, "swim": _sfx_swim, "blip": _sfx_blip,
-    "growl": _sfx_growl, "crumble": _sfx_crumble, "egg_knock": _sfx_egg_knock, "egg_stir": _sfx_egg_stir,
+    "growl": _sfx_growl, "crumble": _sfx_crumble, "egg_knock": _sfx_egg_knock, "egg_stir": _sfx_egg_stir, "set_down": _sfx_set_down,
     "cheer": _sfx_cheer, "scream": _sfx_scream, "strain": _sfx_strain, "unsheathe": _sfx_unsheathe,
 }
 SOUND_NAMES = tuple(SFX)
