@@ -23,9 +23,10 @@ from .cutscenes import HERO_SPOT, ending, opening  # noqa: E402
 from .dialogue import DialogueRunner  # noqa: E402
 from .dragon import Dragon  # noqa: E402
 from .dragon_anim import DragonAnimator  # noqa: E402
-from .dragon_art import paint_dragon  # noqa: E402
+from .dragon_art import build_dragon_portrait, paint_dragon  # noqa: E402
 from .fx_art import build_flame_images, build_fx_images  # noqa: E402
 from .items import item_name  # noqa: E402
+from .light import DAY  # noqa: E402
 from .npc import NPC  # noqa: E402
 from .npc_art import NpcArt, build_portrait  # noqa: E402
 from .particles import Particles  # noqa: E402
@@ -43,6 +44,7 @@ from .ui import hud, screens, weapon  # noqa: E402
 from .ui.dialogue_box import DialogueScene  # noqa: E402
 from .ui.theme import CREAM, GOLD, RED, font  # noqa: E402
 from .lair import ARENA_FLOOR, ARENA_R  # noqa: E402
+from .vengeance import Vengeance  # noqa: E402
 from .worldgen import MAP_VERSION, build_eldmoor, in_old_crags  # noqa: E402
 
 MOVE_CALLOUTS = {
@@ -62,7 +64,7 @@ EVENT_SOUNDS = {
 PICKUP_SIZE = {"coin": 0.42, "dragon_scale": 0.62, "page": 0.5, "kite": 1.0}
 PICKUP_SPARK = {"coin": (235, 235, 245), "dragon_scale": (255, 130, 50), "page": (250, 240, 200),
                 "kite": (250, 210, 70)}
-SWORD_DAMAGE, DRAGONBANE_DAMAGE = 25.0, 50.0
+SWORD_DAMAGE, DRAGONBANE_DAMAGE, KEEN_DAMAGE = 25.0, 50.0, 70.0
 FOLK_NEAR = 45.0               # people and animals farther away are updated in turns
 SAIL_R = 6.0                   # length of a windmill's sails
 CELEBRATION_BARKS = ["Hail the Dragonslayer!", "Free ale at the Swan & Lantern tonight!", "You did it!",
@@ -99,8 +101,8 @@ class Game:
         self.quality = self.settings.quality or DEFAULT_QUALITY
         self.autosave = not headless
         self.textures = build_textures(TEX_SIZE)
-        self.sky = build_sky(1024, 512)
-        self.haze = build_sky(1024, 512, haze_only=True)
+        self.light = DAY
+        self.skies: dict = {}            # name of a light -> (sky, haze)
         self.prop_images = build_prop_images()
         self.fx_images = build_fx_images()
         self.flame_images = build_flame_images()
@@ -127,6 +129,7 @@ class Game:
         self.font_small = pygame.font.Font(None, 22)
         self.font = pygame.font.Font(None, 28)
         self.font_big = pygame.font.Font(None, 54)
+        self.tale: Vengeance | None = None      # Dragon's Vengeance, while that is what is played
         self.town = None
         self.world = None
         self.player = None
@@ -153,9 +156,14 @@ class Game:
         self._mini_cache = None
 
     # ------------------------------------------------------------------ setup
-    def start_new_game(self) -> None:
+    def start_new_game(self, tale: Vengeance | None = None) -> None:
+        """A fresh world: that of the first game, or of the tale that comes after it."""
+        self.tale = tale
+        self.light = DAY
         self.town = build_eldmoor()
         self.world = self.town.world
+        if tale is not None:
+            tale.prepare(self.town)
         sx, sy, sz, yaw = self.town.spawn
         self.player = Player(sx, sy, sz, yaw)
         self.respawn_point = (sx, sy, sz, yaw)
@@ -164,15 +172,24 @@ class Game:
         self._build_prop_index()
         self.time = 0.0
         self.state = GameState()
-        self.state.set_stage("main", 1)
-        self.state.notices.clear()
+        if tale is None:
+            self.state.set_stage("main", 1)
+            self.state.notices.clear()
         self._install_hooks()
-        self.tracker = QuestTracker(self.town, self.state)
+        self.tracker = QuestTracker(self.town, self.state) if tale is None else None
         self.trial = None
         self.particles.clear()
         self._bell_target = Interactable("Chapel bell", "Ring the bell", self.ring_bell, "The Silent Bell")
-        self._setup_boss()
-        self._spawn_npcs()
+        self.npcs = []
+        if tale is None:
+            self._setup_boss()
+            self._spawn_npcs()
+        else:
+            self.dragon, self.victory_timer = None, None
+            self.ballistae, self.projectiles, self.fire_patches = [], [], []
+        self.pending = []
+        self.shake = 0.0
+        self.sword_swing, self.sword_shown = None, 0.0
         self._spawn_animals()
         self.scenes = []
         self.toasts = []
@@ -201,6 +218,18 @@ class Game:
             self._enter_world("Welcome back to Eldmoor")
         else:
             self.push_scene(opening(self, lambda: self._enter_world("Eldmoor")))
+
+    def begin_vengeance(self, load: bool = False) -> None:
+        """Start the tale that comes after the first game, or go on with it."""
+        data = savefile.load_game(savefile.VENGEANCE) if load else None
+        self.entered = False
+        self.start_new_game(Vengeance(self))
+        if data is not None and self.tale.resume(data):
+            self.add_toast("Welcome back to Eldmoor", GOLD, 4.0)
+            return
+        self.tale.begin()
+        if load:
+            self.add_toast("The save file was damaged - starting afresh.", RED, 5.0)
 
     def _enter_world(self, greeting: str) -> None:
         self.entered = True
@@ -233,6 +262,10 @@ class Game:
     def save(self) -> bool:
         if self.player is None or self.state is None or not self.player.alive:
             return False
+        if self.tale is not None:
+            if not self.entered:
+                return False
+            return savefile.save_game({**self.save_payload(), "tale": self.tale.payload()}, savefile.VENGEANCE)
         return savefile.save_game(self.save_payload())
 
     def apply_save(self, data: dict) -> None:
@@ -278,6 +311,17 @@ class Game:
         for npc in self.npcs:
             npc.festive = self.state.flag("dragon_slain")
 
+    def fresh_dragon_pose(self) -> None:
+        """Another dragon, or the same one somewhere else: forget how it last moved."""
+        self.dragon_anim = DragonAnimator()
+
+    def dragon_portrait(self):
+        """The head of the dragon, for a conversation with it."""
+        hide = self.dragon.hide
+        if hide not in self.portraits:
+            self.portraits[hide] = build_dragon_portrait(hide, 150)
+        return self.portraits[hide]
+
     # --------------------------------------------------------------- boss
     def _setup_boss(self) -> None:
         town = self.town
@@ -312,7 +356,7 @@ class Game:
     @property
     def fight_active(self) -> bool:
         d = self.dragon
-        return d is not None and d.state not in ("dormant", "dead")
+        return d is not None and d.state not in ("dormant", "dead") and (self.tale is None or d.show_bar)
 
     def fire_resist(self) -> float:
         return 0.4 if self.state.flag("salved") else 0.0
@@ -333,6 +377,8 @@ class Game:
         p = self.player
         if p is None or not p.alive or self.sword_cd > 0:
             return
+        if self.tale is not None and self.tale.chapter.hands_full:
+            return
         self.sword_cd = 0.45
         self.sword_swing = 0.0
         self.sword_struck = False
@@ -350,6 +396,8 @@ class Game:
         if not self.sword_struck and self.sword_swing >= 0.1:
             self.sword_struck = True
             dmg = DRAGONBANE_DAMAGE if self.state.count("dragonbane") else SWORD_DAMAGE
+            if self.state.flag("keen"):
+                dmg = KEEN_DAMAGE
             hit, part, dealt = sword_strike(self.player, self.dragon, dmg)
             if hit:
                 x, y, z = self.dragon.head_pos() if part == "head" else self.dragon.center()
@@ -363,21 +411,20 @@ class Game:
 
     def _update_boss(self, dt: float) -> None:
         d = self.dragon
-        if d is None:
-            return
         p = self.player
         st = self.state
-        if (d.state == "dormant" and p.alive and st.quest_stage("main") >= 7 and not st.flag("dragon_slain")
-                and self.in_arena()):
+        if (d is not None and d.state == "dormant" and p.alive and st.quest_stage("main") >= 7
+                and not st.flag("dragon_slain") and self.in_arena()):
             d.wake()
             self.respawn_point = self._fight_checkpoint()
             self.audio.play_music("boss")
             self.add_toast("Vyrmathax, the Ash-Wing!", RED, 4.0)
             self.add_toast("Man the ballistae on the towers to bring it down.", CREAM, 6.0)
-        d.fire_resist = self.fire_resist()
-        for e in d.update(dt, self.world, p):
-            self._dragon_event(e)
-        self.dragon_anim.update(dt, d, p)
+        if d is not None:
+            d.fire_resist = self.fire_resist()
+            for e in d.update(dt, self.world, p):
+                self._dragon_event(e)
+            self.dragon_anim.update(dt, d, p)
         for b in self.ballistae:
             b.update(dt)
         for e in update_projectiles(self.projectiles, dt, self.world, p, d, self.fire_resist()):
@@ -404,6 +451,8 @@ class Game:
         self.push_scene(screens.VictoryScene(self, dict(p.stats)))
 
     def _dragon_event(self, e) -> None:
+        if self.tale is not None and self.tale.dragon_event(e):
+            return
         d = self.dragon
         kind = e[0]
         hx, hy, _ = d.head_pos()
@@ -453,6 +502,7 @@ class Game:
             st = self.state
             st.set_flag("dragon_slain")
             st.set_flag("ending_due")
+            savefile.unlock_vengeance()
             for npc in self.npcs:
                 npc.festive = True
             if st.quest_stage("main") < 8:
@@ -506,7 +556,7 @@ class Game:
     def _boss_particles(self, dt: float) -> None:
         d = self.dragon
         pt = self.particles
-        if d.breathing > 0:
+        if d is not None and d.breathing > 0:
             hx, hy, hz = d.head_pos()
             fx, fy = math.cos(d.yaw), math.sin(d.yaw)
             # aim the gout at the player when they stand before the jaws, else at the ground ahead
@@ -524,7 +574,7 @@ class Game:
             reach = math.sqrt(aim[0] ** 2 + aim[1] ** 2 + aim[2] ** 2)
             pt.emit(mx, my, mz, 16, (255, 220, 120), color_end=(150, 30, 10), speed=max(13.0, reach * 2.4),
                     life=0.75, spread=0.1, gravity=-1.0, size=0.12, drag=1.0, direction=aim, cone=0.2)
-        if d.state == "dying" or (d.state == "dead" and self.rng.random() < 0.3):
+        if d is not None and (d.state == "dying" or (d.state == "dead" and self.rng.random() < 0.3)):
             x, y, z = d.center()
             pt.emit(x, y, z, 3, (255, 150, 60), color_end=(60, 20, 10), speed=1.0, life=1.6, spread=1.2,
                     up=1.6, size=0.05)
@@ -581,10 +631,28 @@ class Game:
         self.quality = quality if quality in QUALITY_PRESETS else DEFAULT_QUALITY
         rw, rh = QUALITY_PRESETS[self.quality]
         if self.renderer is None or self.renderer.world is not self.world:
-            self.renderer = Renderer(self.world, self.textures, self.sky, self.haze, rw, rh)
+            self.renderer = Renderer(self.world, self.textures, *self._sky(self.light), rw, rh, self.light)
         else:
             self.renderer.set_resolution(rw, rh)
         self.frame_surf = pygame.Surface((rw, rh), 0, 32, MASKS)
+
+    def _sky(self, light) -> tuple:
+        """The sky and the haze under a light."""
+        if light.name not in self.skies:
+            self.skies[light.name] = (build_sky(1024, 512, light=light), build_sky(1024, 512, haze_only=True, light=light))
+        return self.skies[light.name]
+
+    def set_light(self, light) -> None:
+        """Another time of day."""
+        if light is self.light:
+            return
+        self.light = light
+        if light.cast:
+            self.world.compute_shadows(light.azimuth, light.elevation)
+        else:
+            self.world.shadow = None
+        self.renderer.relight(self.textures, *self._sky(light), light)
+        self.scenery = SpriteList(self.world, self.scenery.items, light.tone)
 
     def _build_prop_index(self) -> None:
         """Everything that stands still, as one list for the renderer."""
@@ -592,7 +660,7 @@ class Game:
         for i, p in enumerate(self.town.props):
             variants = self.prop_images[p.kind]
             out.append(SpriteInstance(p.x, p.y, p.z, p.height, variants[i % len(variants)]))
-        self.scenery = SpriteList(self.world, out)
+        self.scenery = SpriteList(self.world, out, self.light.tone)
 
     def find_spot(self, x: float, y: float, radius: float = 3.0, clearance: float = 0.45):
         """Nearest flat, dry, unobstructed standing spot near (x, y) at street level."""
@@ -694,6 +762,8 @@ class Game:
         st.hooks["start_trial"] = lambda arg: self.pending.append(lambda: self.start_trial(arg))
         st.hooks["open_shop"] = lambda arg: self.pending.append(lambda: self.open_shop(arg))
         st.hooks["play_song"] = lambda arg: self.play_song(arg)
+        if self.tale is not None:
+            st.hooks["tale"] = self.tale.act
 
     def open_gate(self) -> None:
         if not self.town.gate_open:
@@ -765,7 +835,8 @@ class Game:
         self.set_mouse_capture(not any(s.wants_mouse for s in self.scenes))
 
     def talk_to(self, npc: NPC) -> None:
-        runner = DialogueRunner(story.DIALOGUES[npc.dialogue], self.state)
+        tree = story.DIALOGUES[npc.dialogue] if self.tale is None else self.tale.dialogue(npc)
+        runner = DialogueRunner(tree, self.state)
         npc.bark = None
         self.push_scene(DialogueScene(self, npc, runner, self.portrait_for(npc)))
 
@@ -834,6 +905,8 @@ class Game:
             bx, by, bz = self.tracker.bell
             if visible(bx, by):
                 out.append(SpriteInstance(bx, by, bz, 2.5, fx_img["bell"], width=1.9))
+        if self.tale is not None:
+            out += self.tale.chapter.sprites(cam, visible)
         d = self.dragon
         if d is not None:
             dx, dy = d.x - cam.x, d.y - cam.y
@@ -877,7 +950,7 @@ class Game:
         for npc in self.npcs:
             dx, dy = npc.x - p.x, npc.y - p.y
             d = math.hypot(dx, dy)
-            if d > bd or abs(npc.z - p.z) > 1.7:
+            if d > bd or abs(npc.z - p.z) > 1.7 or not npc.dialogue:
                 continue
             if d > 0.05 and (dx * fx + dy * fy) / d < 0.5:
                 continue
@@ -893,6 +966,8 @@ class Game:
     def object_targets(self):
         """Usable objects in reach, nearest first."""
         p = self.player
+        if self.tale is not None:
+            yield from self.tale.chapter.targets()
         if self.tracker is not None and self.tracker.bell_in_reach(p):
             yield self._bell_target
         for b in self.ballistae:
@@ -920,6 +995,8 @@ class Game:
         trial = self.trial
         if trial is not None and trial.counting_down:
             inp = InputState(look_dx=inp.look_dx, look_dy=inp.look_dy)
+        if self.tale is not None and self.tale.chapter.hands_full:
+            inp.sprint = False
         events = p.update(dt, inp, self.world)
         for e in events:
             if e in MOVE_CALLOUTS:
@@ -935,6 +1012,9 @@ class Game:
         if trial is not None:
             trial.update(p, dt)
             self._trial_events()
+        if self.tale is not None:
+            self.tale.player_events(events)
+            self.tale.update(dt)
         self._update_boss(dt)
         self._update_sword(dt)
         self.shake = max(0.0, self.shake - dt * 1.8)
@@ -1012,7 +1092,8 @@ class Game:
             self.amb_timer = self.rng.uniform(3.5, 9.0)
             a = self.rng.uniform(0, math.tau)
             d = self.rng.uniform(6, 20)
-            self.sfx_at("bird", p.x + math.cos(a) * d, p.y + math.sin(a) * d, 0.2 if inside else 0.7)
+            name, loud = ("bird", 0.7) if self.tale is None else self.rng.choice(self.tale.chapter.sounds)
+            self.sfx_at(name, p.x + math.cos(a) * d, p.y + math.sin(a) * d, loud * (0.3 if inside else 1.0))
         self.audio.update(dt)
 
     def _barks(self, dt: float) -> None:
@@ -1068,8 +1149,9 @@ class Game:
                 if q is None:
                     continue
                 if stage >= q["final"]:
-                    self.add_toast(f"Quest complete: {q['title']}", GOLD, 5.0)
-                    self.sfx("fanfare")
+                    if self.tale is None:                        # no fanfare for how that one ends
+                        self.add_toast(f"Quest complete: {q['title']}", GOLD, 5.0)
+                        self.sfx("fanfare")
                 elif stage == 1 and qid != "main":
                     self.add_toast(f"New quest: {q['title']}", GOLD, 5.0)
                     self.sfx("quest")
@@ -1126,6 +1208,8 @@ class Game:
         return self.tracker.next_tower(self.player.x, self.player.y)
 
     def compass_markers(self) -> list:
+        if self.tale is not None:
+            return self.tale.chapter.markers()
         out = []
         trial = self.trial
         if trial is not None and trial.active:
@@ -1159,10 +1243,15 @@ class Game:
                 "Sister Maeve at the chapel heals the wounded.",
                 "Press Q to drink a tonic when you are hurt.",
                 "Wall-run along walls to cross gaps you cannot jump."]
+        if self.tale is not None:
+            tips = self.tale.chapter.tips
         return tips[int(self.time * 7) % len(tips)]
 
     def respawn(self) -> None:
-        if self.fight_active and self.dragon.state != "dying":
+        if self.tale is not None:
+            self.projectiles, self.fire_patches = [], []
+            self.tale.chapter.rise()
+        elif self.fight_active and self.dragon.state != "dying":
             self.dragon.reset_to_perch()
             self.projectiles = []
             self.fire_patches = []
@@ -1188,9 +1277,11 @@ class Game:
             g = self.world.height_at(d.x, d.y)
             alt = d.z - g
             if alt > 0.5:
-                out.append(Decal(d.x, d.y, 3.2, g, strength=0.5 * max(0.0, 1.0 - alt / 30.0)))
+                out.append(Decal(d.x, d.y, 3.2 * d.size, g, strength=0.5 * max(0.0, 1.0 - alt / 30.0)))
         for f in self.fire_patches:
             out.append(Decal(f.x, f.y, f.r, f.z, strength=0.55))
+        if self.tale is not None:
+            out += self.tale.chapter.decals()
         return out
 
     def render_view(self, cam, t: float | None = None):
@@ -1240,7 +1331,7 @@ class Game:
             if npc.bark is None or npc.talking:
                 continue
             d = math.hypot(npc.x - cam.x, npc.y - cam.y)
-            if d > 12:
+            if d > npc.carries:
                 continue
             head = npc.z + npc.height + 0.3
             if not self.world.line_of_sight(cam.x, cam.y, cam.z, npc.x, npc.y, head):
@@ -1265,6 +1356,10 @@ class Game:
 
     def draw_weapon(self) -> None:
         if self.player is None or not self.player.alive or self.scenes:
+            return
+        held = self.tale.chapter.held() if self.tale is not None else None
+        if held is not None and (held[0] == "egg" or (self.sword_shown <= 0 and self.sword_swing is None)):
+            weapon.draw_held(self, *held, self.screen)
             return
         b = self.manned_ballista()
         if b is not None:

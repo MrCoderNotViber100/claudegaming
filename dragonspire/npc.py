@@ -75,7 +75,7 @@ class NPC:
         self.party = None            # (action, seconds left)
         self.bark = None             # (text, seconds left)
         self.bark_cooldown = 4.0
-        self.visible = True
+        self.carries = 12.0          # how far away what they say can be read
 
     # ---------------------------------------------------------------- update
     def _ground(self, world, x, y):

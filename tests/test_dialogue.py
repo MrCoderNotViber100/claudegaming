@@ -119,3 +119,13 @@ def test_main_quest_progression_through_dialogue():
     d = DialogueRunner(story.DIALOGUES["aldric"], st)
     choose_text(d, "Open the gate.")
     assert opened and st.quest_stage("main") == 7
+
+
+def test_what_a_node_does_does_not_change_what_it_says():
+    tree = {"entry": "a", "nodes": {"a": {"text": [("flag:heard", "You again."), (None, "Who are you?")], "do": ["set:heard"],
+                                          "options": [{"text": "Go on.", "next": "a"}]}}}
+    st = GameState()
+    d = DialogueRunner(tree, st)
+    assert d.text == "Who are you?"
+    d.choose(0)
+    assert d.text == "You again."

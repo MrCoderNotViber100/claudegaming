@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 
 SAVE_VERSION = 1
+VENGEANCE = "vengeance"                  # the slot of Dragon's Vengeance
+ENDINGS = ("mercy", "vengeance")
 
 
 def data_dir() -> Path:
@@ -53,3 +55,36 @@ def delete_save(slot: str = "save") -> None:
         save_path(slot).unlink()
     except OSError:
         pass
+
+
+# ------------------------------------------------------- what outlives a save
+def _profile() -> dict:
+    """What has been unlocked and seen, whatever becomes of the saves."""
+    try:
+        data = json.loads(save_path("profile").read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def vengeance_unlocked() -> bool:
+    """Has the first game been finished (in this version or in an earlier one)?"""
+    if _profile().get("vengeance") is True:
+        return True
+    state = (load_game() or {}).get("state")
+    flags = state.get("flags") if isinstance(state, dict) else None
+    return isinstance(flags, list) and "dragon_slain" in flags
+
+
+def unlock_vengeance() -> None:
+    save_game({**_profile(), "vengeance": True}, "profile")
+
+
+def endings_seen() -> tuple:
+    seen = _profile().get("endings")
+    return tuple(e for e in ENDINGS if isinstance(seen, list) and e in seen)
+
+
+def remember_ending(name: str) -> None:
+    seen = {*endings_seen(), name}
+    save_game({**_profile(), "vengeance": True, "endings": [e for e in ENDINGS if e in seen]}, "profile")

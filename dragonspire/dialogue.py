@@ -26,6 +26,7 @@ class DialogueRunner:
         self.ctx = ctx
         self.done = False
         self.node_id: str | None = None
+        self.text = ""                     # what is being said, chosen before the node's actions run
         self.visited: list[str] = []
         self._enter(start if start is not None else self._resolve(tree.get("entry", "start")))
 
@@ -42,25 +43,16 @@ class DialogueRunner:
         if nid is None:
             self.done = True
             self.node_id = None
+            self.text = ""
             return
         node = self.tree["nodes"][nid]
         self.node_id = nid
         self.visited.append(nid)
+        self.text = self._line(node)
         for a in node.get("do", ()):
             self.ctx.do(a)
 
-    # ----------------------------------------------------------------- public
-    @property
-    def node(self) -> dict | None:
-        if self.done or self.node_id is None:
-            return None
-        return self.tree["nodes"][self.node_id]
-
-    @property
-    def text(self) -> str:
-        node = self.node
-        if node is None:
-            return ""
+    def _line(self, node: dict) -> str:
         t = node.get("text", "")
         if isinstance(t, str):
             return t
@@ -68,6 +60,13 @@ class DialogueRunner:
             if self.ctx.check(cond):
                 return line
         return ""
+
+    # ----------------------------------------------------------------- public
+    @property
+    def node(self) -> dict | None:
+        if self.done or self.node_id is None:
+            return None
+        return self.tree["nodes"][self.node_id]
 
     @property
     def speaker(self) -> str | None:

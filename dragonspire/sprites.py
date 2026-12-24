@@ -23,6 +23,7 @@ RB, G, OPAQUE = np.uint32(0xFF00FF), np.uint32(0x00FF00), np.uint32(0xFF000000)
 SMALL = 1500                    # pixels up to which a sprite is drawn together with the others
 ATLAS_LIMIT = 12_000_000        # pixels kept in the atlas before it is started afresh
 WHITE = (1.0, 1.0, 1.0)
+FIRELIGHT = (1.0, 0.80, 0.58)
 
 
 def pack(rgb: np.ndarray) -> np.ndarray:
@@ -50,7 +51,7 @@ class SpriteImage:
         self.w, self.h = self.packed.shape
         self.aspect = self.w / self.h
         self.spot = (-1, 0)                 # (which atlas, where in it)
-        self.other = (None, None)           # (a light, the picture in that light)
+        self.other = {}                     # the picture in other lights: {tone: picture}
 
     @property
     def rgb(self) -> np.ndarray:
@@ -73,20 +74,23 @@ class SpriteImage:
     def flipped(self) -> "SpriteImage":
         out = object.__new__(SpriteImage)
         out.packed = np.ascontiguousarray(self.packed[::-1])
-        out.w, out.h, out.aspect, out.spot, out.other = self.w, self.h, self.aspect, (-1, 0), (None, None)
+        out.w, out.h, out.aspect, out.spot, out.other = self.w, self.h, self.aspect, (-1, 0), {}
         return out
 
     def toned(self, tone: tuple) -> "SpriteImage":
-        """The picture as it looks in light of this colour (the last one is remembered)."""
-        if self.other[0] != tone:
+        """The picture as it looks in light of this colour (the last two are remembered)."""
+        out = self.other.get(tone)
+        if out is None:
             c = self.packed
             rgb = [np.minimum(((c >> np.uint32(at)) & np.uint32(255)) * F4(k), F4(255)).astype(np.uint32) << np.uint32(at)
                    for at, k in zip((16, 8, 0), tone, strict=True)]
             out = object.__new__(SpriteImage)
             out.packed = np.ascontiguousarray((c & OPAQUE) | rgb[0] | rgb[1] | rgb[2])
-            out.w, out.h, out.aspect, out.spot, out.other = self.w, self.h, self.aspect, (-1, 0), (None, None)
-            self.other = (tone, out)
-        return self.other[1]
+            out.w, out.h, out.aspect, out.spot, out.other = self.w, self.h, self.aspect, (-1, 0), {}
+            if len(self.other) > 1:
+                self.other.pop(next(iter(self.other)))
+            self.other[tone] = out
+        return out
 
 
 @dataclass
@@ -164,19 +168,34 @@ def light_on(world, s) -> float:
     return s.shade
 
 
+def firelight(s: SpriteInstance, fires) -> float:
+    """How brightly the fires round something light it, 0..1."""
+    z, best = s.z + min(1.0, s.height / 2), 0.0
+    for f in fires:
+        best = max(best, 1.0 - ((s.x - f.x) ** 2 + (s.y - f.y) ** 2 + (z - f.z) ** 2) / (f.r * f.r))
+    return 0.0 if best < 0.12 else min(1.0, best * 1.15)
+
+
 class SpriteList:
     """Sprites as columns of numbers.  Scenery that never changes keeps its list.
 
-    ``tone`` is the colour of the light out of doors.
+    ``tone`` is the colour of the light out of doors, ``fires`` are glows that people may stand in.
     """
 
-    def __init__(self, world, sprites, tone: tuple = WHITE):
+    def __init__(self, world, sprites, tone: tuple = WHITE, fires=()):
         self.items = np.empty(len(sprites), object)
         self.items[:] = sprites
-        self.images = [s.image if tone == WHITE or s.fullbright or world.indoors(s.x, s.y, s.z + 0.2)
-                       else s.image.toned(tone) for s in sprites]
-        rows = [(s.x, s.y, s.z, s.height, s.width if s.width is not None else s.height * s.image.aspect,
-                 light_on(world, s)) for s in sprites]
+        self.images, rows = [], []
+        for s in sprites:
+            image, light = s.image, light_on(world, s)
+            if tone != WHITE and not s.fullbright and not world.indoors(s.x, s.y, s.z + 0.2):
+                k = firelight(s, fires) if fires else 0.0
+                if k > 0.0:
+                    image, light = image.toned(FIRELIGHT), max(light * min(tone), 0.42 + 0.58 * k)
+                else:
+                    image = image.toned(tone)
+            self.images.append(image)
+            rows.append((s.x, s.y, s.z, s.height, s.width if s.width is not None else s.height * s.image.aspect, light))
         self.data = np.asarray(rows, np.float64).reshape(-1, 6).T
         self.plain = np.fromiter((s.blend == "normal" and not s.flash for s in sprites), bool, len(sprites))
         self.atlas = -1

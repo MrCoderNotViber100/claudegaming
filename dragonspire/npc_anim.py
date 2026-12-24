@@ -92,6 +92,24 @@ def _carry(t):
     return replace(_gait(t, amp=0.4, lean=0.2), right=Arm(2.1 + 0.03 * wave(t, 2), 0.25, 1.1, -0.1), nod=0.12)
 
 
+def _cradle(t):
+    """Something heavy and precious, in both arms."""
+    arm = 0.62 + 0.03 * wave(t, 2)
+    return replace(_gait(t, amp=0.34, lean=-0.03), left=Arm(arm, 0.12, 1.0, -0.42), right=Arm(arm, 0.12, 1.0, -0.42), nod=0.14)
+
+
+def _hold_egg(t):
+    s = 0.02 * wave(t)
+    return Pose(left=Arm(0.62 + s, 0.12, 1.0, -0.42), right=Arm(0.62 + s, 0.12, 1.0, -0.42), lean=-0.02, nod=0.2 + s, **STANCE)
+
+
+def _set_down(t):
+    """Down on one knee with it, and slowly out of the arms."""
+    k = once(t, (0, 0.0), (0.55, 1.0))
+    low = Arm(0.62 + 0.25 * k, 0.12, 1.0 - 0.75 * k, -0.42 + 0.12 * k)
+    return Pose(left=low, right=low, lean=0.62 * k, nod=0.2 + 0.2 * k, leg_l=Leg(1.3 * k, 1.5 * k, 0.08), leg_r=Leg(0.1 * k, 1.35 * k, 0.08))
+
+
 def _fetch(t):
     p = _gait(t, amp=0.4)
     return replace(p, right=Arm(0.06 * wave(t), 0.16, 0.05, 0.12), left=Arm(0.1, 0.55, 0.2, 0.5), tilt=-0.07)
@@ -320,6 +338,9 @@ ACTIONS: dict[str, Action] = {
     "flee": Action(_flee, 8, stride=1.15),
     "carry": Action(_carry, 8, tool="sack", stride=0.66),
     "fetch": Action(_fetch, 8, tool="bucket", stride=0.66),
+    "cradle": Action(_cradle, 8, tool="egg", stride=0.6),
+    "hold_egg": Action(_hold_egg, 6, 0.3, tool="egg"),
+    "set_down": Action(_set_down, 20, 0.35, tool="egg", loop=False),
     "dance": Action(_dance, 10, stride=0.95),
     "talk": Action(_talk, 12, 0.45, hold=True),
     "wave": Action(_wave, 8, 1.3, hold=True),

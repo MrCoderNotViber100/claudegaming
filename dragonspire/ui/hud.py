@@ -180,6 +180,36 @@ def draw_objectives(game, surf) -> None:
         y = r.bottom + 1
 
 
+def _draw_eye(surf, cx: int, cy: int, frac: float, color) -> None:
+    """An eye that fills as somebody becomes sure of what they see."""
+    w, h = 74, 34
+    lids = [(cx - w / 2 + w * i / 16, cy - h / 2 * math.sin(math.pi * i / 16)) for i in range(17)]
+    lids += [(cx + w / 2 - w * i / 16, cy + h / 2 * math.sin(math.pi * i / 16)) for i in range(17)]
+    pygame.draw.polygon(surf, (16, 12, 10), lids)
+    old = surf.get_clip()
+    surf.set_clip(pygame.Rect(cx - w // 2, cy + h // 2 - int(h * frac), w, int(h * frac) + 1))
+    pygame.draw.polygon(surf, color, lids)
+    surf.set_clip(old)
+    pygame.draw.polygon(surf, CREAM, lids, 2)
+    pygame.draw.ellipse(surf, (16, 12, 10), (cx - 5, cy - 14, 10, 28))
+    pygame.draw.ellipse(surf, CREAM, (cx - 5, cy - 14, 10, 28), 1)
+
+
+def draw_tale(game, surf) -> None:
+    """What the chapter of a tale has to show: how the fire spreads, whether one is seen ..."""
+    W, H = surf.get_size()
+    y = H - 70
+    for what, frac, color, words in game.tale.chapter.bars():
+        if what == "eye":
+            _draw_eye(surf, W // 2, int(H * 0.27), frac, color)
+            text(surf, words, font(18, bold=True), color, (W // 2, int(H * 0.27) + 22), anchor="midtop", shadow=(0, 0, 0))
+            continue
+        text(surf, what, font(22, bold=True), (240, 200, 160), (W // 2, y - 6), anchor="midbottom", shadow=(0, 0, 0))
+        _bar(surf, W // 2 - 260, y, 520, 14, frac, color)
+        text(surf, words, font(16, bold=True), CREAM, (W // 2, y + 22), anchor="midtop", shadow=(0, 0, 0))
+        y -= 76
+
+
 def draw_hud(game, surf) -> None:
     W, H = surf.get_size()
     p = game.player
@@ -234,6 +264,8 @@ def draw_hud(game, surf) -> None:
         if boss.state_label:
             text(surf, boss.state_label, font(17, bold=True), CREAM, (W // 2, H - 44), anchor="midtop",
                  shadow=(0, 0, 0))
+    if game.tale is not None:
+        draw_tale(game, surf)
     # toasts
     y = 84 if trial is None or not trial.active else 146
     for msg, life, color in game.toasts:
@@ -246,6 +278,10 @@ def draw_hud(game, surf) -> None:
         surf.blit(sh, (W // 2 - img.get_width() // 2 + 2, y + 2))
         surf.blit(img, (W // 2 - img.get_width() // 2, y))
         y += 30
+    if game.tale is not None and game.tale.blink > 0:              # a moment of darkness
+        ov = pygame.Surface((W, H), pygame.SRCALPHA)
+        ov.fill((0, 0, 0, int(255 * min(1.0, game.tale.blink / 0.45))))
+        surf.blit(ov, (0, 0))
     if p.hurt_flash > 0:
         ov = pygame.Surface((W, H), pygame.SRCALPHA)
         ov.fill((170, 0, 0, int(110 * min(1.0, p.hurt_flash))))

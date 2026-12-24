@@ -1,0 +1,162 @@
+"""What a year and a night of fire have done to the map: the grounds of Dragon's Vengeance.
+
+:func:`prepare` changes a freshly built Eldmoor (pure logic, no pygame): water butts stand
+about the town, the wardens' stone shelters roof the Ashen Pass, rock has fallen on the road,
+and the crater holds Vyrmathax' bones.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .blaze import Fire, Soul
+from .cindrath import Stone
+from .lair import ARENA, ARENA_FLOOR, ARENA_R, PASS_WIDTH, _along_pass
+from .landscape import Prop
+from .materials import M
+
+# who is stuck on which roof
+SOULS = (("greta", 76.6, 70.4), ("finn", 57.0, 81.0), ("monk", 40.5, 61.5), ("tomas", 99.4, 72.6), ("nell", 131.0, 68.2),
+         ("rosalind", 107.4, 62.6))
+FIRES = ((75.2, 66.0, 3.4), (77.8, 73.0, 3.2), (60.6, 80.2, 3.0), (51.6, 67.6, 3.4), (69.0, 61.0, 3.0), (97.4, 69.0, 3.6),
+         (101.6, 76.2, 3.2), (104.4, 61.4, 2.8), (127.6, 67.2, 3.0), (130.2, 80.2, 3.6), (121.0, 62.4, 3.2), (76.4, 89.0, 3.0))
+BUTTS = ((74.8, 69.0), (56.0, 82.8), (54.6, 73.2), (67.0, 62.2), (100.8, 70.2), (109.6, 64.0), (126.6, 71.6), (124.2, 63.8),
+         (73.2, 86.0), (134.2, 82.2))
+WELL = (64.0, 71.0)
+FOUNTAIN = (114.5, 72.5)
+PIP = (64.0, 49.0)                                     # the top of the keep
+SHELTERS = (97, 110, 123, 136, 147)                    # west edge of each, three metres deep
+ROCKFALLS = ((104, 1.4), (117, 2.0), (130, 1.7), (142, 2.0))      # (x, height) of rock across the road
+ROAD_START, ROAD_END = (93.5, 30.5), (152.5, 31.5)
+BONES = (("ribs", 185.9, 31.2, 4.4), ("great_skull", 184.4, 32.9, 2.6))
+
+
+@dataclass(eq=False)
+class Shelter:
+    """A stone roof over the road."""
+    x: float
+    y: float
+    z: float
+    x0: int
+    x1: int
+
+
+@dataclass
+class Grounds:
+    fires: list = field(default_factory=list)
+    souls: list = field(default_factory=list)
+    water: list = field(default_factory=list)
+    shelters: list = field(default_factory=list)
+    stones: list = field(default_factory=list)
+    pip: tuple = PIP
+
+    def shelter_at(self, x: float, y: float, z: float):
+        """The shelter somebody at (x, y, z) stands in, or None."""
+        return next((s for s in self.shelters if s.x0 <= x < s.x1 and abs(y - s.y) < 6.0 and s.z - 1.0 < z < s.z + 2.5), None)
+
+
+def prepare(town) -> Grounds:
+    w = town.world
+    g = Grounds()
+    g.souls = [Soul(nid, x, y, w.height_at(x, y)) for nid, x, y in SOULS]
+    g.fires = [Fire(x, y, w.height_at(x, y), size) for x, y, size in FIRES]
+    g.water = [(*WELL, 0.0), (*FOUNTAIN, 0.0)]
+    for x, y in BUTTS:
+        z = w.height_at(x, y)
+        _put(town, Prop("water_butt", x, y, z, 1.05, 0.34))
+        g.water.append((x, y, z))
+    _roof_the_pass(town, g)
+    _lay_out_the_crater(town, g)
+    w.compute_shadows()
+    return g
+
+
+def _put(town, prop: Prop) -> None:
+    town.props.append(prop)
+    if prop.radius > 0:
+        town.world.add_collider(prop.x, prop.y, prop.radius, prop.z + prop.height)
+
+
+def _clear(town, cells) -> None:
+    """Take away the props that stand on some cells."""
+    w = town.world
+    gone = [p for p in town.props if (int(p.x), int(p.y)) in cells]
+    town.props[:] = [p for p in town.props if (int(p.x), int(p.y)) not in cells]
+    for p in gone:
+        for c in [c for c in w.colliders if p.radius > 0 and abs(c.x - p.x) < 1e-6 and abs(c.y - p.y) < 1e-6]:
+            w.remove_collider(c)
+
+
+def _roof_the_pass(town, g: Grounds) -> None:
+    w = town.world
+    xx, yy = np.meshgrid(np.arange(w.w) + 0.5, np.arange(w.h) + 0.5, indexing="ij")
+    off, level = _along_pass(xx, yy)
+    road = off < PASS_WIDTH
+    taken = set()
+
+    def across(x0: int, x1: int) -> list:
+        return [(x, int(y)) for x in range(x0, x1) for y in np.flatnonzero(road[x])]
+    for x0 in SHELTERS:
+        cells = across(x0, x0 + 3)
+        z = round(float(np.mean([level[c] for c in cells])), 1)
+        for x, y in cells:
+            w.set_cell(x, y, z + 3.4 + (0.35 if (x + y) % 2 else 0.0), M.MOSSY_STONE, M.STONE_BRICK)
+            w.carve(x, y, x + 1, y + 1, z, z + 2.6, M.DARK_STONE, M.PLANKS)
+            w.inner[x, y] = w.shut[x, y] = int(M.MOSSY_STONE)
+        ys = [y for _, y in cells]
+        g.shelters.append(Shelter(x0 + 1.5, (min(ys) + max(ys) + 1) / 2, z, x0, x0 + 3))
+        taken |= set(cells)
+    for x0, height in ROCKFALLS:
+        cells = across(x0, x0 + 2)
+        for x, y in cells:
+            rough = 0.3 * ((x * 7 + y * 13) % 3 - 1)
+            w.set_cell(x, y, round(float(level[x, y]), 1) + height + rough, M.ROCK, M.ROCK)
+        taken |= set(cells)
+    _clear(town, taken)
+
+
+def _lay_out_the_crater(town, g: Grounds) -> None:
+    w = town.world
+    for x, y, _ in town.tower_tops:
+        g.stones.append(Stone(x, y, 1.5))
+        # the rubble that led up to the ballistae is gone
+        w.set_rect(int(x) - 4, int(y), int(x) - 1, int(y) + 1, ARENA_FLOOR, M.DARK_STONE, M.SCORCHED)
+        w.set_rect(int(x) + 2, int(y), int(x) + 5, int(y) + 1, ARENA_FLOOR, M.DARK_STONE, M.SCORCHED)
+    for kind, x, y, height in BONES:
+        town.props.append(Prop(kind, x, y, ARENA_FLOOR, height))
+
+
+def crumble(world, stone: Stone) -> None:
+    """A tower comes down to a stump, which is still enough to stop a dragon."""
+    stone.broken = True
+    x0, y0 = int(stone.x) - 1, int(stone.y) - 1
+    for i in range(3):
+        for j in range(3):
+            h = 2.6 if i == j == 1 else 1.3 + 0.35 * ((i * 5 + j * 3) % 4)
+            world.set_cell(x0 + i, y0 + j, ARENA_FLOOR + h, M.STONE_BRICK, M.ROCK)
+
+
+def shatter(world, x: float, y: float, stones) -> bool:
+    """A pillar or boulder in her way breaks to pieces; returns whether there was one."""
+    start = int(math.floor(x)), int(math.floor(y))
+    todo, seen = [start], set()
+
+    def small(c) -> bool:
+        cx, cy = c
+        if math.hypot(cx + 0.5 - ARENA[0], cy + 0.5 - ARENA[1]) > ARENA_R - 0.5:
+            return False
+        if any(abs(cx + 0.5 - s.x) < 2.0 and abs(cy + 0.5 - s.y) < 2.0 for s in stones):
+            return False
+        return ARENA_FLOOR + 0.5 < world.cell_height(cx, cy) < ARENA_FLOOR + 4.0
+    while todo and len(seen) < 6:
+        c = todo.pop()
+        if c in seen or not small(c):
+            continue
+        seen.add(c)
+        todo += [(c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)]
+    for cx, cy in seen:
+        world.set_cell(cx, cy, ARENA_FLOOR, M.DARK_STONE, M.SCORCHED)
+    return bool(seen)

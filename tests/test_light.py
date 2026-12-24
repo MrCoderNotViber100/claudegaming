@@ -161,3 +161,26 @@ def test_shadows_still_work_beside_the_new_marks(tex):
     a = picture(r, DOWN)
     b = picture(r, DOWN, [], 0.0, [Decal(18.5, 16.5, 1.0, 0.0), Stripe(17, 20, 20, 20, 0.5, (255, 0, 0)), Glow(30, 30, 0, 2)])
     assert b.sum() < a.sum()
+
+
+def test_smoke_takes_the_colour_of_the_hour():
+    assert DAY.on((100, 100, 100)) == (100, 100, 100)
+    r, g, b = NIGHT.on((100, 100, 100))
+    assert r < g < b < 100
+    assert max(SUNRISE.on((255, 255, 255))) == 255
+
+
+def test_people_by_a_fire_are_lit_by_it(tex):
+    grey = SpriteImage(np.full((8, 16, 3), 150, np.uint8), np.ones((8, 16), bool))
+    cam = Camera(10.5, 16.5, 1.6, 0.0, 0.0)
+
+    def middle(light, glows):
+        r = make(World(32, 32), tex, light)
+        return picture(r, cam, [SpriteInstance(14.5, 16.5, 0.0, 3.0, grey)], 0.0, glows)[W // 2, H // 2]
+    dark = middle(NIGHT, [])
+    fire = middle(NIGHT, [Glow(14.5, 17.5, 0.8, 6.0)])
+    far = middle(NIGHT, [Glow(24.5, 26.5, 0.8, 6.0)])
+    assert dark[2] > dark[0]                                   # blue in the night
+    assert fire[0] > fire[2] and fire[0] > dark[0] + 40        # and orange by the fire
+    assert np.array_equal(far, dark)
+    assert np.array_equal(middle(DAY, [Glow(14.5, 17.5, 0.8, 6.0)]), middle(DAY, []))

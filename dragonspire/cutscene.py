@@ -23,7 +23,7 @@ from .dragon_art import paint_dragon
 from .npc import NPC, _angle_diff, view_from
 from .npc_anim import ACTIONS
 from .particles import Particles
-from .renderer import Camera, Decal
+from .renderer import Camera, Decal, Glow
 from .sprites import SpriteInstance
 from .ui import Scene
 from .ui.theme import CREAM, GOLD, font, wrap
@@ -53,13 +53,14 @@ class Actor:
     """Somebody on the stage.  Does as the script says and walks where it sends them."""
 
     def __init__(self, world, style: str, x: float, y: float, face: float = 0.0, action: str = "idle",
-                 phase: float = 0.0):
+                 phase: float = 0.0, z: float = 0.0):
+        """``z`` says on which floor: people stand on whatever is under that height."""
         self.world = world
         self.style_key = style
         self.style = story.STYLES[style]
         self.height = float(self.style.get("height", 1.78))
         self.x, self.y = x, y
-        self.z = world.surface_at(x, y, 0.0)
+        self.z = world.surface_at(x, y, z)
         self.facing = self.want = face
         self.action = action
         self.phase = phase
@@ -70,6 +71,7 @@ class Actor:
         self.orbit = None               # (x, y, radius, speed)
         self.speed = 1.1
         self.then = ("idle", None)
+        self.held = None                # a function that says where somebody else carries them
 
     @classmethod
     def like(cls, world, npc: NPC) -> "Actor":
@@ -123,8 +125,11 @@ class Actor:
                         self.route = list(self.loop)
                     else:
                         self.do(*self.then)
-        ground = self.world.surface_at(self.x, self.y, self.z)      # under arches, not on them
-        self.z += (ground - self.z) * min(1.0, dt * 14.0)
+        if self.held is not None:
+            self.x, self.y, self.z = self.held()
+        else:
+            ground = self.world.surface_at(self.x, self.y, self.z)      # under arches, not on them
+            self.z += (ground - self.z) * min(1.0, dt * 14.0)
         act = ACTIONS[self.action]
         self.phase += step / (act.stride * self.height) if act.stride else dt * act.rate
         self.phase = self.phase % 1.0 if act.loop else min(self.phase, 0.9999)
@@ -160,11 +165,13 @@ class Flight:
 
 
 class Puppet:
-    """Vyrmathax on strings: a Dragon that flies where the script says and never thinks."""
+    """A dragon on strings: it flies where the script says and never thinks."""
 
-    def __init__(self, stage: "Stage", x: float, y: float, z: float, yaw: float = 0.0, state: str = "fly"):
+    def __init__(self, stage: "Stage", x: float, y: float, z: float, yaw: float = 0.0, state: str = "fly", hide=None,
+                 size: float = 1.0):
         self.stage = stage
         self.d = Dragon(x, y, z)
+        self.d.hide, self.d.size = hide, size
         self.d.yaw = yaw
         self.d.state = state
         self.anim = DragonAnimator()
@@ -206,11 +213,16 @@ class Puppet:
             before = math.sin(d.flap)
             d.flap += dt * (7.0 if d.vz > 1.0 else 5.6)
             if before < 0 <= math.sin(d.flap):
-                self.stage.sound("wing", d.x, d.y, 0.9)
+                self.stage.sound("wing", d.x, d.y, 0.9 * d.size)
         if d.breathing > 0:
             d.breathing = max(0.0, d.breathing - dt)
             self._breathe()
         self.anim.update(dt, d)
+
+    def claws(self) -> tuple:
+        """Where something hangs that it carries off."""
+        d = self.d
+        return d.x - 0.2 * math.cos(d.yaw), d.y - 0.2 * math.sin(d.yaw), d.z - 1.0 * d.size
 
     def scorching(self) -> tuple:
         """Where the fire it breathes comes down."""
@@ -237,6 +249,19 @@ class Fire:
     age: float = 0.0
 
 
+@dataclass
+class Thing:
+    """Something that is not alive: an egg, a kite, a star."""
+    image: object
+    x: float
+    y: float
+    z: float
+    size: float
+    bright: bool = False
+    hidden: bool = False
+    held: Callable | None = None
+
+
 class Stage:
     """Everything a cutscene shows besides the world itself."""
 
@@ -251,6 +276,10 @@ class Stage:
         self.hero: Actor | None = None
         self.animals = [copy.deepcopy(a) for a in game.animals]
         self.dragon: Puppet | None = None
+        self.others: list[Puppet] = []   # more dragons
+        self.things: dict[str, Thing] = {}
+        self.glows: list = []            # firelight on walls and ground
+        self.cut = True                  # the next picture is the first of a shot
         self.fires: list[Fire] = []
         self.particles = Particles(seed=3)
         self.sword_stuck = None          # (x, y, z) of a sword standing in the dragon
@@ -268,11 +297,22 @@ class Stage:
         self.actors.append(actor)
         return actor
 
-    def actor(self, style: str, x: float, y: float, face: float = 0.0, action: str = "idle") -> Actor:
-        return self.add(Actor(self.world, style, x, y, face, action, self.rng.random()))
+    def actor(self, style: str, x: float, y: float, face: float = 0.0, action: str = "idle", z: float = 0.0) -> Actor:
+        return self.add(Actor(self.world, style, x, y, face, action, self.rng.random(), z))
+
+    def thing(self, name: str, image, x: float, y: float, z: float, size: float, bright: bool = False) -> Thing:
+        self.things[name] = Thing(image, x, y, z, size, bright)
+        return self.things[name]
 
     def clear(self) -> None:
         self.actors, self.who = [], {}
+
+    def strike(self) -> None:
+        """An empty stage for the next scene."""
+        self.clear()
+        self.dragon = self.hero = self.sword_stuck = None
+        self.others, self.things, self.fires, self.glows = [], {}, [], []
+        self.particles.clear()
 
     def ignite(self, x: float, y: float, size: float = 2.0, z: float | None = None) -> None:
         z = float(self.world.heights[int(x), int(y)]) if z is None else z
@@ -299,27 +339,41 @@ class Stage:
             a.update(dt)
         for beast in self.animals:
             beast.update(dt, self.world)
-        if self.dragon is not None:
-            self.dragon.update(dt)
+        for puppet in self._dragons():
+            puppet.update(dt)
+        for thing in self.things.values():
+            if thing.held is not None:
+                thing.x, thing.y, thing.z = thing.held()
         pt, rng = self.particles, self.rng
         for f in self.fires:
             f.age += dt
             if rng.random() < dt * 7:
                 g = rng.randint(34, 62)
-                pt.emit(f.x, f.y, f.z + f.size * 0.8, 1, (g, g - 3, g - 6), color_end=(96, 92, 90), speed=0.5, life=3.4,
+                on = self.game.light.on
+                pt.emit(f.x, f.y, f.z + f.size * 0.8, 1, on((g, g - 3, g - 6)), color_end=on((96, 92, 90)), speed=0.5, life=3.4,
                         spread=f.size * 0.25, up=2.1, size=0.34, drag=0.1)
             if rng.random() < dt * 4:
                 pt.emit(f.x, f.y, f.z + f.size * 0.6, 1, (255, 190, 80), color_end=(150, 40, 10), speed=0.9, life=1.6,
                         spread=f.size * 0.3, up=1.9, size=0.06)
         pt.update(dt)
 
+    def _dragons(self) -> list:
+        return ([self.dragon] if self.dragon is not None else []) + self.others
+
     # ------------------------------------------------------------- pictures
     def decals(self) -> list:
-        out = []
-        if self.dragon is not None and self.dragon.flight is not None:
-            d = self.dragon.d
-            g = self.world.height_at(d.x, d.y)
-            out.append(Decal(d.x, d.y, 3.6, g, strength=0.55 * max(0.0, 1.0 - (d.z - g) / 34.0)))
+        out = list(self.glows)
+        flicker = 1.0 + 0.05 * math.sin(self.time * 12.0)
+        lights = []
+        for f in reversed(self.fires):                       # the latest six; fires close together shine as one
+            if len(lights) < 6 and all(math.hypot(f.x - o.x, f.y - o.y) > 2.5 for o in lights):
+                lights.append(f)
+        out += [Glow(f.x, f.y, f.z + 0.8, (3.5 + 1.3 * f.size) * flicker) for f in lights]
+        for puppet in self._dragons():
+            d = puppet.d
+            if puppet.flight is not None:
+                g = self.world.height_at(d.x, d.y)
+                out.append(Decal(d.x, d.y, 3.6 * d.size, g, strength=0.55 * max(0.0, 1.0 - (d.z - g) / 34.0)))
         return out
 
     def sprites(self, cam) -> list:
@@ -327,10 +381,13 @@ class Stage:
         out = list(g.sail_sprites(cam, self.time))
         visible = cam.field(MAX_DIST, g.renderer.h / g.renderer.w)
         nearby = cam.field(40.0, g.renderer.h / g.renderer.w)
-        for a in self.actors:
-            if not a.hidden and visible(a.x, a.y):
-                out.append(g.npc_art.billboard(a, cam))
-                out[-1].fullbright = a.lit
+        near = sorted(((a.x - cam.x) ** 2 + (a.y - cam.y) ** 2, i) for i, a in enumerate(self.actors)
+                      if not a.hidden and visible(a.x, a.y))
+        for far, i in near:                                  # the nearest get new pictures first
+            a = self.actors[i]
+            out.append(g.npc_art.billboard(a, cam, now=self.cut and far < 100.0))
+            out[-1].fullbright = a.lit
+        self.cut = False
         out += [g.beast_sprite(a, cam) for a in self.animals if nearby(a.x, a.y)]
         flames = g.flame_images
         for i, f in enumerate(self.fires):
@@ -341,11 +398,13 @@ class Stage:
         if self.sword_stuck:
             x, y, z = self.sword_stuck
             out.append(SpriteInstance(x, y, z, 0.62, g.fx_images["stuck_sword"], fullbright=True))
-        if self.dragon is not None:
-            d = self.dragon.d
-            wide = cam.field(MAX_DIST + 12, g.renderer.h / g.renderer.w, margin=12.0)
+        out += [SpriteInstance(t.x, t.y, t.z, t.size, t.image, fullbright=t.bright) for t in self.things.values()
+                if not t.hidden and visible(t.x, t.y)]
+        wide = cam.field(MAX_DIST + 12, g.renderer.h / g.renderer.w, margin=12.0)
+        for puppet in self._dragons():
+            d = puppet.d
             if wide(d.x, d.y) or math.hypot(d.x - cam.x, d.y - cam.y) < 10:
-                picture = paint_dragon(self.dragon.anim, d, g.renderer, cam)
+                picture = paint_dragon(puppet.anim, d, g.renderer, cam)
                 if picture is not None:
                     out.append(picture)
         return out
@@ -373,6 +432,7 @@ class Shot:
     fade_in: float = 0.0
     fade_out: float = 0.0
     release: bool = False                 # the black bars open towards the end
+    light: object = None                  # the hour, from this shot on (see dragonspire.light)
 
 
 class Cutscene(Scene):
@@ -401,7 +461,10 @@ class Cutscene(Scene):
 
     def _begin(self) -> None:
         self.t = 0.0
+        self.stage.cut = True
         self.waiting = sorted(self.shot.cues, key=lambda c: c[0])
+        if self.shot.light is not None:
+            self.game.set_light(self.shot.light)
         if self.shot.start is not None:
             self.shot.start(self.stage)
 

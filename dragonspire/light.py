@@ -34,6 +34,10 @@ class Light:
     shade: float = SHADOW_DARKEN               # brightness of ground in the shade
     lamps: bool = False                        # windows are lit
 
+    def on(self, color) -> tuple:
+        """What something of this colour looks like out of doors: smoke, dust ..."""
+        return tuple(min(255, int(c * t)) for c, t in zip(color, self.tone))
+
 
 DAY = Light("day")
 NIGHT = Light("night", tone=(0.40, 0.46, 0.74), zenith=(10, 14, 38), horizon=(62, 48, 66), glow=(54, 60, 84), spread=90.0,

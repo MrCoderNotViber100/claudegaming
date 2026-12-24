@@ -9,6 +9,7 @@ import pygame
 
 from ..config import FRAME_LIMITS
 from ..items import ITEMS, SHOPS, item_name, usable
+from .. import save as savefile
 from ..quests import QUEST_ORDER, QUESTS, objective
 from . import Scene
 from .icons import coin_icon, item_icon
@@ -76,6 +77,8 @@ class TitleScene(Scene):
         self.menu = Menu([
             MenuItem("New Game", self.new_game),
             MenuItem("Continue", self.continue_game, enabled=has_save),
+            MenuItem("Dragon's Vengeance", lambda: game.push_scene(VengeanceScene(game)),
+                     enabled=savefile.vengeance_unlocked(), hint="Slay the dragon to open this tale"),
             MenuItem("Settings", lambda: game.push_scene(SettingsScene(game))),
             MenuItem("Controls", lambda: game.push_scene(ControlsScene(game))),
             MenuItem("Quit", game.quit),
@@ -117,6 +120,97 @@ class TitleScene(Scene):
         self.menu.draw(surf)
         text(surf, "A medieval parkour tale  -  WASD move, Space jump, Shift sprint, E talk", font(16),
              (220, 206, 180), (W // 2, H - 18), anchor="midbottom", shadow=(0, 0, 0))
+
+
+# ------------------------------------------------------------ the second tale
+ENDING_NAMES = {"mercy": "Mercy", "vengeance": "Vengeance"}
+
+
+class VengeanceScene(MenuScene):
+    """Dragon's Vengeance: what it is about, and the way in."""
+    heading = "Dragon's Vengeance"
+    pause_world = False
+    freeze_player = True
+    show_hud = False
+    dim = 190
+
+    TEASER = ("A year after the fall of the Ash-Wing, Eldmoor lights its fires and dances.",
+              "On the mountain somebody has been counting the days.")
+
+    def __init__(self, game):
+        super().__init__(game, [
+            MenuItem("Continue", lambda: game.begin_vengeance(load=True), enabled=savefile.has_save(savefile.VENGEANCE)),
+            MenuItem("Begin the Tale", game.begin_vengeance),
+            MenuItem("Back", self.back),
+        ], width=320, y=int(game.screen.get_height() * 0.66))
+        self.seen = savefile.endings_seen()
+
+    def draw(self, surf) -> None:
+        W, H = surf.get_size()
+        _dim(surf, self.dim)
+        _title(surf, self.heading, int(H * 0.2), 72)
+        for i, line in enumerate(self.TEASER):
+            text(surf, line, font(23), CREAM, (W // 2, int(H * 0.33) + 32 * i), anchor="center", shadow=(0, 0, 0))
+        self.menu.layout()
+        self.menu.draw(surf)
+        ends = "     ".join(ENDING_NAMES[e] if e in self.seen else "- - -" for e in savefile.ENDINGS)
+        text(surf, f"Endings:  {ends}", font(19), (220, 206, 180), (W // 2, H - 60), anchor="center", shadow=(0, 0, 0))
+
+
+class TaleOverScene(Scene):
+    """What became of everybody, line by line."""
+    pause_world = False
+    freeze_player = True
+    show_hud = False
+
+    def __init__(self, game, ending: str):
+        super().__init__(game)
+        from ..vengeance_story import EPILOGUE
+        self.t = 0.0
+        self.ending = ending
+        self.lines = EPILOGUE[ending]
+        self.seen = savefile.endings_seen()
+        self.stats = dict(game.player.stats)
+
+    def done(self) -> None:
+        self.close()
+        self.game.add_toast("The morning after", GOLD, 5.0)
+
+    def on_event(self, e) -> None:
+        if self.t > 2.0 and e.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+            if self.t < 1.5 * len(self.lines) + 1.0:
+                self.t = 1.5 * len(self.lines) + 1.0              # show the rest first
+            else:
+                self.done()
+
+    def update(self, dt: float) -> None:
+        self.t += dt
+
+    def draw(self, surf) -> None:
+        W, H = surf.get_size()
+        ov = pygame.Surface((W, H), pygame.SRCALPHA)
+        ov.fill((8, 6, 8, int(min(1.0, self.t / 1.5) * 216)))
+        surf.blit(ov, (0, 0))
+        _title(surf, "DRAGON'S VENGEANCE", 104, 64)
+        text(surf, ENDING_NAMES[self.ending], font(32, bold=True), CREAM, (W // 2, 160), anchor="center", shadow=(0, 0, 0))
+        y = 226
+        for i, line in enumerate(self.lines):
+            a = min(1.0, max(0.0, (self.t - 0.8 - 1.5 * i) / 0.9))
+            if a > 0 and line:
+                img = font(25).render(line, True, CREAM)
+                img.set_alpha(int(255 * a))
+                surf.blit(img, img.get_rect(midtop=(W // 2, y)))
+            y += 38 if line else 16
+        if self.t > 1.5 * len(self.lines) + 1.0:
+            y = max(y + 14, H - 170)
+            for line in record_lines(self.stats):
+                text(surf, line, font(18), (200, 188, 164), (W // 2, y), anchor="midtop", shadow=(0, 0, 0))
+                y += 23
+            left = [ENDING_NAMES[e] for e in savefile.ENDINGS if e not in self.seen]
+            text(surf, "There is another way this could have ended." if left else "You have seen both ways this can end.",
+                 font(20), GOLD, (W // 2, y + 10), anchor="midtop", shadow=(0, 0, 0))
+            text(surf, "Press any key to walk through Eldmoor", font(18), (200, 190, 170), (W // 2, H - 24), anchor="midbottom",
+                 shadow=(0, 0, 0))
 
 
 # ---------------------------------------------------------------- pause
@@ -294,7 +388,7 @@ class QuestLogScene(Scene):
                 hl = pygame.Surface(r.size, pygame.SRCALPHA)
                 hl.fill((140, 90, 40, 70))
                 surf.blit(hl, r.topleft)
-            mark = "v " if done else ("* " if qid == "main" else "- ")
+            mark = "v " if done else ("* " if qid in ("main", "vengeance") else "- ")
             text(surf, mark + q["title"], font(22, bold=True), INK_SOFT if done else INK, (r.x + 10, r.y + 8))
             self.rows.append(r)
             y += 44
@@ -318,7 +412,7 @@ class QuestLogScene(Scene):
             text(surf, "Progress", font(20, bold=True), INK_SOFT, (rx, y))
             y += 30
             for s in range(1, min(stage, q["final"]) + 1):
-                line = q["stages"][s].format(scales=3, pages=5, towers=4)
+                line = q["stages"][s].format(scales=3, pages=5, towers=4, saved=6)
                 done_s = s < stage or stage >= q["final"]
                 text(surf, ("v  " if done_s else ">  ") + line, font(19), INK_SOFT if done_s else INK, (rx, y))
                 y += 26
@@ -642,10 +736,12 @@ class DeathScene(Scene):
     pause_world = False
     freeze_player = True
 
-    def __init__(self, game):
+    def __init__(self, game, heading: str = "You have fallen", why: str = ""):
         super().__init__(game)
         W, H = game.screen.get_size()
         self.t = 0.0
+        self.heading = heading
+        self.why = why or game.death_tip()
         self.menu = Menu([MenuItem("Rise Again", self.rise), MenuItem("Quit to Title", self.title)],
                          (W // 2, H // 2 + 80), width=300)
         self.menu.sound = game.sfx
@@ -670,9 +766,8 @@ class DeathScene(Scene):
         ov = pygame.Surface((W, H), pygame.SRCALPHA)
         ov.fill((50, 0, 0, a))
         surf.blit(ov, (0, 0))
-        _title(surf, "You have fallen", H // 2 - 60, 64, (230, 200, 180))
-        tip = self.game.death_tip()
-        text(surf, tip, font(20), CREAM, (W // 2, H // 2 - 8), anchor="center", shadow=(0, 0, 0))
+        _title(surf, self.heading, H // 2 - 60, 64, (230, 200, 180))
+        text(surf, self.why, font(20), CREAM, (W // 2, H // 2 - 8), anchor="center", shadow=(0, 0, 0))
         if self.t > 0.6:
             self.menu.draw(surf)
 
@@ -711,7 +806,11 @@ class VictoryScene(Scene):
         self.stats = stats
 
     def on_event(self, e) -> None:
-        if self.t > 2.0 and e.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+        if self.t > 2.0 and e.type == pygame.KEYDOWN and e.key == pygame.K_v:
+            self.close()
+            self.game.save()
+            self.game.begin_vengeance()
+        elif self.t > 2.0 and e.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
             self.close()
             self.game.add_toast("Return to Lord Aldric", GOLD, 5.0)
             hook = getattr(self.game, "after_victory", None)
@@ -741,5 +840,7 @@ class VictoryScene(Scene):
                 text(surf, line, font(19), (220, 206, 180), (W // 2, y), anchor="midtop", shadow=(0, 0, 0))
                 y += 24
         if self.t > 2.0:
-            text(surf, "Press any key to continue exploring", font(18), (200, 190, 170), (W // 2, H - 30),
+            text(surf, "[V]  A year later:  Dragon's Vengeance", font(22, bold=True), GOLD, (W // 2, H - 54),
+                 anchor="midbottom", shadow=(0, 0, 0))
+            text(surf, "Any other key: go on exploring", font(18), (200, 190, 170), (W // 2, H - 26),
                  anchor="midbottom", shadow=(0, 0, 0))

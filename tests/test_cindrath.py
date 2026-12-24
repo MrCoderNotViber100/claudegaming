@@ -196,6 +196,20 @@ def test_a_glimpse_is_forgiven():
     assert "spotted" not in kinds(ev) and d.mind.exposure == 0.0
 
 
+def test_a_sound_makes_her_look():
+    w, d, p = canyon(), watcher(), Dummy(51.5, 30)
+    run(d, w, p, 2.0)
+    d.mind.call(51.5, 30.0)
+    near = []
+    ev = run(d, w, p, 12.0, lambda t: near.append(math.dist(d.mind.gaze, (51.5, 30.0))))
+    assert min(near) < 1.0 and "spotted" not in kinds(ev)        # under the roof
+    assert near[-1] > 5.0                                        # and on she goes
+    d, p = watcher(), Dummy(60, 30)
+    run(d, w, p, 1.0)
+    d.mind.call(60.0, 30.0)
+    assert "spotted" in kinds(run(d, w, p, 8.0))
+
+
 # ------------------------------------------------------------------- the duel
 def ring():
     """A crater with two towers in it."""

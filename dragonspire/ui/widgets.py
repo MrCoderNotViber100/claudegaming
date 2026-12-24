@@ -174,6 +174,9 @@ class Menu:
             if it.kind == "button":
                 img = f.render(it.label, True, col)
                 surf.blit(img, img.get_rect(center=r.center))
+                if it.hint and not it.enabled:               # why it cannot be chosen
+                    img = font(17).render(it.hint, True, (190, 176, 150))
+                    surf.blit(img, img.get_rect(midleft=(r.right + 14, r.centery)))
             else:
                 img = f.render(it.label, True, col)
                 surf.blit(img, img.get_rect(midleft=(r.x + 16, r.centery)))

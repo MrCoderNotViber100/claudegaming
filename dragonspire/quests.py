@@ -34,8 +34,17 @@ QUESTS = {
         2: "Return to Sister Maeve",
         3: "Completed",
     }),
+    "vengeance": dict(title="Dragon's Vengeance", final=7, stages={
+        1: "Bring six people down from the burning roofs ({saved}/6)",
+        2: "Find Pip: climb to the top of the keep",
+        3: "Hear them out, then see Captain Hilde at the north gate",
+        4: "Carry the egg up the Ashen Pass, unseen",
+        5: "Bring Cindrath to the ground: lure her into the towers",
+        6: "Cindrath cannot rise. Decide.",
+        7: "The morning after",
+    }),
 }
-QUEST_ORDER = ["main", "walls", "bell", "pages", "kite"]
+QUEST_ORDER = ["vengeance", "main", "walls", "bell", "pages", "kite"]
 
 
 def objective(state, qid: str) -> str:
@@ -43,7 +52,7 @@ def objective(state, qid: str) -> str:
     stage = state.quest_stage(qid)
     text = q["stages"].get(stage, "")
     return text.format(scales=state.count("dragon_scale"), pages=state.count("page"),
-                       towers=sum(1 for i in range(4) if state.flag(f"tower_{i}")))
+                       towers=sum(1 for i in range(4) if state.flag(f"tower_{i}")), saved=int(state.stat("saved")))
 
 
 def active_quests(state) -> list[str]:

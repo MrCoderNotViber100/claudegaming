@@ -849,6 +849,7 @@ class _Builder:
         # buttresses up the keep's donjon
         w.set_cell(57, 51, 11.0, M.STONE_BRICK, M.STONE_BRICK)
         w.set_cell(57, 50, 13.0, M.STONE_BRICK, M.STONE_BRICK)
+        w.hollow[57, 50:52] = True                           # they stand on the roof, not in the hall
         # crates behind the tavern (Pip's kite is on its roof)
         w.set_cell(80, 72, 1.1, M.CRATE, M.CRATE)
         w.set_cell(80, 71, 2.6, M.CRATE, M.CRATE)

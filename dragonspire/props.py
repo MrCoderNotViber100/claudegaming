@@ -247,6 +247,75 @@ def draw_skull(seed: int = 0) -> pygame.Surface:
     return s
 
 
+def draw_ribs() -> pygame.Surface:
+    """What is left of a very large dragon: ribs standing in a row, a spine, one wing."""
+    s = _surf(230, 120)
+    dark, mid, pale = (104, 96, 84), (170, 160, 138), (222, 214, 190)
+    for (c, o) in ((dark, 2), (mid, 0)):                                     # finger bones of the wing
+        for tip in ((8, 22), (30, 6), (58, 2)):
+            pygame.draw.lines(s, c, False, [(72 + o, 84 + o), ((72 + tip[0]) / 2 - 6 + o, 40 + tip[1] * 0.4 + o), (tip[0] + o, tip[1] + o)], 4)
+        pygame.draw.line(s, c, (72 + o, 84 + o), (92 + o, 108 + o), 6)
+    for side, colour, shift in ((0, dark, 7), (1, pale, 0)):                 # the far ribs, then the near ones
+        for i in range(8):
+            u = i / 7
+            x = 84 + i * 15 + shift
+            high = 74 * math.sin(math.pi * (0.22 + 0.62 * u))
+            lean = -9 + 20 * u
+            pts = [(x + lean * t ** 1.6 + 13 * math.sin(t * math.pi), 114 - high * t) for t in (k / 9 for k in range(10))]
+            for k in range(9):
+                pygame.draw.line(s, colour, pts[k], pts[k + 1], max(2, 6 - k // 2))
+            if side:
+                pygame.draw.line(s, mid, (pts[1][0] + 2, pts[1][1]), (pts[5][0] + 2, pts[5][1]), 1)
+    for i in range(20):                                                      # backbone and tail
+        x, y = 74 + i * 8, 112 - 3 * math.sin(i * 0.4)
+        r = 6 if i < 14 else 6 - (i - 13) * 0.7
+        pygame.draw.circle(s, dark, (int(x), int(y + 2)), int(r))
+        pygame.draw.circle(s, pale, (int(x), int(y)), max(1, int(r - 1)))
+        pygame.draw.line(s, mid, (x, y - r), (x + 2, y - r - 5), 3)
+    return s
+
+
+def draw_great_skull() -> pygame.Surface:
+    """Vyrmathax, a year later."""
+    s = _surf(132, 92)
+    dark, mid, pale = (96, 88, 76), (176, 166, 144), (226, 218, 196)
+    for o, c in ((3, dark), (0, (196, 180, 146))):                           # horns, swept back
+        pygame.draw.polygon(s, c, [(84, 32 + o), (112, 6 + o), (130, 2 + o), (104, 44 + o)])
+        pygame.draw.polygon(s, c, [(78, 26 + o), (98, 4 + o), (112, 0 + o), (92, 34 + o)])
+    pygame.draw.polygon(s, dark, [(8, 72), (52, 78), (100, 70), (104, 84), (60, 91), (14, 88)])         # jaw
+    pygame.draw.polygon(s, mid, [(10, 74), (52, 80), (98, 72), (98, 80), (58, 87), (16, 84)])
+    pygame.draw.polygon(s, mid, [(2, 60), (14, 46), (52, 32), (84, 22), (108, 34), (110, 62), (90, 74), (46, 74), (10, 70)])
+    pygame.draw.polygon(s, pale, [(4, 58), (16, 46), (52, 33), (82, 25), (100, 34), (96, 48), (56, 58), (16, 64)])
+    pygame.draw.ellipse(s, (38, 30, 26), (66, 38, 24, 17))                   # eye socket
+    pygame.draw.ellipse(s, (38, 30, 26), (15, 50, 9, 6))
+    pygame.draw.polygon(s, (54, 44, 36), [(94, 56), (104, 50), (102, 64)])
+    for i in range(9):
+        x = 14 + i * 8
+        pygame.draw.polygon(s, pale, [(x, 71), (x + 5, 72), (x + 2, 80)])
+        pygame.draw.polygon(s, mid, [(x + 3, 82), (x + 8, 82), (x + 5, 75)])
+    pygame.draw.line(s, dark, (70, 26), (76, 38), 2)                         # where the sword went in
+    pygame.draw.line(s, (40, 32, 28), (73, 24), (74, 32), 3)
+    return s
+
+
+def draw_water_butt() -> pygame.Surface:
+    """An open barrel, full to the brim."""
+    s = _surf(40, 48)
+    for x in range(4, 36):
+        t = (x - 4) / 31
+        k = 0.55 + 0.55 * math.sin(math.pi * min(1.0, t * 1.15 + 0.08))
+        pygame.draw.line(s, tuple(int(v * k) for v in (126, 88, 54)), (x, 8), (x, 46 - int(2 * (2 * t - 1) ** 2)))
+    for x in (10, 16, 22, 28):
+        pygame.draw.line(s, (78, 54, 34), (x, 10), (x, 45), 1)
+    for y in (16, 36):
+        pygame.draw.rect(s, (84, 88, 98), (3, y, 34, 4))
+        pygame.draw.line(s, (140, 146, 158), (6, y + 1), (20, y + 1), 1)
+    pygame.draw.ellipse(s, (92, 64, 40), (3, 2, 34, 13))
+    pygame.draw.ellipse(s, (58, 110, 156), (6, 4, 28, 9))
+    pygame.draw.arc(s, (190, 226, 244), (10, 5, 16, 6), 0.4, 2.6, 1)
+    return s
+
+
 def draw_dragon_egg(seed: int = 0) -> pygame.Surface:
     rng = random.Random(40 + seed)
     s = _surf(46, 60)
@@ -442,6 +511,9 @@ def build_prop_images() -> dict:
         "bones": [SpriteImage.from_surface(draw_bones(i)) for i in range(3)],
         "skull": [SpriteImage.from_surface(draw_skull())],
         "dragon_egg": [SpriteImage.from_surface(draw_dragon_egg(i)) for i in range(3)],
+        "water_butt": [SpriteImage.from_surface(draw_water_butt())],
+        "ribs": [SpriteImage.from_surface(draw_ribs())],
+        "great_skull": [SpriteImage.from_surface(draw_great_skull())],
         "charred_tree": [SpriteImage.from_surface(draw_charred_tree(i)) for i in range(3)],
     }
     return out

@@ -350,7 +350,7 @@ class Renderer:
         surf = self._surfaces(segs, eye, px, py, t)
         for strip in self.strips:
             self._shade(strip, cam, view, table, segs, surf, px, py, eye, t, decals)
-        self._draw_sprites(cam, sprites, view, scenery)
+        self._draw_sprites(cam, sprites, view, scenery, [d for d in decals if isinstance(d, Glow)])
         return self.frame
 
     def _shade(self, s: slice, cam, view, table, segs, surf, px, py, eye, t, decals) -> None:
@@ -635,7 +635,7 @@ class Renderer:
         out[j] = lit[0] | lit[1] | lit[2]
 
     # ------------------------------------------------------------- sprites
-    def _draw_sprites(self, cam: Camera, sprites, view, scenery) -> None:
+    def _draw_sprites(self, cam: Camera, sprites, view, scenery, fires=()) -> None:
         boards = []
         for s in sprites:
             if isinstance(s, ScreenSprite):
@@ -644,7 +644,7 @@ class Renderer:
                 boards.append(s)
         lists = [scenery] if scenery is not None and len(scenery.items) else []
         if boards:
-            lists.append(SpriteList(self.world, boards, self.light.tone))
+            lists.append(SpriteList(self.world, boards, self.light.tone, fires))
         draw_sprites(self.px, self.depth, cam, view, lists, self.focal(cam), self.fog, self.max_dist)
 
     # ------------------------------------------------------------- particles

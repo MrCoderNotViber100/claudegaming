@@ -4,7 +4,7 @@ import math
 import pygame
 import pytest
 
-from dragonspire import cutscenes
+from dragonspire import cutscenes, vengeance_scenes
 from dragonspire.cutscene import Cutscene
 from dragonspire.game import Game
 from dragonspire.npc_anim import ACTIONS
@@ -56,7 +56,9 @@ def _play(scene, dt=DT):
     raise AssertionError("the cutscene never ended")
 
 
-SCENES = {"opening": cutscenes.opening, "ending": cutscenes.ending}
+SCENES = {"opening": cutscenes.opening, "ending": cutscenes.ending, "one_star": vengeance_scenes.one_star,
+          "ash_and_feathers": vengeance_scenes.ash_and_feathers, "mercy": vengeance_scenes.mercy,
+          "sword_falls": vengeance_scenes.sword_falls}
 
 
 class Tick:
@@ -78,7 +80,7 @@ class Tick:
 
 @pytest.fixture(scope="module")
 def films(shared):
-    """Both cutscenes played once from beginning to end: {name: (scene, ticks, what changed in the game)}"""
+    """Every cutscene played once from beginning to end: {name: (scene, ticks, what changed in the game)}"""
     out = {}
     for name, make in SCENES.items():
         before = _snapshot(shared)
@@ -127,7 +129,10 @@ def test_actors_stand_on_open_ground(shared, films, name):
     for t in films[name][1]:
         for a in t.actors:
             assert a.action in ACTIONS
-            assert abs(w.surface_at(a.x, a.y, a.z) - a.z) < 0.75 and a.z < 2.2 + 8.0 * (a.y < 60), (t.index, a.style_key, a.x, a.y)
+            if a.held:
+                continue                                    # up in the air, in her claws
+            assert abs(w.surface_at(a.x, a.y, a.z) - a.z) < 0.75, (t.index, a.style_key, a.x, a.y)
+            assert a.z < 2.2 + 13.0 * (a.y < 60), (t.index, a.style_key, a.x, a.y)
             assert w.liquid_at(a.x, a.y) is None, (t.index, a.style_key, a.x, a.y)
 
 
@@ -160,6 +165,35 @@ def test_captions_and_every_shot_can_be_drawn(shared):
 
 
 # --------------------------------------------------------------------- opening
+@pytest.mark.parametrize("name", SCENES)
+def test_nobody_near_starts_a_shot_in_an_old_pose(shared, name):
+    """New pictures of people are painted a few per frame; a cut must not show last shot's."""
+    g = shared
+    sc = SCENES[name](g, lambda: None)
+    g.push_scene(sc)
+    g.npc_art.cache.clear()
+    g.npc_art.latest.clear()
+    index = -1
+    for _ in range(40):
+        if sc.closed:
+            break
+        if sc.index != index:
+            index = sc.index
+            cam = sc.camera()
+            seen = cam.field(9.0, g.renderer.h / g.renderer.w)
+            g.draw()
+            for a in sc.stage.actors:
+                if not a.hidden and seen(a.x, a.y):
+                    view, mirror = a.view_for(cam.x, cam.y)
+                    assert (a.style_key, view + "_m" * mirror, a.frame()) in g.npc_art.cache, (index, a.style_key, a.action)
+        sc.update(sc.shot.seconds - sc.t + 1e-3)
+    if not sc.closed:
+        sc.finish()
+    while g.scenes:
+        g.scenes[-1].close()
+        g.scenes.pop()
+
+
 def test_a_new_game_opens_with_the_attack_and_hands_over_smoothly():
     g = Game(headless=True, quality="low")
     g.boot()

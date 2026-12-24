@@ -161,3 +161,9 @@ def test_holes_are_only_ever_in_something(town):
     w = town.world
     stray = w.hollow & (w.heights <= w.ceil)
     assert [tuple(map(int, c)) for c in np.argwhere(stray)] == []
+
+
+def test_nothing_stands_in_the_great_hall_but_its_pillars(town):
+    solid = {(x, y) for x in range(55, 73) for y in range(46, 54) if not town.world.hollow[x, y]}
+    assert solid == {(59, 48), (59, 51), (68, 48), (68, 51)}
+    assert town.world.heights[57, 50] > 12                     # the steps up the donjon are still there

@@ -664,6 +664,19 @@ def _t_book(fig):
         fig.pen.line((214, 176, 90), (x + 1.4, y - 1.6), (x + 3.4, y - 1.6), 0.6)
 
 
+def _t_egg(fig):
+    """A dragon's egg between both hands."""
+    a, b = fig.sk["hand_l"], fig.sk["hand_r"]
+    x, y = fig.pt(((a[0] + b[0]) / 2 + 2.0, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2 + 5.0))
+    if fig.view == "back":
+        return
+    fig.pen.ellipse((150, 48, 36), x, y, 13.0, 17.0)
+    fig.pen.ellipse((206, 86, 54), x - 1.6, y - 2.6, 8.0, 10.0, False)
+    fig.pen.ellipse((246, 150, 96), x - 2.6, y - 4.8, 3.6, 4.2, False)
+    for i in range(5):
+        fig.pen.line((104, 30, 28), (x - 4.5 + (i % 2) * 2, y - 3 + i * 2.2), (x + 2.5 + (i % 2) * 2, y - 2 + i * 2.2), 0.5)
+
+
 def _t_mug(fig):
     x, y = fig.pt(fig.sk["hand_r"])
     fig.pen.rect((150, 110, 70), x - 1.7, y - 3.4, 3.6, 4.4)
@@ -757,7 +770,7 @@ TOOLS = {
     "hoe": _t_hoe, "scythe": _t_scythe, "rake": _t_rake, "fork": _t_fork, "broom": _t_broom, "saw": _t_saw,
     "hammer": lambda f: (_t_hammer if f.pose.lean > 0.1 and f.pose.tool != (0.3, 0.0) else _t_hanging_hammer)(f),
     "spear": lambda f: _t_pole(f, 84, "spear"), "staff": lambda f: _t_pole(f, 78, "staff"),
-    "lute": _t_lute, "book": _t_book, "mug": _t_mug, "bucket": _t_bucket, "sack": _t_sack, "seedbag": _t_seedbag,
+    "lute": _t_lute, "egg": _t_egg, "book": _t_book, "mug": _t_mug, "bucket": _t_bucket, "sack": _t_sack, "seedbag": _t_seedbag,
     "basket": lambda f: _basket(f, *f.pt(f.sk["hand_r"])), "basket_l": lambda f: _basket(f, *f.pt(f.sk["hand_l"])),
     "ladle": _t_ladle, "rod": _t_rod, "dragonbane": _t_dragonbane, "sword": _t_sword,
 }
@@ -843,10 +856,15 @@ class NpcArt:
         self.latest[key, view] = out
         return out
 
-    def billboard(self, who, cam) -> SpriteInstance:
-        """Somebody (an NPC, or an actor in a cutscene) as the camera sees them."""
+    def billboard(self, who, cam, now: bool = False) -> SpriteInstance:
+        """Somebody (an NPC, or an actor in a cutscene) as the camera sees them;
+        ``now``: never in an older pose while the right one waits to be painted."""
         view, mirror = who.view_for(cam.x, cam.y)
+        budget = self.budget
+        if now:
+            self.budget = None
         pic = self.sprite(who.style_key, who.style, view + "_m" if mirror else view, who.frame())
+        self.budget = budget
         return SpriteInstance(who.x, who.y, who.z + pic.base * who.height, pic.height * who.height, pic.image, tag=who)
 
     @staticmethod

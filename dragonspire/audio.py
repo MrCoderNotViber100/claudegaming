@@ -567,6 +567,44 @@ def _sfx_swim(rng, v):
     return _norm(_noise(rng, n, 250, 2200) * _bump(n, 1.3), 0.3)
 
 
+def _sfx_growl(rng, v):
+    n = _n(1.0)
+    t = _time(n)
+    f = (70 + 10 * v - 12 * t) * (1 + 0.06 * _band(rng.uniform(-1, 1, n), 0, 30))
+    voice = sum(np.sin(k * _phase(f)) / k for k in range(1, 18)) * (0.6 + 0.4 * np.sin(TAU * 27 * t))
+    return _norm((_band(voice, 90, 900, 1) + _noise(rng, n, 150, 1200) * 0.3) * _bump(n, 0.8), 0.6)
+
+
+def _sfx_crumble(rng, v):
+    """A tower comes down: one blow, then stone after stone."""
+    n = _n(2.4)
+    t = _time(n)
+    out = _noise(rng, n, 25, 700) * _decay(t, 2.4, 0.01) + np.sin(_phase(34 + 46 * np.exp(-t * 8))) * _decay(t, 3.0, 0.002)
+    for _ in range(26):
+        i = int(n * rng.uniform(0.02, 0.8) ** 1.3)
+        m = min(n - i, _n(rng.uniform(0.05, 0.16)))
+        out[i:i + m] += _noise(rng, m, 120, rng.uniform(700, 2600)) * _decay(_time(m), 30.0, 0.001) * rng.uniform(0.4, 1.3)
+    return _norm(out, 0.95)
+
+
+def _sfx_egg_knock(rng, v):
+    """Something small knocks on the inside of something hard."""
+    n = _n(0.9)
+
+    def tap(f):
+        m = _n(0.14)
+        t = _time(m)
+        return (np.sin(TAU * f * t) + 0.5 * np.sin(TAU * f * 2.76 * t)) * _decay(t, 38.0, 0.001) + _noise(rng, m, 900, 4000) * _decay(t, 90.0, 0.0005) * 0.3
+    return _norm(_place(n, (0.0, tap(430), 0.8), (0.19, tap(460), 1.0), (0.52, tap(410), 0.7)), 0.7)
+
+
+def _sfx_egg_stir(rng, v):
+    n = _n(0.9)
+    t = _time(n)
+    hum = np.sin(TAU * 98 * t + 2.0 * np.sin(TAU * 7 * t)) * _bump(n, 1.4)
+    return _norm(hum + _noise(rng, n, 300, 1600) * _bump(n, 2.0) * 0.3, 0.5)
+
+
 SFX = {
     "step": _sfx_step, "jump": _sfx_jump, "land": _sfx_land, "land_hard": _sfx_land_hard, "roll": _sfx_roll,
     "slide": _sfx_slide, "wallrun": _sfx_wallrun, "vault": _sfx_vault, "splash": _sfx_splash, "coin": _sfx_coin,
@@ -577,6 +615,7 @@ SFX = {
     "ballista": _sfx_ballista, "wing": _sfx_wing, "checkpoint": _sfx_checkpoint, "beep": _sfx_beep,
     "go": _sfx_go, "bird": _sfx_bird, "heal": _sfx_heal, "shop": _sfx_shop, "breath": _sfx_breath,
     "stomp": _sfx_stomp, "swim": _sfx_swim, "blip": _sfx_blip,
+    "growl": _sfx_growl, "crumble": _sfx_crumble, "egg_knock": _sfx_egg_knock, "egg_stir": _sfx_egg_stir,
     "cheer": _sfx_cheer, "scream": _sfx_scream, "strain": _sfx_strain, "unsheathe": _sfx_unsheathe,
 }
 SOUND_NAMES = tuple(SFX)
@@ -721,6 +760,55 @@ def _music_victory() -> np.ndarray:
     return _norm(out, 0.72)
 
 
+EMBER_RIFF = [("D3", .5), ("D3", .5), ("A3", .5), ("D3", .5), ("Bb3", .5), ("A3", .5), ("F3", .5), ("E3", .5)]
+EMBER_CRY = [("A4", 3), ("Bb4", 1), ("A4", 2), ("F4", 2), ("G4", 3), ("A4", 1), ("E4", 4),
+             ("D5", 3), ("C5", 1), ("Bb4", 2), ("G4", 2), ("A4", 3), ("C#4", 1), ("D4", 4)]
+
+
+def _music_ember() -> np.ndarray:
+    """A town on fire: running strings, a bell that will not stop, one long cry above it."""
+    beat = 60.0 / 146.0
+    bar = 4 * beat
+    length = 16 * bar
+    rng = _rng("ember", 0)
+    ev: list = []
+    low, drum = kick(), tom(rng, 84)
+    bell = _norm(synth("bell") * 1.0)
+    for b in range(16):
+        t0 = b * bar
+        shift = (1.0, 1.0, 2 ** (-2 / 12), 2 ** (-2 / 12), 2 ** (-4 / 12), 2 ** (-4 / 12), 2 ** (-5 / 12), 1.0)[(b // 2) % 8]
+        for i, (nm, beats) in enumerate(EMBER_RIFF):
+            ev.append((t0 + i * beat * beats, pluck(note(nm) * shift, 0.5, bright=0.85, decay=3.5), 0.42 if i % 4 else 0.55))
+        for s, g in ((0, 0.9), (1.5, 0.5), (2, 0.8), (3.5, 0.4)):
+            ev.append((t0 + s * beat, low if s in (0, 2) else drum, g * 0.75))
+        if b % 4 == 0:
+            ev.append((t0, bell, 0.34))
+    _melody(ev, EMBER_CRY, beat * 2, 0.0, 0.32, inst=brass)
+    out = _loop(length, ev) + _drone(length, (note("D2"), note("A2")), 0.08, swell=8)
+    return _norm(out, 0.78)
+
+
+LAMENT_AIR = [("A4", 3), ("G4", 1), ("F4", 2), ("D4", 2), ("Bb4", 3), ("A4", 1), ("F4", 4), ("G4", 3), ("F4", 1), ("E4", 2),
+              ("C4", 2), ("D4", 6), ("-", 2), ("D5", 3), ("C5", 1), ("A4", 2), ("F4", 2), ("G4", 3), ("A4", 1), ("Bb4", 4),
+              ("A4", 2), ("G4", 2), ("F4", 2), ("E4", 2), ("D4", 6), ("-", 2)]
+LAMENT_BASS = ["D3", "Bb2", "G2", "F2", "C3", "A2", "D3", "D3", "D3", "F2", "G2", "G2", "A2", "A2", "D3", "D3"]
+
+
+def _music_lament() -> np.ndarray:
+    """After a fire: one lute, slowly."""
+    beat = 0.7
+    bar = 4 * beat
+    length = 16 * bar
+    ev: list = []
+    _melody(ev, LAMENT_AIR, beat, 0.0, 0.5, inst=lambda f, d: pluck(f, d, bright=0.45, decay=1.1), ring=1.6)
+    for i, nm in enumerate(LAMENT_BASS):
+        f = note(nm)
+        for s, k, g in ((0, 1.0, 0.34), (1, 1.5, 0.12), (2, 2.0, 0.14), (3, 1.5, 0.10)):
+            ev.append((i * bar + s * beat, pluck(f * k, 2.6, bright=0.3, decay=1.1), g))
+    out = _loop(length, ev) + _drone(length, (note("D2"), note("A2")), 0.05, swell=4)
+    return _norm(out, 0.66)
+
+
 def _music_wind() -> np.ndarray:
     length = 12.0
     L = _n(length)
@@ -735,7 +823,7 @@ def _music_wind() -> np.ndarray:
     return _norm(base * gust, 0.6)
 
 
-MUSIC = {"town": _music_town, "boss": _music_boss, "victory": _music_victory}
+MUSIC = {"town": _music_town, "boss": _music_boss, "victory": _music_victory, "ember": _music_ember, "lament": _music_lament}
 AMBIENCE = {"wind": _music_wind}
 MUSIC_NAMES = tuple(MUSIC)
 

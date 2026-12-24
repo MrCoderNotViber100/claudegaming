@@ -35,6 +35,9 @@ class Hide:
 
     def __init__(self, body, light, belly, jaw, spike, membrane, bone, horn=(226, 206, 168), eye=(255, 214, 70),
                  glow=(255, 120, 30), mouth=(255, 150, 40), fire=((255, 210, 120), (255, 245, 190))):
+        self.skin = dict(body=body, light=light, belly=belly, jaw=jaw, spike=spike, membrane=membrane, bone=bone, horn=horn)
+        self.fires = dict(eye=eye, glow=glow, mouth=mouth, fire=fire)
+        self.under: dict = {}               # tone of the light -> this hide in that light
         self.spike, self.membrane, self.bone, self.horn = spike, membrane, bone, horn
         self.eye, self.glow, self.mouth, self.fire = eye, glow, mouth, fire
         self.bone_light = _mix(bone, light, 0.45)
@@ -42,9 +45,23 @@ class Hide:
         self.ball = {kind: (_shade(c, 0.76), c, _mix(c, light, 0.75), _mix(belly, c, 0.35))
                      for kind, c in (("body", body), ("leg", _mix(body, spike, 0.25)), ("jaw", jaw))}
 
+    def toned(self, tone) -> "Hide":
+        """The same hide by night, say: the skin is darker, the eyes and the fire are not."""
+        if tuple(tone) == (1.0, 1.0, 1.0):
+            return self
+        if tone not in self.under:
+            skin = {k: tuple(min(255, int(v * t)) for v, t in zip(c, tone)) for k, c in self.skin.items()}
+            self.under[tone] = Hide(**skin, **self.fires)
+        return self.under[tone]
+
 
 VYRMATHAX = Hide(body=(124, 30, 24), light=(190, 66, 42), belly=(214, 138, 70), jaw=(88, 22, 18), spike=(70, 16, 14),
                  membrane=(150, 44, 34), bone=(72, 18, 15))
+CINDRATH = Hide(body=(120, 118, 132), light=(214, 210, 220), belly=(232, 170, 130), jaw=(84, 80, 96), spike=(58, 54, 70),
+                membrane=(206, 92, 62), bone=(76, 72, 88), horn=(240, 232, 220), eye=(120, 236, 255), glow=(70, 170, 220),
+                mouth=(255, 170, 70))
+HATCHLING = Hide(body=(196, 84, 54), light=(255, 176, 120), belly=(255, 214, 150), jaw=(150, 54, 40), spike=(120, 44, 40),
+                 membrane=(240, 140, 90), bone=(130, 52, 40), eye=(255, 236, 120))
 
 
 def _spline(points: np.ndarray, per: int) -> np.ndarray:
@@ -155,7 +172,7 @@ def build_model(pose: dict, hide: Hide = VYRMATHAX) -> tuple:
 
 def paint_dragon(anim, d, renderer, cam):
     """The dragon as the camera sees it: a :class:`ScreenSprite`, or None when out of view."""
-    hide, size = d.hide or VYRMATHAX, d.size
+    hide, size = (d.hide or VYRMATHAX).toned(renderer.light.tone), d.size
     balls, polys, bones = build_model(anim.pose, hide)
     W, H = renderer.w, renderer.h
     f = renderer.focal(cam)
@@ -303,3 +320,45 @@ def paint_dragon(anim, d, renderer, cam):
         px[edge] = pack(np.minimum(255, rgb).astype(np.uint8))
     return ScreenSprite(d.x, d.y, d.z + 2.0, x0, y0, np.where(on, px | OPAQUE, 0).astype(np.uint32), dep,
                         flash=d.hit_flash * 0.55, tag=d)
+
+
+def build_dragon_portrait(hide: Hide, size: int) -> pygame.Surface:
+    """The head of a dragon in profile, for the conversation window."""
+    k = 3                                                # drawn large, for smooth edges
+    s = pygame.Surface((150 * k, 150 * k))
+    skin = hide.skin
+    for y in range(150 * k):
+        pygame.draw.line(s, _mix((70, 60, 84), (214, 150, 118), y / (150 * k)), (0, y), (150 * k, y))
+
+    def P(*pts):
+        return [(x * k, y * k) for x, y in pts]
+
+    def poly(colour, *pts):
+        pygame.draw.polygon(s, colour, P(*pts))
+    dark = _shade(skin["body"], 0.62)
+    poly(dark, (150, 62), (112, 46), (96, 74), (104, 112), (128, 150), (150, 150))                    # neck
+    poly(skin["body"], (150, 74), (116, 56), (104, 80), (114, 112), (138, 150), (150, 150))
+    poly(skin["belly"], (104, 104), (112, 104), (142, 150), (122, 150))
+    for i in range(4):                                                                               # spikes
+        x, y = 116 + 10 * i, 46 + 7 * i
+        poly(skin["spike"], (x - 5, y + 5), (x + 7, y - 13), (x + 9, y + 9))
+    poly(_shade(skin["horn"], 0.72), (92, 50), (128, 14), (138, 12), (108, 58))                       # horns
+    poly(skin["horn"], (92, 48), (124, 18), (136, 12), (102, 54))
+    poly(dark, (18, 84), (30, 66), (62, 48), (92, 42), (112, 54), (114, 86), (96, 106), (64, 104), (28, 98))
+    poly(skin["body"], (18, 82), (32, 66), (62, 50), (90, 45), (108, 56), (108, 80), (84, 88), (40, 90))
+    poly(skin["light"], (34, 68), (62, 52), (88, 48), (96, 54), (66, 60), (40, 74))
+    poly(skin["jaw"], (30, 98), (66, 102), (96, 100), (90, 112), (60, 112), (36, 106))                # the jaw
+    pygame.draw.lines(s, _shade(skin["body"], 0.35), False, P((20, 88), (42, 94), (70, 92), (94, 96)), 2 * k)
+    for x, y in ((28, 90), (38, 92), (48, 93), (58, 92), (68, 91), (78, 92)):
+        poly((244, 238, 222), (x, y), (x + 5, y), (x + 2, y + 6))
+    pygame.draw.circle(s, _shade(skin["body"], 0.3), (27 * k, 78 * k), 3 * k)                         # nostril
+    poly(_shade(skin["body"], 0.4), (66, 66), (76, 57), (92, 60), (86, 72), (72, 73))                 # eye
+    pygame.draw.circle(s, hide.fires["glow"], (79 * k, 66 * k), 6 * k)
+    pygame.draw.circle(s, hide.fires["eye"], (79 * k, 66 * k), int(4.6 * k))
+    poly((12, 12, 18), (79, 61), (81, 66), (79, 71), (77, 66))
+    rng = np.random.default_rng(4)                                                                   # scales
+    for x, y in rng.uniform((40, 52), (142, 140), (260, 2)):
+        c = s.get_at((int(x * k), int(y * k)))[:3]
+        if c in (skin["body"], dark):
+            pygame.draw.arc(s, _shade(c, 0.8), (int((x - 3) * k), int((y - 3) * k), 6 * k, 5 * k), math.pi, 2 * math.pi, k)
+    return pygame.transform.smoothscale(s, (size, size))

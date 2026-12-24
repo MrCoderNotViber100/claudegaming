@@ -17,6 +17,7 @@ SIZE = 0.72
 MAX_HP = 600.0
 RUN_DAMAGE = 26.0
 CHARGE_DAMAGE = 30.0
+REFUGE = 1.9                      # who stands higher than this above the crater floor is breathed at, not charged
 
 
 def hermite(p0, v0, p1, v1, seconds: float, t: float) -> tuple:
@@ -259,9 +260,15 @@ class Watch:
         self.gaze = self.at(self.g)
         self.exposure = 0.0               # 0..1: how sure she is
         self.volley, self.cooldown, self.timer = 0, 0.0, 0.0
+        self.at_sound = self.gaze
 
     def begin(self, d) -> None:
         pass
+
+    def call(self, x: float, y: float) -> None:
+        """Something is heard at (x, y): she hurries to look there."""
+        if self.plan == "sweep":
+            self.plan, self.timer, self.at_sound = "listen", 0.0, (x, y)
 
     def at(self, s: float) -> tuple:
         """The point ``s`` metres along the road."""
@@ -299,12 +306,21 @@ class Watch:
                     self.g = min(max(self.g, 0.0), self.length)
                     self.dir, self.pause = -self.dir, 1.0
             self._look(self.at(self.g), dt)
-            self.exposure = min(1.0, self.exposure + dt / self.PATIENCE) if seen else max(0.0, self.exposure - dt / 1.2)
-            if self.exposure >= 1.0:
-                self.plan, self.timer, self.volley, self.cooldown = "strike", 0.0, 3, 0.45
-                ev.append(("spotted",))
+        elif self.plan == "listen":
+            self._look(self.at_sound, dt)
+            if math.dist(self.gaze, self.at_sound) < 0.5:
+                self.timer += dt
+                if self.timer > 1.6:                             # nothing here
+                    self.plan, self.g = "sweep", self.along(*self.gaze)
+                    self.dir = self.rng.choice((-1.0, 1.0))
         else:
             self._strike(d, dt, seen, player, ev)
+            self._fly(d, dt, world)
+            return
+        self.exposure = min(1.0, self.exposure + dt / self.PATIENCE) if seen else max(0.0, self.exposure - dt / 1.2)
+        if self.exposure >= 1.0:
+            self.plan, self.timer, self.volley, self.cooldown = "strike", 0.0, 3, 0.45
+            ev.append(("spotted",))
         self._fly(d, dt, world)
 
     def _strike(self, d, dt: float, seen: bool, player, ev: list) -> None:
@@ -414,7 +430,7 @@ class Duel:
             self.shot_in = 0.4
         if self.t < self.seconds or not alive:
             return
-        if player.z > d.floor + 3.4:
+        if player.z > d.floor + REFUGE:
             d._start_dive(player)                                # nobody hides on a tower
             self._set("dive")
             ev.append(("dive",))
@@ -472,7 +488,7 @@ class Duel:
         d.yaw += max(-turn, min(turn, _angle_diff(want, d.yaw)))
         d.action = ("charge", max(0.05, self.seconds - self.t))
         self._line(d, world)
-        if player.z > d.floor + 3.4 or not world.line_of_sight(d.x, d.y, d.floor + 1.5, player.x, player.y, player.z + 1.0):
+        if player.z > d.floor + REFUGE or not world.line_of_sight(d.x, d.y, d.floor + 1.5, player.x, player.y, player.z + 1.0):
             self._up(d, ev)                                      # she does not charge at what she cannot see
         elif self.t >= self.seconds:
             self._set("lock")
@@ -531,7 +547,7 @@ class Duel:
         d.yaw = math.atan2(uy, ux)
         px, py = player.x - d.x, player.y - d.y
         along, side = px * ux + py * uy, py * ux - px * uy
-        if (not self.rammed and -1.0 < along < nose + 0.8 and abs(side) < self.HALF - 0.1 and player.z < d.floor + 2.4
+        if (not self.rammed and -1.0 < along < nose + 0.8 and abs(side) < self.HALF - 0.1 and player.z <= d.floor + REFUGE
                 and getattr(player, "alive", True)):
             self.rammed = True
             ev.append(("rammed", CHARGE_DAMAGE, player.damage(CHARGE_DAMAGE)))

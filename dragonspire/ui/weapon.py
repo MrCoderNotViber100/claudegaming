@@ -1,4 +1,4 @@
-"""First-person overlays: the sword in your hand and the ballista you are manning."""
+"""First-person overlays: the sword in your hand, the ballista you are manning, what you carry."""
 
 from __future__ import annotations
 
@@ -99,3 +99,94 @@ def draw_ballista_view(game, ballista, surf) -> None:
         pygame.draw.rect(surf, (20, 14, 10), (cx - bw // 2, int(H * 0.60), bw, 12), border_radius=5)
         pygame.draw.rect(surf, (214, 168, 60), (cx - bw // 2 + 2, int(H * 0.60) + 2, int((bw - 4) * frac), 8),
                          border_radius=4)
+
+
+def _hand(s, x: int, y: int, side: int) -> None:
+    """A gloved hand under something, thumb up; ``side`` -1 is the left one."""
+    pygame.draw.polygon(s, (72, 52, 40), [(x + side * 150, y + 130), (x + side * 80, y + 130), (x + side * 26, y + 40), (x + side * 66, y + 8)])
+    pygame.draw.polygon(s, (96, 70, 52), [(x + side * 150, y + 118), (x + side * 104, y + 130), (x + side * 42, y + 42), (x + side * 64, y + 16)])
+    for k in range(4):
+        pygame.draw.circle(s, (92, 62, 42), (x - side * (4 + k * 3) + side * 22, y + 4 + k * 17), 13)
+        pygame.draw.circle(s, (120, 84, 58), (x - side * (4 + k * 3) + side * 20, y + 1 + k * 17), 9)
+
+
+def _egg_image() -> pygame.Surface:
+    if "egg" in _CACHE:
+        return _CACHE["egg"]
+    s = pygame.Surface((420, 380), pygame.SRCALPHA)
+    cx, cy, w, h = 210, 200, 250, 330
+    for k in range(40):                                     # rounded by light from above
+        t = k / 39
+        c = tuple(int(a + (b - a) * t ** 0.8) for a, b in zip((58, 16, 20), (206, 82, 52)))
+        ew, eh = w * (1 - 0.86 * t), h * (1 - 0.86 * t)
+        pygame.draw.ellipse(s, c, (cx - ew / 2 - 30 * t, cy - eh / 2 - 58 * t, ew, eh))
+    mask = pygame.mask.from_surface(s)
+    for row in range(17):                                   # scales
+        for col in range(15):
+            x, y = cx - 140 + col * 20 + (row % 2) * 10, cy - 158 + row * 20
+            if 0 < x < 420 and 0 < y < 380 and mask.get_at((x, y)):
+                base = s.get_at((x, y))
+                pygame.draw.arc(s, tuple(int(v * 0.55) for v in base[:3]), (x - 11, y - 9, 22, 20), math.pi, 2 * math.pi, 2)
+                pygame.draw.arc(s, tuple(min(255, int(v * 1.25)) for v in base[:3]), (x - 11, y - 11, 22, 20), math.pi * 1.15, 1.85 * math.pi, 1)
+    _hand(s, cx - 92, 226, -1)
+    _hand(s, cx + 92, 226, 1)
+    _CACHE["egg"] = s
+    return s
+
+
+def _bucket_image(full: bool) -> pygame.Surface:
+    key = ("bucket", full)
+    if key in _CACHE:
+        return _CACHE[key]
+    s = pygame.Surface((240, 300), pygame.SRCALPHA)
+    pygame.draw.arc(s, (70, 72, 80), (32, 10, 176, 220), 0.15, math.pi - 0.15, 7)
+    pygame.draw.arc(s, (130, 134, 144), (34, 12, 172, 216), 0.6, 1.6, 3)
+    for x in range(30, 210):
+        t = (x - 30) / 179
+        k = 0.45 + 0.6 * math.sin(math.pi * min(1.0, t * 1.1 + 0.06))
+        inset = 22 * (1 - t * 2)
+        pygame.draw.line(s, tuple(int(v * k) for v in (138, 98, 60)), (x, 122), (x + inset, 282 - 8 * (2 * t - 1) ** 2), 2)
+    for x in (52, 80, 108, 136, 164, 190):
+        t = (x - 30) / 179
+        pygame.draw.line(s, (76, 52, 32), (x, 126), (x + 22 * (1 - t * 2), 280), 2)
+    for y, r in ((150, 90), (232, 78)):
+        pygame.draw.arc(s, (74, 78, 88), (120 - r, y - 14, 2 * r, 34), math.pi, 2 * math.pi, 9)
+        pygame.draw.arc(s, (142, 148, 160), (120 - r, y - 16, 2 * r, 34), math.pi * 1.1, 1.6 * math.pi, 2)
+    pygame.draw.ellipse(s, (104, 74, 46), (28, 100, 184, 44))
+    pygame.draw.ellipse(s, (44, 88, 132) if full else (42, 28, 20), (38, 106, 164, 33))
+    if full:
+        pygame.draw.arc(s, (190, 226, 246), (56, 110, 90, 20), 0.5, 2.7, 3)
+        pygame.draw.arc(s, (150, 200, 230), (110, 118, 74, 16), 3.4, 5.6, 2)
+    else:
+        pygame.draw.arc(s, (120, 86, 54), (40, 108, 160, 34), math.pi, 2 * math.pi, 3)
+    pygame.draw.circle(s, (92, 62, 42), (120, 14), 20)
+    for k in range(4):
+        pygame.draw.circle(s, (120, 84, 58), (99 + k * 14, 17), 9)
+    _CACHE[key] = s
+    return s
+
+
+def draw_held(game, what: str, amount: float, surf) -> None:
+    """Both hands round an egg, or a bucket at one's side.  ``amount``: how far it stirs, or how full it is."""
+    W, H = surf.get_size()
+    p = game.player
+    sway = math.sin(p.bob_phase) * p.bob_amount
+    k = H / 720.0
+    if what == "egg":
+        img = _egg_image()
+        t = game.time
+        shake = amount * 7.0 * math.sin(t * 46.0)
+        beat = 0.5 + 0.5 * math.sin(t * (2.2 + 9.0 * amount))
+        x, y = W / 2 + sway * 12 + shake, H * 0.98 + abs(sway) * 10
+        glow = pygame.Surface(img.get_size(), pygame.SRCALPHA)
+        for r in range(6):                                  # warm from inside
+            pygame.draw.ellipse(glow, (255, 150, 60, int((6 + 16 * amount) * (0.4 + 0.6 * beat))),
+                                (110 + 14 * r, 60 + 20 * r, 170 - 28 * r, 230 - 40 * r))
+        img = img.copy()
+        img.blit(glow, (0, 0))
+    else:
+        img = _bucket_image(amount > 0.5)
+        x, y = W * 0.855 + sway * 9, H * 0.90 + abs(math.sin(p.bob_phase * 0.5)) * p.bob_amount * 12
+    if k != 1.0:
+        img = pygame.transform.rotozoom(img, 0.0, k)
+    surf.blit(img, img.get_rect(center=(int(x), int(y))))
