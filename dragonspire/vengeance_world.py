@@ -40,7 +40,9 @@ WELL = (64.0, 71.0)
 FOUNTAIN = (114.5, 72.5)
 PIP = (64.0, 49.0)                                     # the top of the keep
 SHELTERS = (97, 110, 123, 136, 147)                    # west edge of each, three metres deep
-ROCKFALLS = ((104, 1.4), (117, 2.0), (130, 1.7), (142, 2.0))      # (x, height) of rock across the road
+HALF, CRACKED = 1, 3                                    # one has lost half its roof; one will not hold for long
+ROCKFALLS = ((104, 1.4), (117, 2.0), (142, 2.0))       # (x, height) of rock across the road
+GAP = 130                                              # here the road has fallen away, two metres of it
 ROAD_START, ROAD_END = (93.5, 30.5), (152.5, 31.5)
 BONES = (("ribs", 185.9, 31.2, 4.4), ("great_skull", 184.4, 32.9, 2.6))
 
@@ -53,6 +55,10 @@ class Shelter:
     z: float
     x0: int
     x1: int
+    cells: tuple = ()
+    bare: frozenset = frozenset()                      # those of them that have lost their roof
+    mark: tuple = ()                                   # where the wardens scratched something
+    gone: bool = False
 
 
 @dataclass
@@ -67,7 +73,8 @@ class Grounds:
 
     def shelter_at(self, x: float, y: float, z: float):
         """The shelter somebody at (x, y, z) stands in, or None."""
-        return next((s for s in self.shelters if s.x0 <= x < s.x1 and abs(y - s.y) < 6.0 and s.z - 1.0 < z < s.z + 2.5), None)
+        cell = int(x), int(y)
+        return next((s for s in self.shelters if cell in s.cells and cell not in s.bare and not s.gone and s.z - 1.0 < z < s.z + 2.5), None)
 
 
 def prepare(town) -> Grounds:
@@ -116,16 +123,21 @@ def _roof_the_pass(town, g: Grounds) -> None:
 
     def across(x0: int, x1: int) -> list:
         return [(x, int(y)) for x in range(x0, x1) for y in np.flatnonzero(road[x])]
-    for x0 in SHELTERS:
+    for i, x0 in enumerate(SHELTERS):
         cells = across(x0, x0 + 3)
         z = round(float(np.mean([level[c] for c in cells])), 1)
-        for x, y in cells:
-            w.set_cell(x, y, z + 3.4 + (0.35 if (x + y) % 2 else 0.0), M.MOSSY_STONE, M.STONE_BRICK)
-            w.carve(x, y, x + 1, y + 1, z, z + 2.6, M.DARK_STONE, M.PLANKS)
-            w.inner[x, y] = w.shut[x, y] = int(M.MOSSY_STONE)
         ys = [y for _, y in cells]
-        g.shelters.append(Shelter(x0 + 1.5, (min(ys) + max(ys) + 1) / 2, z, x0, x0 + 3))
+        middle = (min(ys) + max(ys) + 1) / 2
+        bare = frozenset(c for c in cells if i == HALF and c[1] + 0.5 > middle)
+        under = [y for c, y in zip(cells, ys) if c not in bare]
+        north = min(y for x, y in cells if x == x0 + 1)
+        s = Shelter(x0 + 1.5, (min(under) + max(under) + 1) / 2, z, x0, x0 + 3, tuple(cells), bare, (x0 + 1.5, north + 0.4))
+        put_up(w, s)
+        g.shelters.append(s)
         taken |= set(cells)
+    for x, y in across(GAP, GAP + 2):
+        w.set_cell(x, y, round(float(level[x, y]), 1) - 2.0 + 0.2 * ((x + y) % 2), M.ROCK, M.ROCK)
+        taken.add((x, y))
     for x0, height in ROCKFALLS:
         cells = across(x0, x0 + 2)
         for x, y in cells:
@@ -133,6 +145,30 @@ def _roof_the_pass(town, g: Grounds) -> None:
             w.set_cell(x, y, round(float(level[x, y]), 1) + height + rough, M.ROCK, M.ROCK)
         taken |= set(cells)
     _clear(town, taken)
+
+
+def put_up(world, s: Shelter) -> None:
+    """The stone roof of a shelter, as it stood when the tale began."""
+    for x, y in s.cells:
+        if (x, y) in s.bare:
+            _rubble(world, s, x, y)
+            continue
+        world.set_cell(x, y, s.z + 3.4 + (0.35 if (x + y) % 2 else 0.0), M.MOSSY_STONE, M.STONE_BRICK)
+        world.carve(x, y, x + 1, y + 1, s.z, s.z + 2.6, M.DARK_STONE, M.PLANKS)
+        world.shut[x, y] = int(M.MOSSY_STONE)
+        world.inner[x - 1:x + 2, y - 1:y + 2] = M.STONE_BRICK          # what one sees from under the roof
+    s.gone = False
+
+
+def bring_down(world, s: Shelter) -> None:
+    """... and what is left of it."""
+    for x, y in s.cells:
+        _rubble(world, s, x, y)
+    s.gone = True
+
+
+def _rubble(world, s: Shelter, x: int, y: int) -> None:
+    world.set_cell(x, y, round(s.z + 0.12 * ((x * 5 + y * 3) % 5), 2), M.MOSSY_STONE, M.STONE_BRICK)
 
 
 def _lay_out_the_crater(town, g: Grounds) -> None:

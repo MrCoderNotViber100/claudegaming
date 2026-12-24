@@ -373,6 +373,18 @@ def _sfx_lute(rng, v):
     return _norm(_place(n, *parts), 0.6)
 
 
+def _sfx_hum(rng, v):
+    """Four notes of a lullaby, with the mouth shut."""
+    tune = (("A3", 0.0, 0.5), ("C4", 0.45, 0.5), ("B3", 0.9, 0.45), ("G3", 1.3, 0.9))
+    parts = []
+    for name, at, long in tune:
+        t = _time(_n(long + 0.2))
+        f = note(name) * (1.0 + 0.006 * np.sin(2 * math.pi * 5.2 * t))
+        tone = np.sin(_phase(f)) + 0.42 * np.sin(2 * _phase(f)) + 0.10 * np.sin(3 * _phase(f))
+        parts.append((at, tone * np.clip(t / 0.09, 0, 1) * np.clip((long + 0.2 - t) / 0.2, 0, 1), 1.0))
+    return _norm(_place(_n(2.5), *parts), 0.5)
+
+
 def _sfx_swing(rng, v):
     n = _n(0.3)
     low = _noise(rng, n, 400, 1400)
@@ -618,7 +630,7 @@ SFX = {
     "slide": _sfx_slide, "wallrun": _sfx_wallrun, "vault": _sfx_vault, "splash": _sfx_splash, "coin": _sfx_coin,
     "pickup": _sfx_pickup, "quest": _sfx_quest, "fanfare": _sfx_fanfare, "click": _sfx_click, "tick": _sfx_tick,
     "deny": _sfx_deny, "page": _sfx_page, "type": _sfx_type, "bell": _sfx_bell, "gate": _sfx_gate,
-    "hurt": _sfx_hurt, "death": _sfx_death, "drink": _sfx_drink, "lute": _sfx_lute, "swing": _sfx_swing,
+    "hurt": _sfx_hurt, "death": _sfx_death, "drink": _sfx_drink, "lute": _sfx_lute, "hum": _sfx_hum, "swing": _sfx_swing,
     "hit": _sfx_hit, "roar": _sfx_roar, "fireball": _sfx_fireball, "explosion": _sfx_explosion,
     "ballista": _sfx_ballista, "wing": _sfx_wing, "checkpoint": _sfx_checkpoint, "beep": _sfx_beep,
     "go": _sfx_go, "bird": _sfx_bird, "heal": _sfx_heal, "shop": _sfx_shop, "breath": _sfx_breath,

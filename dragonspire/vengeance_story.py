@@ -103,6 +103,15 @@ FOLK_AFTER = {
     "carp1": dict(at=(53.8, 71.6), job="hammer", face=WEST), "carp2": dict(at=(63.0, 60.0), job="saw", face=NORTH),
     "washer": dict(at=(69.5, 57.5), gait="fetch", path=[(69.5, 57.5), (80.0, 57.5), (69.5, 57.5), (58.0, 57.5)]),
 }
+# What the wardens scratched under their roofs, coming down with the egg: whoever goes up reads it backwards.
+MARKS = (
+    "\"The last roof. We have agreed what we saw up there. We saw nothing.\"",
+    "\"Hob hums to it, under the roofs, and it keeps still for him. He has a boy at home.\"",
+    "\"It knocks. Nobody had told us that it would knock.\"",
+    "\"He will not be back for days, my lord said. Why are we running, then?\"",
+    "\"It is warm. A small grey one sat in the rocks the whole time. She thinks we will put it back.\"",
+)
+
 # ... and where one ending finds them and the other does not
 FOLK_AFTER_BY = {
     "mercy": {

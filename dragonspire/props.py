@@ -269,6 +269,31 @@ def draw_covered_basket() -> pygame.Surface:
     return s
 
 
+def draw_waystone() -> pygame.Surface:
+    """A slab leaning at the wall, with rows of something scratched into it."""
+    rng = random.Random(9)
+    s = _surf(88, 112)
+    edge, face, light = (58, 60, 64), (108, 110, 112), (146, 148, 146)
+    shape = [(12, 110), (8, 34), (18, 12), (46, 4), (72, 12), (80, 36), (78, 110)]
+    pygame.draw.polygon(s, edge, shape)
+    pygame.draw.polygon(s, face, [(16, 108), (13, 36), (22, 16), (46, 9), (68, 16), (74, 38), (73, 108)])
+    pygame.draw.lines(s, light, False, [(14, 60), (14, 36), (23, 17), (46, 10), (66, 16)], 3)
+    for _ in range(26):
+        x, y = rng.randint(18, 68), rng.randint(16, 104)
+        s.set_at((x, y), edge)
+    for row in range(6):                                         # not to be read from afar
+        x, y = 22, 30 + row * 12
+        while x < 62:
+            n = rng.randint(3, 8)
+            pygame.draw.line(s, (214, 208, 190), (x, y + rng.randint(-1, 1)), (x + n, y + rng.randint(-1, 1)), 2)
+            if rng.random() < 0.5:
+                pygame.draw.line(s, (214, 208, 190), (x + n // 2, y - 3), (x + n // 2, y + 3), 1)
+            x += n + rng.randint(3, 6)
+    pygame.draw.ellipse(s, (66, 92, 52), (10, 98, 34, 14))
+    pygame.draw.ellipse(s, (84, 112, 62), (54, 102, 26, 10))
+    return s
+
+
 def draw_lute() -> pygame.Surface:
     """Finn's lute, leaning on nothing much."""
     s = _surf(64, 96)
@@ -725,6 +750,7 @@ def build_prop_images() -> dict:
         "sign": [SpriteImage.from_surface(draw_sign())],
         "cart": [SpriteImage.from_surface(draw_cart())],
         "hay_cart": [SpriteImage.from_surface(draw_hay_cart())],
+        "waystone": [SpriteImage.from_surface(draw_waystone())],
         "covered_basket": [SpriteImage.from_surface(draw_covered_basket())],
         "lute": [SpriteImage.from_surface(draw_lute())],
         "maypole": [SpriteImage.from_surface(draw_maypole())],

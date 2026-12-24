@@ -32,7 +32,6 @@ F4, I4, U4 = np.float32, np.int32, np.uint32
 STRIP = 22_500                   # pixels shaded at a time: few enough to stay in the processor's cache
 CELL_W, CELL_H = 0.9, 0.75        # size of a cell of the visibility table, in pixels at the centre of the screen
 SHIFT = 16384                    # keeps texture coordinates positive; a multiple of every texture size
-FLAT = 0.35                      # a decal lies on what is no further than this above or below it
 GLOW = 1.4                       # lava and embers outshine the sun: their textures are stored brighter
 AO_FOOT, AO_RISE = 0.72, 0.28 / 0.6      # walls darken towards their foot
 SHADED = np.array((0.92, 1.0, 1.07))     # tint of what lies in the shade ...
@@ -79,6 +78,8 @@ class Decal:
     z: float                     # surface height it lies on
     strength: float = 0.5
     color: tuple | None = None   # a glowing ring of this colour instead
+    deep: float = 0.35           # it lies on what is no further than this above or below
+    band: tuple = (0.75, 0.95)   # from where to where the ring goes, as parts of the radius
 
 
 @dataclass
@@ -594,7 +595,7 @@ class Renderer:
             return 0, W, 0, H
         if isinstance(d, Glow) and self.light.gloom <= 0:
             return None                                                 # by day nobody notices a fire's light
-        r = d.r if isinstance(d, Glow) else math.hypot(d.r, FLAT)
+        r = d.r if isinstance(d, Glow) else math.hypot(d.r, d.deep)
         cy, sy, cp, sp = math.cos(cam.yaw), math.sin(cam.yaw), math.cos(cam.pitch), math.sin(cam.pitch)
         rx, ry, rz = d.x - cam.x, d.y - cam.y, d.z - cam.z
         ahead = rx * cy + ry * sy
@@ -638,7 +639,7 @@ class Renderer:
     def _under(self, d: Decal, box, c0, c1, flat, z, wx, wy):
         """Pixels on which a decal lies, and how far each is from its centre."""
         j, dd = self._within(d, box, c0, c1, wx, wy)
-        on = np.flatnonzero((flat[j] == 1) & (np.abs(z[j] - F4(d.z)) < FLAT))
+        on = np.flatnonzero((flat[j] == 1) & (np.abs(z[j] - F4(d.z)) < F4(d.deep)))
         return j[on], np.sqrt(dd[on]) / F4(d.r)
 
     def _apply_shadow(self, d: Decal, box, c0, c1, light, flat, z, wx, wy) -> None:
@@ -648,7 +649,7 @@ class Renderer:
 
     def _apply_ring(self, d: Decal, box, c0, c1, out, flat, z, wx, wy) -> None:
         j, k = self._under(d, box, c0, c1, flat, z, wx, wy)
-        j = j[np.abs(k - 0.85) < 0.1]
+        j = j[(k > d.band[0]) & (k < d.band[1])]
         if len(j):
             w = U4(max(0.0, min(1.0, d.strength)) * 256)
             out[j] = blend(out[j], U4(256) - w, U4(d.color[0] << 16 | d.color[1] << 8 | d.color[2]), w)

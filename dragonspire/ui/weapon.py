@@ -152,8 +152,16 @@ def draw_raised(game, amount: float, surf) -> None:
     surf.blit(arms, arms.get_rect(midtop=(int(x), int(top + 6 * k))))
 
 
-def _hand(s, x: int, y: int, side: int) -> None:
+def _hand(s, x: int, y: int, side: int, cloak: bool = False) -> None:
     """A gloved hand under something, thumb up; ``side`` -1 is the left one."""
+    if cloak:                                               # Mirela's grey wool, falling over the wrists
+        pygame.draw.polygon(s, (52, 56, 64), [(x + side * 160, y + 150), (x - side * 10, y + 150), (x + side * 8, y + 62), (x + side * 74, y - 14),
+                                              (x + side * 160, y - 40)])
+        pygame.draw.polygon(s, (92, 98, 108), [(x + side * 160, y + 126), (x + side * 40, y + 138), (x + side * 24, y + 64), (x + side * 78, y),
+                                               (x + side * 160, y - 26)])
+        for a, b in ((36, 92), (64, 112), (92, 122)):
+            pygame.draw.line(s, (66, 70, 80), (x + side * a, y + 50 - a // 3), (x + side * b, y + 134), 4)
+        pygame.draw.line(s, (128, 134, 144), (x + side * 24, y + 62), (x + side * 78, y - 2), 4)
     pygame.draw.polygon(s, (72, 52, 40), [(x + side * 150, y + 130), (x + side * 80, y + 130), (x + side * 26, y + 40), (x + side * 66, y + 8)])
     pygame.draw.polygon(s, (96, 70, 52), [(x + side * 150, y + 118), (x + side * 104, y + 130), (x + side * 42, y + 42), (x + side * 64, y + 16)])
     for k in range(4):
@@ -161,9 +169,10 @@ def _hand(s, x: int, y: int, side: int) -> None:
         pygame.draw.circle(s, (120, 84, 58), (x - side * (4 + k * 3) + side * 20, y + 1 + k * 17), 9)
 
 
-def _egg_image() -> pygame.Surface:
-    if "egg" in _CACHE:
-        return _CACHE["egg"]
+def _egg_image(cloak: bool = False) -> pygame.Surface:
+    key = ("egg", cloak)
+    if key in _CACHE:
+        return _CACHE[key]
     s = pygame.Surface((420, 380), pygame.SRCALPHA)
     cx, cy, w, h = 210, 200, 250, 330
     for k in range(40):                                     # rounded by light from above
@@ -179,9 +188,9 @@ def _egg_image() -> pygame.Surface:
                 base = s.get_at((x, y))
                 pygame.draw.arc(s, tuple(int(v * 0.55) for v in base[:3]), (x - 11, y - 9, 22, 20), math.pi, 2 * math.pi, 2)
                 pygame.draw.arc(s, tuple(min(255, int(v * 1.25)) for v in base[:3]), (x - 11, y - 11, 22, 20), math.pi * 1.15, 1.85 * math.pi, 1)
-    _hand(s, cx - 92, 226, -1)
-    _hand(s, cx + 92, 226, 1)
-    _CACHE["egg"] = s
+    _hand(s, cx - 92, 226, -1, cloak)
+    _hand(s, cx + 92, 226, 1, cloak)
+    _CACHE[key] = s
     return s
 
 
@@ -247,8 +256,8 @@ def draw_held(game, what: str, amount: float, surf) -> None:
     p = game.player
     sway = math.sin(p.bob_phase) * p.bob_amount
     k = H / 720.0
-    if what == "egg":
-        img = _egg_image()
+    if what in ("egg", "cloaked_egg"):
+        img = _egg_image(what == "cloaked_egg")
         t = game.time
         shake = amount * 7.0 * math.sin(t * 46.0)
         beat = 0.5 + 0.5 * math.sin(t * (2.2 + 9.0 * amount))

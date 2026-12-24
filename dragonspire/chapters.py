@@ -12,12 +12,12 @@ from .cutscene import FLAME_RATE
 from .dragon import STUN_BREAK
 from .lair import ARENA, ARENA_FLOOR, ARENA_R, NEST, NEST_FLOOR, PASS
 from .light import GLOAM, NIGHT, SUNRISE
-from .renderer import Glow, Stripe
+from .renderer import Decal, Glow, Stripe
 from .rescues import rescues
 from .sprites import SpriteInstance
 from .ui.theme import ALARM, CREAM, GOLD
 from .keepsakes import Orphan
-from .vengeance_world import PYRE, ROAD_END, ROAD_START, crumble, shatter
+from .vengeance_world import CRACKED, PYRE, ROAD_END, ROAD_START, bring_down, crumble, put_up, shatter
 
 EGG = "dragon_egg"                            # in the pack, while it is in one's arms
 SHARP = 270.0                                 # of her strength that one fall costs her, once Bram has seen to the sword
@@ -99,6 +99,10 @@ class Chapter:
         return {}
 
     # ---- shared
+    def egg_in_arms(self) -> str:
+        """What the egg looks like in one's hands: with Mirela's sleeves round it, or without."""
+        return "cloaked_egg" if self.game.state.flag("cloaked") else "egg"
+
     def think(self, *lines, seconds: float = 4.2) -> None:
         """Something to read at the bottom of the picture, line after line."""
         self.thoughts += [[line, seconds] for line in lines]
@@ -485,7 +489,7 @@ class QuietHour(Chapter):
                              color_end=(110, 40, 20), speed=0.4, life=2.6, spread=0.2, up=0.5, size=0.03)
 
     def held(self):
-        return "egg", 0.0
+        return self.egg_in_arms(), 0.0
 
     def sprites(self, cam, visible) -> list:
         return self.straw(visible)
@@ -506,10 +510,14 @@ class AshenPass(Chapter):
     pace = 0.8
     tips = ("The light on the ground is where she is looking. Go when it has gone by.",
             "She cannot see you under the wardens' stone roofs.",
+            "Hum to the egg under a roof, just before you go: it will keep still for a while.",
             "When the egg knocks she comes to look. Be under a roof by then.",
             "Fire, once thrown, does not turn: keep moving, then hide.")
     KNOCK = (12.0, 16.0)                      # seconds from one knock to the next
     STIR = 3.0                                # ... of which the egg can be felt stirring
+    HUM = 1.8                                 # it takes so long to calm it
+    CALM = 16.0                               # ... and then it keeps still for so long
+    HOLDS = 9.0                               # seconds that the cracked roof stays up once somebody is under it
 
     def enter(self, data: dict) -> None:
         g, ground = self.game, self.tale.ground
@@ -521,6 +529,9 @@ class AshenPass(Chapter):
         self.knock_in = 14.0
         self.knocked = False
         self.stirring = False
+        self.hummed = set()                                      # under which roofs one has
+        self.humming = None                                      # (seconds to go, where)
+        self.roof = None                                         # seconds that the cracked roof has left
         mind = Watch([ROAD_START, *[p for p in PASS if ROAD_START[0] < p[0] < ROAD_END[0]], ROAD_END])
         if g.state.flag("cloaked"):
             mind.PATIENCE = mind.PATIENCE * 1.5
@@ -558,8 +569,83 @@ class AshenPass(Chapter):
             g.sfx("checkpoint", 0.7)
             g.callouts.append([f"SHELTER {self.reached + 1}/{len(ground.shelters)}", 1.6])
             g.pending_autosave = g.autosave
+        self._hum(dt)
+        self._cracked_roof(dt, s)
         if p.x > ROAD_END[0] and p.y < 40:                       # the fields lie east of there as well
             self.tale.go(5)
+
+    def _hum(self, dt: float) -> None:
+        if self.humming is None:
+            return
+        g, p = self.game, self.game.player
+        left, x, y, i = self.humming
+        if math.hypot(p.x - x, p.y - y) > 0.8:
+            self.humming = None
+            return
+        left -= dt
+        self.humming = left, x, y, i
+        if left <= 0:
+            self.humming, self.stirring = None, False
+            self.knock_in = self.CALM
+            self.hummed.add(i)
+            g.particles.emit(p.x + 0.5 * math.cos(p.yaw), p.y + 0.5 * math.sin(p.yaw), p.z + 1.1, 8, (255, 214, 130),
+                             color_end=(170, 90, 40), speed=0.3, life=1.4, spread=0.2, up=0.4, size=0.025)
+            self.tell("It keeps still, as if it were listening. Now would be the time to go.", seconds=3.5)
+
+    def hum(self, i: int) -> None:
+        if self.humming is None:
+            p = self.game.player
+            self.humming = self.HUM, p.x, p.y, i
+            self.game.sfx("hum", 0.7)
+
+    def read(self, i: int) -> None:
+        self.game.state.set_flag(f"mark:{i}")
+        self.game.sfx("page", 0.5)
+        self.tell(words.MARKS[i], seconds=7.0)
+
+    def targets(self):
+        from .game import Interactable
+        g, p, shelters = self.game, self.game.player, self.tale.ground.shelters
+        s = shelters.index(under) if (under := self.tale.ground.shelter_at(p.x, p.y, p.z)) is not None else None
+        if s is None:
+            return
+        near = math.hypot(p.x - shelters[s].mark[0], p.y - shelters[s].mark[1]) < 2.4
+        read = g.state.flag(f"mark:{s}")
+        if near and not read:
+            yield Interactable("mark", "Read what is scratched here", lambda: self.read(s), "A warden's hand")
+        if s not in self.hummed and self.humming is None:
+            yield Interactable("egg", "Hum to the egg", lambda: self.hum(s), "It will keep still for a while")
+        if near and read:
+            yield Interactable("mark", "Read it again", lambda: self.read(s), "A warden's hand")
+
+    def _cracked_roof(self, dt: float, under) -> None:
+        """One of the five does not hold for long."""
+        g, p, s = self.game, self.game.player, self.tale.ground.shelters[CRACKED]
+        if s.gone:
+            return
+        if self.roof is None:
+            if under is s:
+                self.roof = self.HOLDS
+                g.sfx_at("crumble", s.x, s.y, 0.6)
+                g.shake = max(g.shake, 0.3)
+                g.add_toast("This roof will not hold for long!", ALARM, 3.5)
+            return
+        before, self.roof = self.roof, self.roof - dt
+        if int(before / 1.5) != int(self.roof / 1.5):
+            g.sfx_at("crumble", s.x, s.y, 0.25)
+            x, y = s.cells[g.rng.randrange(len(s.cells))]
+            g.particles.emit(x + 0.5, y + 0.5, s.z + 2.5, 22, (150, 146, 136), color_end=(90, 88, 84), speed=0.6, life=1.1, spread=0.5, gravity=5.0, size=0.06)
+        if self.roof > 0:
+            return
+        caught = (int(p.x), int(p.y)) in s.cells and abs(p.z - s.z) < 2.0
+        bring_down(g.world, s)
+        g.sfx_at("crumble", s.x, s.y, 1.5)
+        g.shake = max(g.shake, 1.0)
+        g.particles.emit(s.x, s.y, s.z + 1.0, 90, (160, 156, 146), color_end=(90, 88, 84), speed=3.0, life=1.6, spread=1.6, up=1.2, gravity=3.0, size=0.12)
+        if caught:
+            p.z = max(p.z, g.world.max_height_in_circle(p.x, p.y, p.radius))
+            p.damage(12.0)
+        g.dragon.mind.call(s.x, s.y)
 
     def _egg(self, dt: float) -> None:
         g, p = self.game, self.game.player
@@ -588,6 +674,9 @@ class AshenPass(Chapter):
     def rise(self) -> None:
         super().rise()
         self.knock_in, self.stirring = 12.0, False
+        self.humming, self.roof = None, None
+        self.hummed.clear()
+        put_up(self.game.world, self.tale.ground.shelters[CRACKED])
 
     def markers(self) -> list:
         p, shelters = self.game.player, self.tale.ground.shelters
@@ -603,21 +692,31 @@ class AshenPass(Chapter):
         hot = mind.exposure > 0.05 or mind.plan != "sweep"
         beat = 0.85 + 0.15 * math.sin(self.time * (14.0 if hot else 4.0))
         gain = (3.4, 1.2, 0.5) if hot else (2.4, 2.0, 1.2)
-        return [Glow(x, y, z, mind.RADIUS * 1.35, tuple(c * beat for c in gain))]
+        return [Glow(x, y, z, mind.RADIUS * 1.35, tuple(c * beat for c in gain)),
+                Decal(x, y, mind.RADIUS, z, strength=0.75 if hot else 0.5, color=FIRE_ORANGE if hot else GAZE, deep=2.6, band=(0.94, 1.0))]
+
+    def sprites(self, cam, visible) -> list:
+        image = self.game.prop_images["waystone"][0]
+        return [SpriteInstance(*s.mark, s.z, 1.25, image) for s in self.tale.ground.shelters if not s.gone and visible(*s.mark)]
 
     def bars(self) -> list:
         mind = self.game.dragon.mind
         out = []
-        if self.stirring:
+        if self.humming is not None:
+            out.append(("You hum to it", 1.0 - self.humming[0] / self.HUM, (240, 200, 120), "Stay where you are"))
+        elif self.stirring:
             out.append(("The egg stirs", 1.0 - self.knock_in / self.STIR, (240, 170, 60), "She will hear it"))
+        if self.roof is not None and self.roof > 0:
+            out.append(("The roof", self.roof / self.HOLDS, (240, 150, 50) if self.roof > 3 else (240, 60, 30), "It is coming down!"))
         if mind.exposure > 0.02 or mind.plan != "sweep":
             seen, heard = mind.plan == "strike", mind.plan == "listen"
+            looking = "She is looking... the grey cloak blurs you" if self.game.state.flag("cloaked") else "She is looking..."
             out.append(("eye", 1.0 if seen else mind.exposure, ALARM if seen else (250, 200, 90),
-                        "She sees you!" if seen else "She hears something..." if heard else "She is looking..."))
+                        "She sees you!" if seen else "She hears something..." if heard else looking))
         return out
 
     def held(self):
-        return "egg", max(0.0, 1.0 - self.knock_in / self.STIR) if self.stirring else 0.0
+        return self.egg_in_arms(), max(0.0, 1.0 - self.knock_in / self.STIR) if self.stirring else 0.0
 
     def to_dict(self) -> dict:
         return {"shelter": self.reached}
@@ -962,7 +1061,7 @@ class FathersBones(Chapter):
 
     def held(self):
         if self.carrying:
-            return "egg", 0.0
+            return self.egg_in_arms(), 0.0
         if self.blade is not None:
             return "blade", min(1.0, self.blade / 0.7)
         return None
