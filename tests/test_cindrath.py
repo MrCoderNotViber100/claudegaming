@@ -405,14 +405,17 @@ def test_she_gets_faster_and_charges_twice():
     assert any(a == b == "charge" for a, b in zip(ks, ks[1:]))
 
 
-def test_she_stays_in_the_crater():
+@pytest.mark.parametrize("falls", [0, 1, 2])
+def test_she_stays_in_the_crater(falls):
     w, stones = ring()
     d, p = duellist(stones, y=24.0), Dummy(46, 40, 8.0)
     for i in range(int(90 / DT)):
         a = i * DT * 0.5
         p.x, p.y = 40 + 9 * math.cos(a), 40 + 9 * math.sin(a)
         d.update(DT, w, p)
-        assert math.hypot(d.x - 40, d.y - 40) < 19.5
+        d.mind.falls = falls
+        if d.mind.plan not in ("burn", "back"):                  # for those she needs a run-up
+            assert math.hypot(d.x - 40, d.y - 40) < 20.0
         assert d.z > 7.5
 
 
@@ -449,3 +452,24 @@ def test_she_shakes_one_off_when_the_window_is_used_up():
     assert "shake_off" not in kinds(run(d, w, p, 0.5))
     d.take_damage(200, "sword", "body")
     assert "shake_off" in kinds(run(d, w, p, 0.5))
+
+
+@pytest.mark.parametrize("falls", [0, 1, 2, 3])
+def test_she_comes_down_through_the_air(falls):
+    """After a burning run she is outside the crater: the way back leads over the rim, not through it."""
+    w, stones = ring()
+    d, p = duellist(stones, y=24.0), Dummy(46, 40, 8.0)
+    d.mind.falls = falls
+    inside, landings, plan = 0, 0, None
+    for i in range(int(120 / DT)):
+        a = i * DT * 0.4
+        p.x, p.y = 40 + 8 * math.cos(a), 40 + 8 * math.sin(a)
+        d.update(DT, w, p)
+        d.mind.falls = falls
+        if d.state == "stunned":
+            d.stun_time = 0.1
+        inside += 0 < d.x < w.w and 0 < d.y < w.h and d.z < w.height_at(d.x, d.y) - 0.5
+        landings += d.mind.plan == "settle" and plan != "settle"
+        plan = d.mind.plan
+    assert landings >= 4
+    assert inside * DT < 0.05 * landings

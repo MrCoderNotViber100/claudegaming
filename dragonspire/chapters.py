@@ -80,6 +80,7 @@ class Chapter:
         """Back on one's feet after a defeat."""
         if self.game.dragon is not None:
             self.game.dragon.mind.reset()
+            self.game.dragon.breathing = 0.0
 
     def to_dict(self) -> dict:
         return {}
@@ -205,7 +206,9 @@ class NightOfFire(Chapter):
     def update(self, dt: float) -> None:
         super().update(dt)
         g, b, p = self.game, self.blaze, self.game.player
-        for kind, *what in b.update(dt, p):
+        if p.spared:                                             # she keeps her distance while people talk
+            g.dragon.mind.wait = max(g.dragon.mind.wait, 3.0)
+        for kind, *what in b.update(dt, p, calm=p.spared):
             if kind == "lost":
                 self.lose("The fire has gone from roof to roof. You save whom you can, and begin again.")
             elif kind == "burnt":
@@ -399,7 +402,7 @@ class QuietHour(Chapter):
         h = self.game.npc("hilde")
         out = [(h.x, h.y, GOLD, "Captain Hilde")] if h is not None else []
         return out + [(n.x, n.y, (150, 200, 240), "") for n in self.game.npcs      # who has not been heard yet
-                      if n.dialogue and n is not h and not self.game.state.flag("heard:" + n.id)]
+                      if n.dialogue and n is not h and not self.game.state.flag("heard:" + n.dialogue)]
 
 
 # ------------------------------------------------------------------ III. the pass
@@ -464,7 +467,7 @@ class AshenPass(Chapter):
             g.sfx("checkpoint", 0.7)
             g.callouts.append([f"SHELTER {self.reached + 1}/{len(ground.shelters)}", 1.6])
             g.pending_autosave = g.autosave
-        if p.x > ROAD_END[0]:
+        if p.x > ROAD_END[0] and p.y < 40:                       # the fields lie east of there as well
             self.tale.go(5)
 
     def _egg(self, dt: float) -> None:
@@ -555,7 +558,7 @@ class FathersBones(Chapter):
         try:
             d.hp = max(1.0, min(d.max_hp, float(data.get("hp", d.max_hp))))
             d.mind.falls = max(0, min(3, int(data.get("falls", 0))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             d.hp, d.mind.falls = d.max_hp, 0
         d.mind.spit, d.enraged = 1 + d.mind.falls, d.mind.falls >= 2
         self.tale.cast({})
@@ -700,8 +703,9 @@ class FathersBones(Chapter):
 
     def rise(self) -> None:
         g = self.game
-        g.dragon.reset_to_perch()
-        g.audio.play_music("hush")
+        if not g.dragon.beaten:
+            g.dragon.reset_to_perch()
+            g.audio.play_music("hush")
 
     def to_dict(self) -> dict:
         d = self.game.dragon

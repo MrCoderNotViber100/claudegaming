@@ -50,6 +50,14 @@ def has_save(slot: str = "save") -> bool:
     return load_game(slot) is not None
 
 
+def set_aside(slot: str = "save") -> None:
+    """Keep a save that cannot be used under another name, before a new one takes its place."""
+    try:
+        os.replace(save_path(slot), save_path(slot).with_suffix(".bak"))
+    except OSError:
+        pass
+
+
 def delete_save(slot: str = "save") -> None:
     try:
         save_path(slot).unlink()

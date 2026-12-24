@@ -55,6 +55,7 @@ class Player:
         self.stats = {"jumps": 0, "wallruns": 0, "mantles": 0, "vaults": 0,
                       "rolls": 0, "distance": 0.0, "deaths": 0, "walljumps": 0}
         self.god = False
+        self.spared = False              # in a conversation, say: nothing can happen
 
     # ---------------------------------------------------------------- state
     def respawn(self, x, y, z, yaw=None) -> None:
@@ -103,7 +104,7 @@ class Player:
         return self.state != "dead"
 
     def damage(self, amount: float) -> list:
-        if self.god or self.invuln > 0 or self.state == "dead" or amount <= 0:
+        if self.god or self.spared or self.invuln > 0 or self.state == "dead" or amount <= 0:
             return []
         self.health -= amount
         self.hurt_flash = min(1.0, self.hurt_flash + 0.35 + amount / 60)

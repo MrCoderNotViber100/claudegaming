@@ -12,7 +12,8 @@ from . import vengeance_story as words
 from .chapters import CHAPTERS
 from .dragon_art import CINDRATH
 from .npc import NPC
-from .state import GameState
+from .light import LIGHTS
+from .state import GameState, finite
 from .story import STYLES
 from .vengeance_scenes import ash_and_feathers, mercy, one_star, sword_falls
 from .vengeance_world import Grounds, prepare
@@ -35,6 +36,8 @@ class Vengeance:
     # ------------------------------------------------------------- beginning
     def prepare(self, town) -> None:
         self.ground = prepare(town)
+        for light in LIGHTS.values():         # each sky takes an eighth of a second: better now than in the middle of a fight
+            self.game._sky(light)
 
     def begin(self) -> None:
         """A new tale: what was earned in the first game, the feast, and then the fire."""
@@ -49,8 +52,9 @@ class Vengeance:
             old = GameState.from_dict(data["state"])
             if not old.flag("dragon_slain"):
                 raise ValueError("somebody else's save")
+            finite(data.get("player", {}))
             health = float(dict(data.get("player", {})).get("max_health", 100.0))
-        except (KeyError, TypeError, ValueError, AttributeError):
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             old, health = GameState(), 125.0
             old.gold, old.items, old.flags = 60, {"tonic": 2, "bread": 2}, {"blessed"}
         st.gold = old.gold
@@ -138,7 +142,7 @@ class Vengeance:
 
     def dialogue(self, npc: NPC) -> dict:
         """What somebody has to say; from now on they have been heard."""
-        self.game.state.set_flag("heard:" + npc.id)
+        self.game.state.set_flag("heard:" + npc.dialogue)
         return words.TALK[npc.dialogue]
 
     # ------------------------------------------------------- what the game asks
@@ -181,6 +185,8 @@ class Vengeance:
             stage = int(tale["stage"])
             state = GameState.from_dict(data["state"])
             pd = dict(data["player"])
+            finite(pd)
+            finite(tale["chapter"])
             health, most = float(pd["health"]), float(pd["max_health"])
             spot = float(pd["x"]), float(pd["y"]), float(pd["z"]), float(pd["yaw"])
             stats = {str(k): v for k, v in dict(pd.get("stats", {})).items() if isinstance(v, (int, float))}

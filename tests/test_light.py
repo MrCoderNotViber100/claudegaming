@@ -28,9 +28,11 @@ def picture(r, cam, *a, **kw):
 DOWN = Camera(16.5, 16.5, 1.6, 0.0, -0.6)
 
 
-def test_daylight_changes_nothing(tex):
-    a = Renderer(World(32, 32), tex, build_sky(256, 128), build_sky(256, 128, haze_only=True), W, H)
-    b = make(World(32, 32), tex, DAY)
+def test_after_a_night_the_day_is_as_it_was(tex):
+    a = make(World(32, 32), tex, DAY)
+    b = make(World(32, 32), tex, NIGHT)
+    assert not np.array_equal(picture(a, DOWN), picture(b, DOWN))
+    b.relight(tex, build_sky(256, 128), build_sky(256, 128, haze_only=True), DAY)
     assert np.array_equal(picture(a, DOWN), picture(b, DOWN))
 
 

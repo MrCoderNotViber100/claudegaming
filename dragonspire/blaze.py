@@ -114,8 +114,8 @@ class Blaze:
     def _change(self, by: float) -> None:
         self.level = min(LOST, max(0.0, self.level + by))
 
-    def update(self, dt: float, player) -> list:
-        """Events: ("lost",), ("out", fire), ("burnt", player events)."""
+    def update(self, dt: float, player, calm: bool = False) -> list:
+        """Events: ("lost",), ("out", fire), ("burnt", player events).  ``calm``: it grows no worse for now."""
         events = []
         for f in self.fires:
             f.age += dt
@@ -128,7 +128,7 @@ class Blaze:
                 fire = min(self.burning, key=lambda f: math.hypot(f.x - player.x, f.y - player.y))
                 fire.burning = False
                 events.append(("out", fire))
-        elif self.level < LOST:
+        elif self.level < LOST and not calm:
             self._change(SPREAD * len(self.burning) * dt)
             if self.level >= LOST:
                 events.append(("lost",))
@@ -147,7 +147,9 @@ class Blaze:
     def load(self, data: dict) -> None:
         try:
             level, safe, out = float(data["level"]), set(data["safe"]), set(data["out"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return
+        if not math.isfinite(level):
             return
         self.level = max(0.0, level) if level < LOST - 1.0 else AGAIN
         self.chains = bool(data.get("chains"))

@@ -35,7 +35,7 @@ from .props import build_prop_images, build_sail_images  # noqa: E402
 from .quests import QUESTS, QuestTracker, active_quests, objective  # noqa: E402
 from .renderer import MASKS, Decal, Renderer  # noqa: E402
 from .sprites import SpriteInstance, SpriteList  # noqa: E402
-from .state import GameState  # noqa: E402
+from .state import GameState, finite  # noqa: E402
 from .textures import build_sky, build_textures  # noqa: E402
 from . import save as savefile  # noqa: E402
 from .inventory import quick_use  # noqa: E402
@@ -228,6 +228,8 @@ class Game:
         if data is not None and self.tale.resume(data):
             self.add_toast("Welcome back to Eldmoor", GOLD, 4.0)
             return
+        if load:
+            savefile.set_aside(savefile.VENGEANCE)
         self.tale.begin()
         if load:
             self.add_toast("The save file was damaged - starting afresh.", ALARM, 5.0)
@@ -274,6 +276,7 @@ class Game:
             st = GameState.from_dict(data.get("state", {}))
             pd = data.get("player", {})
             old_map = data.get("map") != MAP_VERSION
+            finite(pd)
             x, y = float(pd.get("x", self.player.x)), float(pd.get("y", self.player.y))
             if old_map and in_old_crags(x, y):
                 x, y = self.town.poi["stairs_base"]
@@ -301,9 +304,10 @@ class Game:
             self.time = float(data.get("time", 0.0))
             self.on_load()
             hp = data.get("dragon_hp")
-            if isinstance(hp, (int, float)) and self.dragon.state != "dead":
+            if isinstance(hp, (int, float)) and math.isfinite(hp) and self.dragon.state != "dead":
                 self.dragon.hp = max(1.0, min(self.dragon.max_hp, float(hp)))
-        except (TypeError, ValueError, AttributeError):
+        except (TypeError, ValueError, AttributeError, OverflowError):
+            savefile.set_aside()
             self.add_toast("The save file was damaged - starting fresh.", ALARM, 5.0)
 
     def on_load(self) -> None:
@@ -997,6 +1001,7 @@ class Game:
     def step(self, dt: float, inp: InputState) -> list:
         self.time += dt
         p = self.player
+        p.spared = isinstance(self.top_scene(), DialogueScene)
         trial = self.trial
         if trial is not None and trial.counting_down:
             inp = InputState(look_dx=inp.look_dx, look_dy=inp.look_dy)

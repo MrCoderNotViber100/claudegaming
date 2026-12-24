@@ -320,7 +320,7 @@ def test_the_egg_knocks_and_she_comes_to_look(game):
 
 
 def _through_the_pass(game, careful, seconds=150.0):
-    """Follow the road with the egg; (seconds it took, health lost), or None if it ended badly."""
+    """Follow the road with the egg; (how it ended, seconds it took, health lost)."""
     from dragonspire.player import InputState
     t = begin(game, 4)
     game.open_gate()
@@ -345,19 +345,19 @@ def _through_the_pass(game, careful, seconds=150.0):
         game.step(DT, inp)
         lost += max(0.0, before - p.health)
         if not p.alive:
-            return None
-    return (spent, lost) if t.stage == 5 else None
+            return "dead", spent, lost
+    return "through" if t.stage == 5 else "stuck", spent, lost
 
 
 def test_the_pass_is_no_stroll(game):
     """Whoever simply walks through is burnt; whoever goes from roof to roof is not."""
-    out = _through_the_pass(game, careful=False)
-    assert game.player.x > 100 and (out is None or out[1] >= 40)
+    how, _, lost = _through_the_pass(game, careful=False)
+    assert how != "stuck" and lost >= 40
 
 
 def test_from_roof_to_roof_one_gets_through_unhurt(game):
-    out = _through_the_pass(game, careful=True)
-    assert out is not None and out[1] == 0 and 30 < out[0] < 120
+    how, seconds, lost = _through_the_pass(game, careful=True)
+    assert how == "through" and lost == 0 and 30 < seconds < 120
 
 
 def test_the_end_of_the_pass_is_the_crater(game):
@@ -590,3 +590,160 @@ def test_yesterdays_messages_do_not_follow_into_the_next_chapter(game):
     game.tale.go(3)
     assert "The bucket spills!" not in [t[0] for t in game.toasts]
     assert not any(t[0].startswith("New quest") for t in game.toasts)
+
+
+def test_nothing_happens_to_those_who_talk(game):
+    """She keeps her distance and the fire holds its breath while one is in a conversation."""
+    from dragonspire.ui import screens as s
+    t = begin(game, 1)
+    game.player.god = False
+    game.talk_to(game.npc("hilde"))
+    game.dragon.mind.wait = 0.2
+    level, health = t.chapter.blaze.level, game.player.health
+    frames(game, int(25 / DT))
+    assert isinstance(game.top_scene(), DialogueScene) and not isinstance(game.top_scene(), s.DeathScene)
+    assert game.player.health == health and t.chapter.blaze.level == level
+    game.top_scene().close()
+    frames(game, int(30 / DT))                                   # ... and no longer
+    assert game.player.health < health and t.chapter.blaze.level > level
+
+
+def test_a_run_that_was_on_its_way_misses_who_starts_to_talk(game):
+    begin(game, 1)
+    p, mind = game.player, game.dragon.mind
+    p.god = False
+    mind.wait = 0.0
+    frames(game, 5)
+    assert mind.stripe is not None
+    health = p.health
+    game.talk_to(game.npc("hilde"))
+    frames(game, int(9 / DT))
+    assert mind.stripe is None and p.health == health
+    game.top_scene().close()
+
+
+def test_the_fields_are_no_way_round_the_pass(game):
+    t = begin(game, 4)
+    put(game, 152.8, 73.4)
+    frames(game, 3)
+    assert t.stage == 4
+
+
+def test_flames_stop_when_a_night_begins_again(game):
+    t = begin(game, 1)
+    game.dragon.mind.wait = 0.0
+    frames(game, 5)
+    assert game.dragon.mind.plan == "approach"
+    game.dragon.breathing = 0.3
+    game.player.god = False
+    t.chapter.lose("The fire has gone from roof to roof.")
+    game.top_scene().rise()
+    assert game.dragon.breathing == 0.0 and game.dragon.mind.plan == "circle"
+
+
+def test_everybody_stands_on_the_street(game):
+    """Nobody runs on the spot on top of a market stall."""
+    w = game.world
+    for stage in (1, 3, 4, 7):
+        begin(game, stage)
+        roofs = {s.id for s in game.tale.ground.souls} | {"pip"} if stage == 1 else set()
+        walkers = {n: (n.x, n.y) for n in game.npcs if n.path}
+        for n in game.npcs:
+            if n.id not in roofs:
+                street = min(w.surface_at(n.x + i * 0.6, n.y + j * 0.6, n.z) for i in (-2, -1, 0, 1, 2) for j in (-2, -1, 0, 1, 2))
+                assert n.z - street < 0.45, (stage, n.id, n.z)
+        far = dict.fromkeys(walkers, 0.0)
+        put(game, 10.0, 170.0)
+        for _ in range(int(14 / DT)):
+            game._update_folk(DT)
+            for n, (x, y) in walkers.items():
+                far[n] = max(far[n], math.hypot(n.x - x, n.y - y))
+        for n, d in far.items():
+            assert d > 1.5, (stage, n.id, d)
+
+
+def test_who_was_spoken_to_by_night_has_more_to_say_later(game):
+    begin(game, 1)
+    game.talk_to(game.npc("mirela"))
+    game.top_scene().close()
+    game.tale.go(3)
+    m = game.npc("mirela")
+    assert any(abs(x - m.x) < 0.01 and abs(y - m.y) < 0.01 for x, y, _, _ in game.tale.chapter.markers())
+    game.talk_to(m)
+    game.top_scene().close()
+    assert not any(abs(x - m.x) < 0.01 and abs(y - m.y) < 0.01 for x, y, _, _ in game.tale.chapter.markers())
+
+
+def test_a_beaten_dragon_stays_where_she_is(game):
+    beaten(game)
+    at = game.dragon.x, game.dragon.y
+    game.player.god = False
+    game.player.damage(9999)
+    game.respawn()
+    assert (game.dragon.x, game.dragon.y) == at and game.dragon.beaten
+
+
+@pytest.mark.parametrize("where, what", [
+    (("tale", "chapter", "hp"), 10 ** 400), (("tale", "chapter", "falls"), float("inf")), (("player", "yaw"), float("nan")),
+    (("player", "z"), float("nan")), (("player", "health"), float("nan")), (("state", "gold"), float("inf")),
+    (("player", "max_health"), float("inf")), (("tale", "chapter", "level"), float("nan"))], ids=[
+        "hp", "falls", "yaw", "z", "health", "gold", "max_health", "level"])
+def test_numbers_that_are_none_do_no_harm(game, where, what):
+    import json
+    for stage in (1, 5):
+        begin(game, stage)
+        assert game.save()
+        path = savefile.save_path(savefile.VENGEANCE)
+        data = json.loads(path.read_text())
+        at = data
+        for k in where[:-1]:
+            at = at[k]
+        if where[-1] not in at:                                  # not in this chapter
+            continue
+        at[where[-1]] = what
+        path.write_text(json.dumps(data))
+        game.boot()
+        game.begin_vengeance(load=True)
+        if isinstance(game.top_scene(), Cutscene):
+            skip(game)
+        frames(game, 5)
+        assert math.isfinite(game.player.health) and math.isfinite(game.state.gold)
+
+
+def test_a_save_one_cannot_read_is_put_aside_not_written_over(game):
+    import json
+    begin(game, 5)
+    assert game.save()
+    path = savefile.save_path(savefile.VENGEANCE)
+    data = json.loads(path.read_text())
+    data["map"] = -1
+    path.write_text(json.dumps(data))
+    game.boot()
+    game.begin_vengeance(load=True)
+    skip(game)
+    assert game.save()
+    kept = [json.loads(p.read_text()) for p in path.parent.glob("vengeance*.bak")]
+    assert [d["tale"]["stage"] for d in kept] == [5]
+
+
+def test_the_chapters_look_different(game):
+    """What :meth:`Game.set_light` promises arrives in the picture."""
+    import numpy as np
+
+    def bright(stage):
+        begin(game, stage)
+        if game.dragon is not None:
+            game.dragon.z = 400.0
+        put(game, 64.0, 80.0)
+        game.player.yaw = -math.pi / 2
+        game.particles.clear()
+        return float(np.mean(game.render_view(game.player.camera())))
+    night, gloam, morning = bright(1), bright(3), bright(7)
+    assert night < 0.85 * gloam < 0.85 * 0.85 * morning
+
+
+def test_no_long_wait_when_the_light_changes(game):
+    """The skies are painted before the tale begins: each takes an eighth of a second."""
+    game.skies.clear()
+    game.begin_vengeance()
+    assert {light.name for light in (DAY, GLOAM, NIGHT, SUNRISE)} <= set(game.skies)

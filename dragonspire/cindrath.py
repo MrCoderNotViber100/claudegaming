@@ -28,6 +28,15 @@ def hermite(p0, v0, p1, v1, seconds: float, t: float) -> tuple:
     return tuple(a * p + b * v + c * q + d * w for p, v, q, w in zip(p0, v0, p1, v1, strict=True))
 
 
+def over(world, d, x: float, y: float, z: float, dt: float) -> tuple:
+    """On the way to a point: high enough for what stands there and just ahead."""
+    n = math.hypot(x - d.x, y - d.y) or 1.0
+    ux, uy = (x - d.x) / n, (y - d.y) / n
+    ahead = [(x + ux * k, y + uy * k) for k in (-2, 0, 3, 6, 9, 12)]
+    top = max((world.height_at(*at) for at in ahead if 0 <= at[0] < world.w and 0 <= at[1] < world.h), default=0.0) + 3.0
+    return x, y, max(z, min(top, d.z + 26.0 * dt))
+
+
 def beside(stripe, x: float, y: float) -> tuple:
     """(metres along a stripe, metres to its side) of a point."""
     x0, y0, x1, y1 = stripe[:4]
@@ -163,7 +172,7 @@ class Raid:
                 self.warn(d, world, player, ev)
         elif self.plan == "approach":
             self.t += dt
-            d.move_to(*hermite(self.p0, self.v0, self.p1, self.v1, self.seconds, self.t), dt)
+            d.move_to(*over(world, d, *hermite(self.p0, self.v0, self.p1, self.v1, self.seconds, self.t), dt), dt)
             if self.t >= self.seconds:
                 self.plan, self.s, self.burnt, self.hit = "run", 0.0, 0.0, False
         else:
@@ -376,7 +385,7 @@ class Duel:
 
     HALF = 1.7                    # half the width of the stripe
     TIMES = {"circle": (4.2, 3.4, 2.6), "aim": (1.8, 1.45, 1.2), "lock": (0.55, 0.5, 0.42), "charge": (19.0, 22.0, 25.0)}
-    LABELS = {"circle": "She is choosing her line", "burn": "Get off the glowing ground!", "settle": "She is coming down!",
+    LABELS = {"circle": "She is choosing her line", "burn": "Get off the glowing ground!", "settle": "She is coming down!", "back": "She is coming round!",
               "aim": "She takes aim - get a tower behind you!", "lock": "NOW - step aside!", "charge": "NOW - step aside!",
               "skid": "She is turning round!", "dive": "Get off that tower!"}
 
@@ -459,6 +468,20 @@ class Duel:
         if self.runs > 0 and getattr(player, "alive", True):
             self._burn(d, world, player, ev)
         else:
+            self._back(d)
+
+    def _back(self, d) -> None:
+        """A run ends beyond the rim: first come back over it, high enough."""
+        n = math.hypot(d.x - d.cx, d.y - d.cy) or 1.0
+        ux, uy = (d.x - d.cx) / n, (d.y - d.cy) / n
+        self.p0, self.v0 = (d.x, d.y, d.z), (d.vx, d.vy, d.vz)
+        self.p1, self.v1 = (d.cx + 7.0 * ux, d.cy + 7.0 * uy, d.floor + 13.0), (-9.0 * ux, -9.0 * uy, -5.0)
+        self.seconds = max(1.6, math.dist(self.p0, self.p1) / 21.0)
+        self._set("back")
+
+    def _do_back(self, d, dt, world, player, ev) -> None:
+        d.move_to(*over(world, d, *hermite(self.p0, self.v0, self.p1, self.v1, self.seconds, self.t), dt), dt)
+        if self.t >= self.seconds:
             self._land(d, world, player)
 
     def _land(self, d, world, player) -> None:
@@ -469,7 +492,7 @@ class Duel:
             self.runs = runs
             return
         self.p0, self.v0, self.p1 = (d.x, d.y, d.z), (d.vx, d.vy, d.vz), (*spot, d.floor)
-        self.seconds = max(1.1, math.dist(self.p0, self.p1) / 13.0)
+        self.seconds = self._landing_time(d, self.p1)
         self.left = 1 if self.falls >= 2 else 0
         self._set("settle")
 
@@ -492,10 +515,25 @@ class Duel:
                 continue
             if not world.line_of_sight(x, y, d.floor + 1.5, player.x, player.y, player.z + 1.0):
                 continue
+            if not self._free(d, world, (x, y, d.floor)):
+                continue
             score = abs(gap - 17.0) + 0.25 * math.hypot(d.x - x, d.y - y) + self.rng.uniform(0.0, 5.0)
             if best is None or score < best[0]:
                 best = (score, x, y)
         return best[1:] if best is not None else None
+
+    @staticmethod
+    def _landing_time(d, spot) -> float:
+        return max(1.1, math.dist((d.x, d.y, d.z), spot) / 13.0)
+
+    def _free(self, d, world, spot) -> bool:
+        """Is there nothing between her and a landing spot?"""
+        seconds = self._landing_time(d, spot)
+        for i in range(1, 15):
+            x, y, z = hermite((d.x, d.y, d.z), (d.vx, d.vy, d.vz), spot, (0.0, 0.0, 0.0), seconds, seconds * i / 15)
+            if z < world.max_height_in_circle(x, y, 0.8) - 0.1:
+                return False
+        return True
 
     def _do_settle(self, d, dt, world, player, ev) -> None:
         d.move_to(*hermite(self.p0, self.v0, self.p1, (0.0, 0.0, 0.0), self.seconds, self.t), dt)

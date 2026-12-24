@@ -21,6 +21,13 @@ _OPS = {
 }
 
 
+def finite(numbers) -> None:
+    """Raise ValueError if one of the numbers in a dict is not a number one can count with."""
+    for v in dict(numbers).values():
+        if isinstance(v, (int, float)) and not -1e12 < v < 1e12:
+            raise ValueError("not a number")
+
+
 class GameState:
     def __init__(self):
         self.gold = 0
@@ -173,6 +180,8 @@ class GameState:
     @classmethod
     def from_dict(cls, d: dict) -> "GameState":
         st = cls()
+        for part in (d, d.get("items", {}), d.get("quests", {}), d.get("stats", {})):
+            finite(part)
         st.gold = int(d.get("gold", 0))
         st.items = {str(k): int(v) for k, v in dict(d.get("items", {})).items() if int(v) > 0}
         st.flags = set(str(f) for f in d.get("flags", []))
