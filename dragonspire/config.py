@@ -24,6 +24,7 @@ DEFAULT_QUALITY = "medium"
 TEX_SIZE = 64
 MAX_DIST = 64.0          # rays stop here; fog is total at this distance
 FOG_START = 22.0         # fog begins
+HAZE_COLOR = (172, 190, 214)
 BORDER_HEIGHT = 40.0     # height of the world outside the map (cliffs)
 PLANE_LEN = 0.80         # camera plane half-width at distance 1 (~77 deg hfov)
 

@@ -22,6 +22,7 @@ F4 = np.float32
 RB, G, OPAQUE = np.uint32(0xFF00FF), np.uint32(0x00FF00), np.uint32(0xFF000000)
 SMALL = 1500                    # pixels up to which a sprite is drawn together with the others
 ATLAS_LIMIT = 12_000_000        # pixels kept in the atlas before it is started afresh
+WHITE = (1.0, 1.0, 1.0)
 
 
 def pack(rgb: np.ndarray) -> np.ndarray:
@@ -49,6 +50,7 @@ class SpriteImage:
         self.w, self.h = self.packed.shape
         self.aspect = self.w / self.h
         self.spot = (-1, 0)                 # (which atlas, where in it)
+        self.other = (None, None)           # (a light, the picture in that light)
 
     @property
     def rgb(self) -> np.ndarray:
@@ -71,8 +73,20 @@ class SpriteImage:
     def flipped(self) -> "SpriteImage":
         out = object.__new__(SpriteImage)
         out.packed = np.ascontiguousarray(self.packed[::-1])
-        out.w, out.h, out.aspect, out.spot = self.w, self.h, self.aspect, (-1, 0)
+        out.w, out.h, out.aspect, out.spot, out.other = self.w, self.h, self.aspect, (-1, 0), (None, None)
         return out
+
+    def toned(self, tone: tuple) -> "SpriteImage":
+        """The picture as it looks in light of this colour (the last one is remembered)."""
+        if self.other[0] != tone:
+            c = self.packed
+            rgb = [np.minimum(((c >> np.uint32(at)) & np.uint32(255)) * F4(k), F4(255)).astype(np.uint32) << np.uint32(at)
+                   for at, k in zip((16, 8, 0), tone, strict=True)]
+            out = object.__new__(SpriteImage)
+            out.packed = np.ascontiguousarray((c & OPAQUE) | rgb[0] | rgb[1] | rgb[2])
+            out.w, out.h, out.aspect, out.spot, out.other = self.w, self.h, self.aspect, (-1, 0), (None, None)
+            self.other = (tone, out)
+        return self.other[1]
 
 
 @dataclass
@@ -151,11 +165,16 @@ def light_on(world, s) -> float:
 
 
 class SpriteList:
-    """Sprites as columns of numbers.  Scenery that never changes keeps its list."""
+    """Sprites as columns of numbers.  Scenery that never changes keeps its list.
 
-    def __init__(self, world, sprites):
+    ``tone`` is the colour of the light out of doors.
+    """
+
+    def __init__(self, world, sprites, tone: tuple = WHITE):
         self.items = np.empty(len(sprites), object)
         self.items[:] = sprites
+        self.images = [s.image if tone == WHITE or s.fullbright or world.indoors(s.x, s.y, s.z + 0.2)
+                       else s.image.toned(tone) for s in sprites]
         rows = [(s.x, s.y, s.z, s.height, s.width if s.width is not None else s.height * s.image.aspect,
                  light_on(world, s)) for s in sprites]
         self.data = np.asarray(rows, np.float64).reshape(-1, 6).T
@@ -167,7 +186,7 @@ class SpriteList:
         """Where in the atlas each picture is, its width and its height."""
         while self.atlas != ATLAS.number:                               # placing them may start a new one
             self.atlas = ATLAS.number
-            self._pictures = np.asarray([(ATLAS.place(s.image), s.image.w, s.image.h) for s in self.items],
+            self._pictures = np.asarray([(ATLAS.place(img), img.w, img.h) for img in self.images],
                                         np.intp).reshape(-1, 3).T
         return self._pictures
 
@@ -184,6 +203,7 @@ def draw_sprites(px, depth, cam, view, lists, focal: float, fog_of, max_dist: fl
     for _ in range(2):                                                  # the second list may push out the first
         pictures = [a.pictures() for a in lists]
     items, plain = np.concatenate([a.items for a in lists]), np.concatenate([a.plain for a in lists])
+    images = [img for a in lists for img in a.images]
     pictures = np.concatenate(pictures, axis=1)
     x, y, z, height, width, light = np.concatenate([a.data for a in lists], axis=1)
     dirx, diry = math.cos(cam.yaw), math.sin(cam.yaw)
@@ -227,7 +247,7 @@ def draw_sprites(px, depth, cam, view, lists, focal: float, fog_of, max_dist: fl
     if len(small):
         _draw_together(px, depth, view, pictures[:, near[small]], [a[small] for a in geo])
     for i in np.concatenate([seen[plain & large], seen[~plain]]):
-        _draw_alone(px, depth, view, items[near[i]], [a[i] for a in geo])
+        _draw_alone(px, depth, view, items[near[i]], images[near[i]], [a[i] for a in geo])
 
 
 def _draw_together(px, depth, view, pictures, geo) -> None:
@@ -264,13 +284,12 @@ def _draw_together(px, depth, view, pictures, geo) -> None:
     zbuf[spot] = d[vis]
 
 
-def _draw_alone(px, depth, view, s: SpriteInstance, geo) -> None:
+def _draw_alone(px, depth, view, s: SpriteInstance, img: SpriteImage, geo) -> None:
     dist, l0, width, z1, height, x0, x1, y0, y1, lit, fog = geo
     d = (F4(dist) / view["ahead1"][y0:y1])
     zbuf = depth[x0:x1, y0:y1]
     if d.min() >= zbuf.max():
         return                                                          # completely behind walls
-    img = s.image
     ty = ((F4(z1) - view["rise"][y0:y1] * d) * F4(img.h / height)).astype(np.intp)
     np.clip(ty, 0, img.h - 1, out=ty)
     lat = view["lat"][x0:x1]

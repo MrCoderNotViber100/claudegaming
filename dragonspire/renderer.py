@@ -21,10 +21,11 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .config import (FOG_START, MAX_DIST, PLANE_LEN, SHADOW_DARKEN, SUN_AZIMUTH, SUN_ELEVATION)
+from .config import FOG_START, MAX_DIST, PLANE_LEN
+from .light import DAY, Light
 from .materials import M, VSCALE
 from .sprites import G, RB, ScreenSprite, SpriteList, blend, draw_picture, draw_sprites, pack
-from .textures import SKY_ELEV_BOTTOM, SKY_ELEV_TOP, SKY_HORIZON_FRAC
+from .textures import SKY_ELEV_BOTTOM, SKY_ELEV_TOP, SKY_HORIZON_FRAC, lamplight
 from .visibility import CEIL, FACE_X, FACE_Y, SKY, TOP, Grid, arctan, look_around
 
 F4, I4, U4 = np.float32, np.int32, np.uint32
@@ -79,23 +80,38 @@ class Decal:
     color: tuple | None = None   # a glowing ring of this colour instead
 
 
+@dataclass
+class Stripe:
+    """A glowing band on the ground and across the roofs, from one point to another."""
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    half: float                  # half its width
+    color: tuple
+    strength: float = 0.6
+    march: float = 0.0           # bars run along it; how far they have come, in metres
+
+
+@dataclass
+class Glow:
+    """The light of a fire on the walls and the ground around it."""
+    x: float
+    y: float
+    z: float
+    r: float
+    color: tuple = (3.6, 1.8, 0.5)       # how much brighter each colour gets close by, in the dark
+
+
 class Renderer:
-    def __init__(self, world, textures: np.ndarray, sky: np.ndarray, haze: np.ndarray, width: int, height: int):
+    def __init__(self, world, textures: np.ndarray, sky: np.ndarray, haze: np.ndarray, width: int, height: int,
+                 light: Light = DAY):
         self.world = world
         self.tex_size = textures.shape[1]
-        self._pack_textures(textures)
-        self.sky_shape = sky.shape[:2]
-        self.sky = np.tile(pack(sky), (3, 1)).ravel()                   # thrice, so that no column is out of range
-        self.haze = pack(haze[0])
         self.vscale = np.asarray(VSCALE, F4)
         self.max_dist = MAX_DIST
         self.fog_start = FOG_START
-        # face brightness by normal id (W, E, N, S) for sunlit / shadowed faces
-        sx, sy = math.cos(SUN_AZIMUTH), math.sin(SUN_AZIMUTH)
-        normals = [(-1, 0), (1, 0), (0, -1), (0, 1)]
-        ce = math.cos(SUN_ELEVATION)
-        self.face_lit = np.asarray([0.66 + 0.42 * max(0.0, (nx * sx + ny * sy)) * ce for nx, ny in normals], F4)
-        self.face_dark = np.asarray([0.50 + 0.07 * (nx * sx + ny * sy) for nx, ny in normals], F4)
+        self.relight(textures, sky, haze, light)
         self.face_in = np.asarray((0.94, 0.88, 1.0, 0.92), F4)          # indoor walls by normal
         self._off_x = np.asarray((-0.13, 0.13, 0.0, 0.0), F4)
         self._off_y = np.asarray((0.0, 0.0, -0.13, 0.13), F4)
@@ -103,13 +119,32 @@ class Renderer:
         self.grid = None
         self.set_resolution(width, height)
 
-    def _pack_textures(self, textures: np.ndarray) -> None:
+    def relight(self, textures: np.ndarray, sky: np.ndarray, haze: np.ndarray, light: Light) -> None:
+        """Another time of day."""
+        self.light = light
+        self._pack_textures(textures, light)
+        self.sky_shape = sky.shape[:2]
+        self.sky = np.tile(pack(sky), (3, 1)).ravel()                   # thrice, so that no column is out of range
+        self.haze = pack(haze[0])
+        # face brightness by normal id (W, E, N, S) for sunlit / shadowed faces
+        sx, sy = math.cos(light.azimuth), math.sin(light.azimuth)
+        facing = [nx * sx + ny * sy for nx, ny in ((-1, 0), (1, 0), (0, -1), (0, 1))]
+        away, toward = light.sun_wall
+        self.face_lit = np.asarray([away + toward * max(0.0, f) * math.cos(light.elevation) for f in facing], F4)
+        self.face_dark = np.asarray([light.dark_wall + 0.07 * f for f in facing], F4)
+        self._view_key = None                                           # it holds the old haze
+
+    def _pack_textures(self, textures: np.ndarray, light: Light) -> None:
         """One flat atlas: every texture as it is, in the shade, and indoors."""
         base = textures.astype(np.float64)
-        for m in (M.LAVA, M.HEARTH):
-            base[int(m)] *= GLOW
-        self.tex = np.concatenate([pack(np.clip(base * tint, 0, 255).astype(np.uint8)).ravel()
-                                   for tint in (np.ones(3), SHADED, INDOORS)])
+        outside = base * np.asarray(light.tone)
+        if light.lamps:
+            for m, (panes, colours) in lamplight(textures).items():
+                outside[int(m)][panes] = colours[panes]
+        outside[int(M.LAVA)] = base[int(M.LAVA)] = base[int(M.LAVA)] * GLOW
+        base[int(M.HEARTH)] *= GLOW
+        self.tex = np.concatenate([pack(np.clip(a, 0, 255).astype(np.uint8)).ravel()
+                                   for a in (outside, outside * SHADED, base * INDOORS)])
         self.variant = len(self.tex) // 3
 
     # ------------------------------------------------------------- utilities
@@ -262,7 +297,7 @@ class Renderer:
         glass = (mat == int(M.STAINED_GLASS)) & face
         # brightness and texture, first in the shade and then in the sun
         light = np.empty((len(d), 2), F4)
-        light[:, 0] = np.where(face, self.face_dark.take(nid), F4(SHADOW_DARKEN / AO_FOOT))
+        light[:, 0] = np.where(face, self.face_dark.take(nid), F4(self.light.shade / AO_FOOT))
         light[:, 1] = np.where(face, self.face_lit.take(nid), F4(1.0 / AO_FOOT))
         light[glass] = 0.97 / AO_FOOT
         lava = mat == int(M.LAVA)
@@ -416,7 +451,8 @@ class Renderer:
         flat = np.right_shift(flags, 6, out=self.flat.reshape(-1)[s])
         self.surface.reshape(-1)[s] = z
         for dcl in decals:
-            self._apply_decal(dcl, light, flat, z, f[0], f[1])
+            if isinstance(dcl, Decal) and dcl.color is None:
+                self._apply_shadow(dcl, light, flat, z, f[0], f[1])
 
         # ---- fog toward the haze gradient, and out as packed colours
         fog = np.subtract(dist, F4(self.fog_start), out=f[7])
@@ -445,7 +481,11 @@ class Renderer:
         g &= G
         out = np.bitwise_or(rb, g, out=self.px.reshape(-1)[s])
         for dcl in decals:
-            if dcl.color is not None:
+            if isinstance(dcl, Glow):
+                self._apply_glow(dcl, out, z, f[0], f[1])
+            elif isinstance(dcl, Stripe):
+                self._apply_stripe(dcl, out, flat, f[0], f[1])
+            elif dcl.color is not None:
                 self._apply_ring(dcl, out, flat, z, f[0], f[1])
 
         # ---- sky pixels
@@ -546,11 +586,10 @@ class Renderer:
         j = np.flatnonzero((dd < d.r * d.r) & (flat == 1) & (np.abs(z - F4(d.z)) < 0.35))
         return j, np.sqrt(dd[j]) / F4(d.r)
 
-    def _apply_decal(self, d: Decal, light, flat, z, wx, wy) -> None:
-        if d.color is None:
-            j, k = self._under(d, flat, z, wx, wy)
-            if len(j):
-                light[j] *= 1 - d.strength * np.minimum((1 - k) * 1.6, 1)
+    def _apply_shadow(self, d: Decal, light, flat, z, wx, wy) -> None:
+        j, k = self._under(d, flat, z, wx, wy)
+        if len(j):
+            light[j] *= 1 - d.strength * np.minimum((1 - k) * 1.6, 1)
 
     def _apply_ring(self, d: Decal, out, flat, z, wx, wy) -> None:
         j, k = self._under(d, flat, z, wx, wy)
@@ -558,6 +597,42 @@ class Renderer:
         if len(j):
             w = U4(max(0.0, min(1.0, d.strength)) * 256)
             out[j] = blend(out[j], U4(256) - w, U4(d.color[0] << 16 | d.color[1] << 8 | d.color[2]), w)
+
+    @staticmethod
+    def _apply_stripe(d: Stripe, out, flat, wx, wy) -> None:
+        """Both edges glow; between them bars run towards the far end."""
+        dx, dy = d.x1 - d.x0, d.y1 - d.y0
+        length = math.hypot(dx, dy)
+        if length < 0.01:
+            return
+        dx, dy = dx / length, dy / length
+        off = np.abs((wy - F4(d.y0)) * F4(dx) - (wx - F4(d.x0)) * F4(dy))
+        j = np.flatnonzero((off < d.half) & (flat == 1))
+        if not len(j):
+            return
+        along = (wx[j] - F4(d.x0)) * F4(dx) + (wy[j] - F4(d.y0)) * F4(dy)
+        k = off[j] / F4(d.half)
+        w = np.where(k > 0.8, F4(1.0), np.where((along - F4(d.march) + k * F4(d.half)) % F4(2.4) < 0.7, F4(0.7), F4(0.22)))
+        w *= F4(max(0.0, min(1.0, d.strength)) * 256)
+        w[(along < 0) | (along > length)] = 0
+        w = w.astype(U4)
+        out[j] = blend(out[j], U4(256) - w, U4(d.color[0] << 16 | d.color[1] << 8 | d.color[2]), w)
+
+    def _apply_glow(self, d: Glow, out, z, wx, wy) -> None:
+        dark = 1.8 * (1 - sum(self.light.tone) / 3)                     # by day nobody notices a fire's light
+        if dark <= 0:
+            return
+        near = (wx - F4(d.x)) ** 2 + (wy - F4(d.y)) ** 2
+        j = np.flatnonzero(near < d.r * d.r)
+        if not len(j):
+            return
+        dd = near[j] + (z[j] - F4(d.z)) ** 2
+        k = np.maximum(F4(0), 1 - dd * F4(1 / (d.r * d.r)))
+        k *= k
+        c = out[j]
+        lit = [np.minimum(((c >> U4(at)) & U4(255)) * (1 + F4(gain * dark) * k), F4(255)).astype(U4) << U4(at)
+               for at, gain in zip((16, 8, 0), d.color, strict=True)]
+        out[j] = lit[0] | lit[1] | lit[2]
 
     # ------------------------------------------------------------- sprites
     def _draw_sprites(self, cam: Camera, sprites, view, scenery) -> None:
@@ -569,7 +644,7 @@ class Renderer:
                 boards.append(s)
         lists = [scenery] if scenery is not None and len(scenery.items) else []
         if boards:
-            lists.append(SpriteList(self.world, boards))
+            lists.append(SpriteList(self.world, boards, self.light.tone))
         draw_sprites(self.px, self.depth, cam, view, lists, self.focal(cam), self.fog, self.max_dist)
 
     # ------------------------------------------------------------- particles

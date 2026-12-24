@@ -12,15 +12,13 @@ import math
 
 import numpy as np
 
-from .config import SUN_AZIMUTH, SUN_ELEVATION
+from .light import DAY, Light
 from .materials import M
 
 # Fraction of the sky image height that lies above the horizon (row of 0 degrees).
 SKY_HORIZON_FRAC = 0.78
 SKY_ELEV_TOP = math.pi / 2          # elevation of sky row 0
 SKY_ELEV_BOTTOM = -math.radians(25)  # elevation of the last sky row
-
-HAZE_COLOR = (172, 190, 214)
 
 
 # ----------------------------------------------------------------------------
@@ -189,14 +187,18 @@ def _timber(s, rng):
     return img
 
 
+def _lattice_window(u, v):
+    """(the window in a timber wall's upper panel, the lattice across it)"""
+    return ((u > 17) & (u < 47) & (v > 9) & (v < 28),
+            (np.abs(((u + v) % 7) - 3.5) < 0.6) | (np.abs(((u - v) % 7) - 3.5) < 0.6))
+
+
 def _timber_window(s, rng):
     img, grain, u, v = _timber_base(s, rng)
-    # window in the upper panel
-    win = (u > 17) & (u < 47) & (v > 9) & (v < 28)
+    win, lattice = _lattice_window(u, v)
     frame = (u > 14) & (u < 50) & (v > 6) & (v < 31) & ~win
     img[frame] = grain[frame] * 1.1
     glass = _mix(_fbm(s, 4, 4, 2, rng), (36, 46, 60), (70, 92, 112))
-    lattice = ((np.abs(((u + v) % 7) - 3.5) < 0.6) | (np.abs(((u - v) % 7) - 3.5) < 0.6))
     img[win] = glass[win]
     img[win & lattice] = (40, 34, 30)
     # warm glow in some panes
@@ -395,16 +397,20 @@ def _chapel_stone(s, rng):
     return _bricks(s, 6, 3, (198, 186, 158), 8, (150, 140, 120), rng, mortar_px=1, grime=0.12)
 
 
-def _stained_glass(s, rng):
-    u, v = _grid(s)
-    img = _bricks(s, 12, 3, (196, 184, 156), 7, (148, 138, 118), rng, mortar_px=1, grime=0.1)
+def _gothic_window(u, v, s):
     cx, top, r = 32.0, 22.0, 13.0
     inside_rect = (np.abs(u - cx) < r) & (v > top) & (v < s - 6)
-    # pointed (gothic) arch from two offset circles
+    # pointed arch from two offset circles
     arch = (v <= top) & (v > top - 2 * r) & \
         (((u - (cx - r * 0.45)) ** 2 + (v - top) ** 2) < (r * 1.45) ** 2) & \
         (((u - (cx + r * 0.45)) ** 2 + (v - top) ** 2) < (r * 1.45) ** 2) & (np.abs(u - cx) < r)
-    win = inside_rect | arch
+    return inside_rect | arch
+
+
+def _stained_glass(s, rng):
+    u, v = _grid(s)
+    img = _bricks(s, 12, 3, (196, 184, 156), 7, (148, 138, 118), rng, mortar_px=1, grime=0.1)
+    win = _gothic_window(u, v, s)
     frame = np.zeros_like(win)
     for du in (-2, -1, 1, 2):
         frame |= np.roll(win, du, axis=0)
@@ -488,10 +494,14 @@ def _marble(s, rng):
     return img
 
 
+def _arrow_slit(u, v):
+    return ((np.abs(u - 32) < 2.5) & (v > 10) & (v < 54)) | ((np.abs(v - 30) < 2.0) & (np.abs(u - 32) < 9))
+
+
 def _castle_window(s, rng):
     u, v = _grid(s)
     img = _bricks(s, 8, 2, (130, 126, 120), 10, (80, 76, 70), rng)
-    slit = ((np.abs(u - 32) < 2.5) & (v > 10) & (v < 54)) | ((np.abs(v - 30) < 2.0) & (np.abs(u - 32) < 9))
+    slit = _arrow_slit(u, v)
     surround = np.zeros_like(slit)
     for d in (-2, 2):
         surround |= np.roll(slit, d, axis=0) | np.roll(slit, d, axis=1)
@@ -850,20 +860,33 @@ def sky_row_elevation(rows: int) -> np.ndarray:
     return np.where(r < hz, above, below)
 
 
-def build_sky(width: int = 1024, height: int = 512, haze_only: bool = False) -> np.ndarray:
+def lamplight(textures: np.ndarray) -> dict:
+    """What lit windows look like: material -> (which texels are panes, their colours)."""
+    size = textures.shape[1]
+    u, v = _grid(size)
+    win, lattice = _lattice_window(u, v)
+    slit, glass = _arrow_slit(u, v), textures[int(M.STAINED_GLASS)].astype(np.float32)
+    candle = 0.78 + 0.22 * np.exp(-(((u - 32) / 11) ** 2 + ((v - 21) / 7) ** 2))[..., None]
+    warm = np.asarray((255, 190, 96), np.float32) * candle
+    return {M.TIMBER_WINDOW: (win & ~lattice, warm),
+            M.CASTLE_WINDOW: (slit, np.broadcast_to(np.asarray((255, 172, 84), np.float32), warm.shape)),
+            M.STAINED_GLASS: (_gothic_window(u, v, size) & (glass.max(-1) > 40), np.minimum(255, glass * 1.35))}
+
+
+def build_sky(width: int = 1024, height: int = 512, haze_only: bool = False, light: Light = DAY) -> np.ndarray:
     """Sky panorama indexed [azimuth column, elevation row, rgb].
 
     Column c covers azimuth 2*pi*c/width (world yaw), row 0 is the zenith and row
     ``height*SKY_HORIZON_FRAC`` is the horizon.  ``haze_only`` returns the plain
-    gradient used as the fog colour (no clouds, sun or mountains).
+    gradient used as the fog colour (no clouds, sun or mountains).  ``light`` is the hour.
     """
     rng = np.random.default_rng(77)
     elev = sky_row_elevation(height)[None, :]                    # (1, H)
     az = (np.arange(width, dtype=np.float32) + 0.5) / width * 2 * math.pi
     az = az[:, None]                                             # (W, 1)
     t = np.clip(elev / (math.pi / 2), 0, 1) ** 0.55
-    zenith = np.asarray((58, 104, 186), np.float32)
-    horizon = np.asarray(HAZE_COLOR, np.float32)
+    zenith = np.asarray(light.zenith, np.float32)
+    horizon = np.asarray(light.horizon, np.float32)
     img = horizon * (1 - t[..., None]) + zenith * t[..., None]
     img = np.broadcast_to(img, (width, height, 3)).copy()
     below = (elev < 0)[0]
@@ -871,25 +894,29 @@ def build_sky(width: int = 1024, height: int = 512, haze_only: bool = False) -> 
     if haze_only:
         return np.clip(img, 0, 255).astype(np.uint8)
 
-    # sun glow and disc
-    sx, sy = math.cos(SUN_AZIMUTH), math.sin(SUN_AZIMUTH)
-    ce, se = math.cos(SUN_ELEVATION), math.sin(SUN_ELEVATION)
+    if light.stars:
+        img += _stars(width, height, light.stars)[..., None]
+
+    # sun (or moon) glow and disc
+    sx, sy = math.cos(light.azimuth), math.sin(light.azimuth)
+    ce, se = math.cos(light.elevation), math.sin(light.elevation)
     dx = np.cos(az) * np.cos(elev)
     dy = np.sin(az) * np.cos(elev)
     dz = np.sin(elev) * np.ones_like(az)
     dot = dx * sx * ce + dy * sy * ce + dz * se
-    glow = np.clip(dot, 0, 1) ** 24
-    img += glow[..., None] * np.asarray((90, 70, 30), np.float32)
-    disc = dot > 0.9993
-    img[disc] = (255, 250, 228)
+    glow = np.clip(dot, 0, 1) ** light.spread
+    img += glow[..., None] * np.asarray(light.glow, np.float32)
+    disc = dot > math.cos(light.disc_size)
+    img[disc] = light.disc
 
     # clouds: tileable along azimuth via value noise on a wide lattice
     cloud_w = width
     n = _cloud_noise(cloud_w, height, rng)
     band = np.clip(elev / 0.2, 0, 1) * np.clip((1.25 - elev) / 0.6, 0, 1)
     cover = np.clip((n - 0.52) / 0.2, 0, 1) * band
-    cloud_col = np.asarray((248, 248, 252), np.float32) * (0.82 + 0.18 * n[..., None])
-    img = img * (1 - cover[..., None] * 0.9) + cloud_col * (cover[..., None] * 0.9)
+    cloud_col = np.asarray(light.cloud, np.float32) * (0.82 + 0.18 * n[..., None])
+    cover = cover[..., None] * light.cover
+    img = img * (1 - cover) + cloud_col * cover
 
     # distant mountain silhouettes near the horizon (hazy)
     prof_rng = np.random.default_rng(5)
@@ -899,11 +926,24 @@ def build_sky(width: int = 1024, height: int = 512, haze_only: bool = False) -> 
         prof += amp * (0.5 + 0.5 * np.sin(np.arange(width) * 2 * math.pi * k / width + phase))
     prof = prof[:, None]
     mount = (elev < prof) & (elev > -0.02)
-    mcol = np.asarray((132, 150, 172), np.float32)
+    mcol = np.asarray(light.hills, np.float32)
     shade = np.clip((prof - elev) / 0.08, 0, 1)
     mixc = horizon * (1 - 0.55 * (1 - shade[..., None] * 0.4)) + mcol * 0.55 * (1 - shade[..., None] * 0.4)
     img = np.where(mount[..., None], mixc, img)
     return np.clip(img, 0, 255).astype(np.uint8)
+
+
+def _stars(w: int, h: int, strength: float) -> np.ndarray:
+    """Some hundred points of light, a few of them bright; as many low in the sky as overhead."""
+    rng = np.random.default_rng(1234)
+    out = np.zeros((w, h), np.float32)
+    n = 900
+    elev = np.arcsin(rng.random(n))                              # evenly over the dome
+    rows = np.searchsorted(-sky_row_elevation(h), -elev)
+    cols = rng.integers(0, w, n)
+    size = 40 + 215 * rng.random(n) ** 5
+    np.maximum.at(out, (cols, np.clip(rows, 0, h - 1)), size * strength)
+    return out
 
 
 def _cloud_noise(w: int, h: int, rng) -> np.ndarray:
