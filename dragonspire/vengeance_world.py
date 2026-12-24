@@ -19,8 +19,18 @@ from .landscape import Prop
 from .materials import M
 
 # who is stuck on which roof
-SOULS = (("greta", 76.6, 70.4), ("finn", 57.0, 81.0), ("monk", 40.5, 61.5), ("tomas", 99.4, 72.6), ("nell", 131.0, 68.2),
-         ("rosalind", 107.4, 62.6))
+SOULS = (("greta", 76.6, 70.4), ("finn", 57.0, 81.0), ("monk", 41.5, 62.4), ("tomas", 99.4, 72.6), ("nell", 131.0, 68.2),
+         ("rosalind", 107.4, 64.4))
+# crates to climb by: who for, the street they start from, and (x, y, height) of each
+WAYS_UP = (("greta", (79.5, 73.7), ((79, 72, 1.4), (79, 71, 2.8), (79, 70, 4.2))),
+           ("finn", (54.5, 84.6), ((54, 83, 1.5), (54, 82, 3.0))),
+           ("tomas", (103.6, 72.7), ((103, 71, 1.4), (103, 70, 2.8), (103, 69, 4.2), (103, 68, 5.6))),
+           ("nell", (125.5, 69.7), ((125, 68, 1.3), (125, 67, 2.6))),
+           ("monk", (45.5, 72.6), ()))
+BELL = (40.5, 61.5)
+LUTE = (50.4, 80.6)                                    # where Finn left it
+CART = ((115.4, 65.9), (107.4, 65.9))                  # where the hay cart stands, and where it is wanted
+FALLEN = (130.4, 67.5)                                 # where one ends up when the bakery roof gives way
 FIRES = ((75.2, 66.0, 3.4), (77.8, 73.0, 3.2), (60.6, 80.2, 3.0), (51.6, 67.6, 3.4), (69.0, 61.0, 3.0), (97.4, 69.0, 3.6),
          (101.6, 76.2, 3.2), (104.4, 61.4, 2.8), (127.6, 67.2, 3.0), (130.2, 80.2, 3.6), (121.0, 62.4, 3.2), (76.4, 89.0, 3.0))
 BUTTS = ((74.8, 69.0), (56.0, 82.8), (54.6, 73.2), (67.0, 62.2), (100.8, 70.2), (109.6, 64.0), (126.6, 71.6), (124.2, 63.8),
@@ -61,7 +71,11 @@ class Grounds:
 def prepare(town) -> Grounds:
     w = town.world
     g = Grounds()
-    g.souls = [Soul(nid, x, y, w.height_at(x, y)) for nid, x, y in SOULS]
+    feet = {nid: foot for nid, foot, _ in WAYS_UP}
+    g.souls = [Soul(nid, x, y, w.height_at(x, y), foot=feet.get(nid)) for nid, x, y in SOULS]
+    for _, _, crates in WAYS_UP:
+        for x, y, height in crates:
+            w.set_cell(x, y, height, M.CRATE, M.CRATE)
     g.fires = [Fire(x, y, w.height_at(x, y), size) for x, y, size in FIRES]
     g.water = [(*WELL, 0.0), (*FOUNTAIN, 0.0)]
     for x, y in BUTTS:
@@ -127,6 +141,12 @@ def _lay_out_the_crater(town, g: Grounds) -> None:
         w.set_rect(int(x) + 2, int(y), int(x) + 5, int(y) + 1, ARENA_FLOOR, M.DARK_STONE, M.SCORCHED)
     for kind, x, y, height in BONES:
         town.props.append(Prop(kind, x, y, ARENA_FLOOR, height))
+
+
+def cave_in(world) -> None:
+    """The middle of the bakery roof comes down into the shop."""
+    for x, y, rubble in ((130, 67, 0.2), (131, 67, 0.75), (130, 68, 0.0), (131, 68, 0.4)):
+        world.set_cell(x, y, rubble, M.CHARRED, M.PLANKS if rubble < 0.1 else M.CHARRED)
 
 
 def crumble(world, stone: Stone) -> None:

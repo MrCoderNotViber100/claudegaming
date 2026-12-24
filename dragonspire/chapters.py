@@ -13,6 +13,7 @@ from .dragon import STUN_BREAK
 from .lair import ARENA, ARENA_FLOOR, ARENA_R, NEST, NEST_FLOOR, PASS
 from .light import GLOAM, NIGHT, SUNRISE
 from .renderer import Glow, Stripe
+from .rescues import rescues
 from .sprites import SpriteInstance
 from .ui.theme import ALARM, CREAM, GOLD
 from .vengeance_world import ROAD_END, ROAD_START, crumble, shatter
@@ -212,6 +213,7 @@ class NightOfFire(Chapter):
         ground = self.tale.ground
         self.blaze = Blaze(ground.fires, ground.souls, ground.water)
         self.blaze.load(data)
+        self.back = None                                         # whom one carries
         self.told = 0
         self.hint_in = 7.0
         self.taken = False
@@ -220,9 +222,25 @@ class NightOfFire(Chapter):
             if s.safe:
                 self._settle(self.tale.add(s.id, words.REFUGE))
             else:
-                self.tale.add(s.id, (s.x, s.y), z=s.z, job="wave", face=math.atan2(80 - s.y, 72 - s.x)).carries = 40.0
+                self.stand(s)
+        self.rescues = rescues(self, data.get("rescues"))
+        for r in self.rescues.values():
+            if not r.soul.safe:                                  # some may have come to another place
+                self.tale.move(r.person, r.soul.x, r.soul.y, r.soul.z, face=r.person.facing, job="wave")
         self.place(*self.start)
         self.her(74.0, 20.0, 34.0, Raid((84.0, 72.0), radius=36.0, height=31.0, pause=8.5, first=6.0)).begin()
+
+    def stand(self, soul) -> None:
+        """Up there, waving."""
+        self.tale.add(soul.id, (soul.x, soul.y), z=soul.z, job="wave", face=math.atan2(80 - soul.y, 72 - soul.x)).carries = 40.0
+
+    @property
+    def hands_full(self) -> bool:
+        return self.back is not None
+
+    @property
+    def pace(self) -> float:
+        return 1.0 if self.back is None else 0.78
 
     def _settle(self, npc) -> None:
         n = sum(s.safe for s in self.blaze.souls)
@@ -262,6 +280,10 @@ class NightOfFire(Chapter):
                 if g.rng.random() < dt * 5:
                     g.particles.emit(f.x, f.y, f.z + f.size * 0.6, 1, (255, 190, 80), color_end=(150, 40, 10), speed=0.9,
                                      life=1.8, spread=f.size * 0.3, up=2.0, size=0.05)
+        for r in self.rescues.values():
+            if not r.soul.safe:
+                r.update(dt)
+                r.asked = r.asked or r.near() < 13.0
         self._cries(dt)
         if self.tale.stage == 1 and b.all_safe:
             self.tale.go(2)
@@ -281,7 +303,7 @@ class NightOfFire(Chapter):
         left = [n for n in g.npcs if any(s.id == n.id and not s.safe for s in self.blaze.souls)]
         if left:
             n = min(left, key=lambda n: math.hypot(n.x - p.x, n.y - p.y))
-            n.say(words.SOUL_CALLS[n.id], 4.0)
+            n.say(self.rescues[n.id].call(), 4.0)
 
     def _hiss(self, fire) -> None:
         g = self.game
@@ -293,11 +315,10 @@ class NightOfFire(Chapter):
         g, tale = self.game, self.tale
         self.blaze.save(soul)
         g.state.stats["saved"] = self.blaze.saved
-        npc = g.npc(soul.id)
+        npc = g.npc(soul.id) or tale.add(soul.id, words.REFUGE)
         tale.blink = 0.7
-        if npc is not None:
-            self._settle(npc)
-            npc.barks, npc.carries = ("Thank you! Thank you!", "Is everybody down?"), 12.0
+        self._settle(npc)
+        npc.barks, npc.carries = ("Thank you! Thank you!", "Is everybody down?"), 12.0
         g.add_toast(words.SOUL_THANKS[soul.id], CREAM, 5.0)
         g.callouts.append([f"{words.SOUL_NAMES[soul.id].upper()} IS SAFE", 1.6])
         g.sfx("checkpoint")
@@ -319,6 +340,8 @@ class NightOfFire(Chapter):
         self.blaze.fill()
 
     def player_events(self, events) -> None:
+        if self.back is not None and "land_hard" in events:
+            self.back.jolt()
         if any(e in ("land_hard", "splash", "death") for e in events) and self.blaze.spill():
             self.game.add_toast("The bucket spills!", CREAM, 2.5)
 
@@ -337,21 +360,26 @@ class NightOfFire(Chapter):
         super().rise()
         self.blaze.again()
         self.blaze.spill()
+        for r in self.rescues.values():
+            r.again()
 
     # ------------------------------------------------------------- showing
     def targets(self):
         from .game import Interactable
+        if self.hands_full:
+            return
         p, b = self.game.player, self.blaze
-        soul, fire, water = b.soul_near(p), b.fire_near(p), b.water_near(p)
+        fire, water = b.fire_near(p), b.water_near(p)
 
         def far(x, y) -> float:
             """Nearer, and in front of one, comes first."""
             d = math.hypot(x - p.x, y - p.y)
             return d - 0.9 * ((x - p.x) * math.cos(p.yaw) + (y - p.y) * math.sin(p.yaw)) / max(d, 0.3)
         found = []
-        if soul is not None:
-            found.append((far(soul.x, soul.y), Interactable(soul.id, f"Bring {words.SOUL_NAMES[soul.id]} down", lambda: self.rescue(soul),
-                                                            "Before the roof goes")))
+        for r in self.rescues.values():
+            for x, y, z, reach, prompt, how, action in ([] if r.soul.safe else r.reach() + r.things()):
+                if math.hypot(x - p.x, y - p.y) < reach and abs(z - p.z) < 1.5:
+                    found.append((far(x, y), Interactable(r.soul.id, prompt, action, how)))
         if fire is not None and b.bucket:
             found.append((far(fire.x, fire.y), Interactable("fire", "Empty the bucket on the fire", lambda: self.douse(fire))))
         if water is not None and not b.bucket:
@@ -367,8 +395,18 @@ class NightOfFire(Chapter):
             x, y = self.tale.ground.pip
             return [(x, y, GOLD, "Pip"), *self.her_mark()]
         left = sorted((s for s in self.blaze.souls if not s.safe), key=lambda s: math.hypot(s.x - p.x, s.y - p.y))
-        out = [(s.x, s.y, GOLD if i == 0 else (240, 170, 90), words.SOUL_NAMES[s.id] if i == 0 else "") for i, s in enumerate(left)]
-        if not self.blaze.bucket and g.player.alive:
+        out = []
+        for i, s in enumerate(left):
+            x, y, name = s.x, s.y, words.SOUL_NAMES[s.id]
+            if i == 0 and s.foot is not None and p.z < s.z - 1.8 and math.hypot(x - p.x, y - p.y) < 30:
+                (x, y), name = s.foot, f"{name}: the way up"
+            out.append((x, y, GOLD if i == 0 else (240, 170, 90), name if i == 0 else ""))
+        if self.back is not None:
+            out.clear()
+        for r in self.rescues.values():
+            if r.asked and not r.soul.safe and (r.near() < 26.0 if self.back is None else r is self.back):
+                out += [(x, y, (250, 224, 150), name) for x, y, name in r.marks()]
+        if not self.blaze.bucket and g.player.alive and self.back is None:
             x, y, _ = min(self.blaze.water, key=lambda w: math.hypot(w[0] - p.x, w[1] - p.y))
             out.append((x, y, (110, 170, 230), ""))
         return out + self.her_mark()
@@ -385,7 +423,7 @@ class NightOfFire(Chapter):
             if visible(f.x, f.y):
                 img = flames[int(self.time * FLAME_RATE + i * 5) % len(flames)]
                 out.append(SpriteInstance(f.x, f.y, f.z - 0.1, 1.6 * min(1.0, f.life), img, fullbright=True))
-        return out
+        return out + [s for r in self.rescues.values() for s in r.sprites() if visible(s.x, s.y)]
 
     def decals(self) -> list:
         fires = [(f.x, f.y, f.z, f.size) for f in self.blaze.burning] + [(f.x, f.y, f.z, 1.4) for f in self.game.fire_patches]
@@ -395,13 +433,13 @@ class NightOfFire(Chapter):
         b = self.blaze
         out = [("The blaze", b.level / 100.0, (230, 96, 24) if b.level < 75 else (240, 40, 20),
                 "The town is burning down!" if b.level >= 75 else f"{len(b.burning)} fires burning")]
-        return out
+        return out + [bar for r in self.rescues.values() if not r.soul.safe for bar in r.bars()]
 
     def held(self):
-        return "bucket", float(self.blaze.bucket)
+        return ("tomas", 0.0) if self.back is not None else ("bucket", float(self.blaze.bucket))
 
     def to_dict(self) -> dict:
-        return self.blaze.to_dict()
+        return {**self.blaze.to_dict(), "rescues": {name: r.to_dict() for name, r in self.rescues.items()}}
 
 
 # ------------------------------------------------------------------ II. counsel

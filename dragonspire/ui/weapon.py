@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 import pygame
 
@@ -216,6 +217,27 @@ def _bucket_image(full: bool) -> pygame.Surface:
     return s
 
 
+@lru_cache(maxsize=1)
+def _old_arms() -> pygame.Surface:
+    """Two thin arms round one's neck, seen from between them."""
+    s = pygame.Surface((560, 230), pygame.SRCALPHA)
+    robe, shade, fold, skin, skin_dark = (96, 78, 112), (62, 50, 76), (124, 104, 142), (222, 178, 146), (178, 132, 104)
+    for side in (-1, 1):
+        def at(x, y, side=side):
+            return 280 + side * x, y
+        pygame.draw.polygon(s, shade, [at(280, 40), at(280, 175), at(96, 160), at(60, 112), at(110, 84)])
+        pygame.draw.polygon(s, robe, [at(280, 46), at(280, 150), at(100, 146), at(68, 112), at(114, 90)])
+        for k in range(3):
+            pygame.draw.line(s, fold, at(262 - 40 * k, 66 + 10 * k), at(150 - 20 * k, 104 + 6 * k), 3)
+        pygame.draw.polygon(s, fold, [at(114, 88), at(66, 110), at(74, 120), at(120, 98)])
+        pygame.draw.polygon(s, skin_dark, [at(74, 106), at(96, 146), at(18, 142), at(0, 120), at(20, 104)])
+        pygame.draw.polygon(s, skin, [at(72, 106), at(90, 138), at(20, 136), at(4, 118), at(22, 104)])
+        for k in range(4):                                       # fingers holding on
+            pygame.draw.line(s, skin_dark, at(12 - 9 * k * 0.9, 112 + 7 * k), at(-24 - 2 * k, 118 + 7 * k), 9)
+            pygame.draw.line(s, skin, at(12 - 9 * k * 0.9, 111 + 7 * k), at(-23 - 2 * k, 117 + 7 * k), 6)
+    return s
+
+
 def draw_held(game, what: str, amount: float, surf) -> None:
     """Both hands round an egg, or a bucket at one's side.  ``amount``: how far it stirs, or how full it is."""
     if what == "blade":
@@ -237,6 +259,9 @@ def draw_held(game, what: str, amount: float, surf) -> None:
                                 (110 + 14 * r, 60 + 20 * r, 170 - 28 * r, 230 - 40 * r))
         img = img.copy()
         img.blit(glow, (0, 0))
+    elif what == "tomas":
+        img = _old_arms()
+        x, y = W / 2 + sway * 8, H * 0.87 + abs(sway) * 16
     else:
         img = _bucket_image(amount > 0.5)
         x, y = W * 0.855 + sway * 9, H * 0.90 + abs(math.sin(p.bob_phase * 0.5)) * p.bob_amount * 12

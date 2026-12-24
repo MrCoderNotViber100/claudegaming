@@ -58,8 +58,10 @@ def way_out(stripe, x: float, y: float, world=None, z: float = 0.0):
 
     def cost(way) -> float:
         far, (dx, dy) = way
-        blocked = world is not None and max(world.height_at(x + dx * k, y + dy * k) for k in (far * 0.5, far, far + 0.6)) > z + 1.3
-        return far + 8.0 * blocked
+        if world is None:
+            return far
+        ground = [world.height_at(x + dx * k, y + dy * k) for k in (far * 0.5, far, far + 0.6)]
+        return far + 8.0 * (max(ground) > z + 1.3) + 5.0 * (min(ground) < z - 4.2)
     return min(ways, key=cost)[1]
 
 
@@ -193,11 +195,11 @@ class Raid:
     def begin(self, d) -> None:
         self.plan, self.a = "circle", math.atan2(d.y - self.cy, d.x - self.cx)
 
-    def lure(self, x: float, y: float) -> None:
-        """Something loud over there: that is where she goes next."""
+    def lure(self, x: float, y: float, within: float = 1.0) -> None:
+        """Something loud over there: that is where she goes next, ``within`` seconds."""
         self._lure = (x, y)
         if self.plan == "circle":
-            self.wait = min(self.wait, 1.0)
+            self.wait = min(self.wait, within)
 
     def think(self, d, dt: float, world, player, ev: list) -> None:
         if self.plan == "circle":

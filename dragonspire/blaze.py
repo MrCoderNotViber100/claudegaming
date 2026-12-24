@@ -34,6 +34,7 @@ class Soul:
     y: float
     z: float
     safe: bool = False
+    foot: tuple | None = None  # where the way up begins
 
 
 def _near(p, things, reach: float, height: float):
@@ -106,6 +107,10 @@ class Blaze:
         for f in self.fires:
             if not f.burning and f.wet <= 0 and math.hypot(f.x - x, f.y - y) < 2.4:
                 f.burning, f.age = True, 0.0
+
+    def relieve(self, by: float) -> None:
+        """Help has come from outside; or, below nothing, a new misfortune."""
+        self._change(-by)
 
     def again(self) -> None:
         self.level = min(self.level, AGAIN)

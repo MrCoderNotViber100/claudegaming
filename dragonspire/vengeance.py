@@ -131,6 +131,14 @@ class Vengeance:
         g.npc_art.prepare([npc])
         return npc
 
+    def dismiss(self, npc) -> None:
+        """Take somebody out of the picture."""
+        g = self.game
+        if npc is not None:
+            if npc.collider is not None:
+                g.world.remove_collider(npc.collider)
+            g.npcs.remove(npc)
+
     def move(self, npc: NPC, x: float, y: float, z: float | None = None, face: float = 0.0, job: str = "idle") -> None:
         """Put somebody somewhere else, now."""
         x, y = self.game.find_spot(x, y) if z is None else (x, y)

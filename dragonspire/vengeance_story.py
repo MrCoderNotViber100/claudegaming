@@ -15,13 +15,29 @@ CAST_BY_ID = {c[0]: c for c in CAST}
 # ------------------------------------------------------------------- the quest
 SOUL_NAMES = {"greta": "Greta", "finn": "Finn", "monk": "Brother Anselm", "tomas": "Old Tomas", "nell": "Nell",
               "rosalind": "Rosalind"}
-SOUL_CALLS = {"greta": "Up here! On the tavern! The stairs are gone!", "finn": "Help! I can carry a tune but not a ladder!",
-              "monk": "The bell tower! I only came up to ring the alarm!", "tomas": "Here! On the library! Mind the books!",
-              "nell": "The bakery's alight and I'm on top of it!", "rosalind": "Over here! It's getting hot up here!"}
+# what keeps each of them up there: what they shout before and after it is seen to, what they answer when one simply
+# wants to take them along, and what E would do and why
+RESCUES = {
+    "greta": {"call": "Up here, on the tavern! I'm not walking through THAT!", "ready": "Is it out? Is it really out?",
+              "no": "Through the fire? Put it out first!", "why": "Greta will not walk through fire", "how": "Put out what burns on her roof"},
+    "finn": {"call": "My lute! It's on the next roof! I'm not leaving without it!", "ready": "Is that my lute? You beauty!",
+             "no": "Leave me. Save the lute. No, wait - save both!", "why": "Finn will not come without his lute",
+             "how": "It lies on the next roof, to the west"},
+    "monk": {"call": "They can't hear us on the farms! Come and take the other rope!", "ready": "They heard! Now I'd like to live, please!",
+             "why": "Ring the bell with Brother Anselm", "hurry": "Before she gets here"},
+    "tomas": {"call": "Here! On the library! I'm eighty-one! I don't climb!", "ready": "Here! On the library! I'm eighty-one! I don't climb!",
+              "why": "Take Old Tomas on your back", "how": "It takes both hands. No running", "ouch": "Old Tomas: \"I felt that in teeth I no longer have.\"",
+              "story": ("Old Tomas: \"Look at her. She's circling.\"", "Old Tomas: \"They only circle when they are looking for something.\"",
+                        "Old Tomas: \"I had a book about it. It was on the shelf above the fire.\"")},
+    "nell": {"call": "The bakery's alight and I'm on top of it!", "ready": "It's moving! The roof is MOVING!", "hurry": "Now!",
+             "fallen": "In here! Inside! I'm all right! I think I'm all right!"},
+    "rosalind": {"call": "I can't climb, but I can jump! The hay cart! Push it under me!", "ready": "", "no": "Not down there! Bring me the cart!",
+                 "why": "Rosalind will not climb. She will jump", "how": "Push the hay cart below her, on the street side",
+                 "leap": "Mind yourself!"}}
 SOUL_THANKS = {"greta": "Greta: \"Never mind the roof. Roofs I can buy.\"",
                "finn": "Finn: \"I'm putting you in every verse. Every single one.\"",
-               "monk": "Brother Anselm: \"I rang it. I kept ringing it. Did they hear?\"",
-               "tomas": "Old Tomas: \"She is circling. Dragons circle when they are looking for something.\"",
+               "monk": "Brother Anselm: \"They heard. God forgive me, so did she.\"",
+               "tomas": "Old Tomas: \"Put me by the door. I want to see what she does when she finds nothing.\"",
                "nell": "Nell: \"Has anybody seen the little ones? Has anybody seen Pip?\"",
                "rosalind": "Rosalind: \"I sewed Pip a kite for the feast. Red, so that everyone would see it.\""}
 

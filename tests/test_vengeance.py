@@ -150,6 +150,8 @@ def test_bringing_somebody_down_from_a_roof(game):
     t = begin(game)
     blaze = t.chapter.blaze
     soul = blaze.souls[0]
+    for f in t.chapter.rescues[soul.id].fires():                # she will not walk through fire
+        f.burning = False
     frames(game)
     who = game.npc(soul.id)
     assert who is not None and abs(who.z - soul.z) < 0.1

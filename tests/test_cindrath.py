@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from dragonspire.cindrath import (CHARGE_DAMAGE, MAX_HP, RUN_DAMAGE, Cindrath, Duel, Raid, Stone, Watch, beside)
+from dragonspire.cindrath import (CHARGE_DAMAGE, MAX_HP, RUN_DAMAGE, Cindrath, Duel, Raid, Stone, Watch, beside, way_out)
 from dragonspire.dragon import Dragon
 from dragonspire.materials import M
 from dragonspire.world import World
@@ -559,3 +559,14 @@ def test_who_hides_from_her_is_soon_looked_for_from_elsewhere():
     assert "takeoff" in ks
     ks = kinds(run(d, w, p, 6.0))
     assert "aim" in ks and "warn" not in ks and "fireball" not in ks
+
+
+def test_the_way_out_does_not_lead_over_a_cliff():
+    """On a roof one is sent the longer way round rather than over the edge."""
+    w = World(60, 60)
+    w.set_rect(10, 10, 31, 40, 7.0)
+    stripe = (30.0, 5.0, 30.0, 45.0, 2.2)                      # along the eastern edge
+    dx, _ = way_out(stripe, 30.3, 25.0, w, 7.0)
+    assert dx < 0
+    dx, _ = way_out(stripe, 30.3, 25.0, None, 7.0)
+    assert dx > 0

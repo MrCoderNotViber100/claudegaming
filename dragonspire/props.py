@@ -210,6 +210,61 @@ def draw_cart() -> pygame.Surface:
     return s
 
 
+def draw_hay_cart() -> pygame.Surface:
+    """A farm cart with hay enough to jump into."""
+    rng = random.Random(8)
+    s = _surf(132, 92)
+    hay = ((150, 112, 50), (196, 152, 72), (226, 188, 98), (246, 218, 138))
+    for _ in range(900):
+        x = rng.gauss(64, 24)
+        top = 12 + ((x - 64) / 27) ** 2 * 9
+        y = rng.uniform(top, 52)
+        if not 10 < x < 118:
+            continue
+        a, m = rng.gauss(0.0, 0.7), rng.uniform(4, 9)
+        c = hay[min(3, max(0, int(3.6 - (y - top) / 14 + rng.uniform(-0.8, 0.8))))]
+        pygame.draw.line(s, c, (x - m * math.cos(a), y - m * math.sin(a)), (x + m * math.cos(a), y + m * math.sin(a)), 1)
+    wood, light, dark = (112, 76, 44), (146, 104, 62), (66, 44, 28)
+    pygame.draw.polygon(s, wood, [(10, 42), (118, 42), (112, 62), (16, 62)])
+    for y in (47, 54):
+        pygame.draw.line(s, dark, (12, y), (116, y), 1)
+    pygame.draw.line(s, light, (10, 42), (118, 42), 2)
+    for x in (18, 46, 78, 108):
+        pygame.draw.line(s, dark, (x, 34), (x, 62), 4)
+        pygame.draw.line(s, light, (x - 1, 34), (x - 1, 62), 1)
+    pygame.draw.line(s, wood, (112, 58), (131, 74), 5)
+    for cx in (36, 92):
+        pygame.draw.circle(s, dark, (cx, 70), 21)
+        pygame.draw.circle(s, wood, (cx, 70), 20, 5)
+        pygame.draw.circle(s, light, (cx, 70), 20, 1)
+        for i in range(8):
+            a = i * math.pi / 4 + 0.2
+            pygame.draw.line(s, wood, (cx, 70), (cx + 16 * math.cos(a), 70 + 16 * math.sin(a)), 3)
+        pygame.draw.circle(s, light, (cx, 70), 4)
+    return s
+
+
+def draw_lute() -> pygame.Surface:
+    """Finn's lute, leaning on nothing much."""
+    s = _surf(64, 96)
+    neck, dark, body, light = (92, 58, 34), (58, 36, 22), (178, 118, 60), (224, 170, 98)
+    pygame.draw.line(s, neck, (34, 52), (46, 12), 7)
+    pygame.draw.line(s, (132, 90, 54), (33, 52), (45, 12), 2)
+    pygame.draw.line(s, neck, (46, 12), (58, 16), 6)
+    for i in range(4):
+        pygame.draw.circle(s, (226, 204, 160), (48 + 3 * i, 9 + i), 1)
+    pygame.draw.ellipse(s, dark, (7, 38, 44, 54))
+    pygame.draw.ellipse(s, body, (9, 40, 40, 50))
+    pygame.draw.ellipse(s, light, (13, 43, 26, 34))
+    pygame.draw.ellipse(s, body, (17, 46, 26, 34))
+    pygame.draw.circle(s, dark, (30, 60), 7)
+    pygame.draw.circle(s, (232, 196, 120), (30, 60), 8, 1)
+    pygame.draw.line(s, dark, (18, 78), (36, 82), 3)
+    for i in range(3):
+        pygame.draw.line(s, (244, 232, 200), (22 + 4 * i, 79 + i), (43 + 2 * i, 13), 1)
+    return s
+
+
 def draw_bones(seed: int = 0) -> pygame.Surface:
     rng = random.Random(seed)
     s = _surf(56, 24)
@@ -644,6 +699,8 @@ def build_prop_images() -> dict:
         "scarecrow": [SpriteImage.from_surface(draw_scarecrow())],
         "sign": [SpriteImage.from_surface(draw_sign())],
         "cart": [SpriteImage.from_surface(draw_cart())],
+        "hay_cart": [SpriteImage.from_surface(draw_hay_cart())],
+        "lute": [SpriteImage.from_surface(draw_lute())],
         "maypole": [SpriteImage.from_surface(draw_maypole())],
         "apple_tree": [SpriteImage.from_surface(draw_apple_tree(i)) for i in range(3)],
         "beehive": [SpriteImage.from_surface(draw_beehive())],
