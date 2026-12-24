@@ -44,6 +44,7 @@ from .ui import hud, screens, weapon  # noqa: E402
 from .ui.dialogue_box import DialogueScene  # noqa: E402
 from .ui.theme import ALARM, CREAM, GOLD, rich  # noqa: E402
 from .ui.toasts import Toasts  # noqa: E402
+from .keepsakes import Basket  # noqa: E402
 from .lair import ARENA_FLOOR, ARENA_R  # noqa: E402
 from .vengeance import Vengeance  # noqa: E402
 from .worldgen import MAP_VERSION, build_eldmoor, in_old_crags  # noqa: E402
@@ -112,6 +113,7 @@ class Game:
         self.audio = Audio(enabled=not headless, warm=not headless)
         self.particles = Particles()
         self.tracker: QuestTracker | None = None
+        self.basket: Basket | None = None       # by the fire in the great hall
         self.trial = None
         self.amb_timer = 3.0
         self.bell_cooldown = 0.0
@@ -178,6 +180,7 @@ class Game:
             self.state.notices.clear()
         self._install_hooks()
         self.tracker = QuestTracker(self.town, self.state) if tale is None else None
+        self.basket = next((Basket(self, p) for p in self.town.props if p.kind == "covered_basket"), None)
         self.trial = None
         self.particles.clear()
         self._bell_target = Interactable("Chapel bell", "Ring the bell", self.ring_bell, "The Silent Bell")
@@ -977,6 +980,8 @@ class Game:
         p = self.player
         if self.tale is not None:
             yield from self.tale.chapter.targets()
+        if self.basket is not None and self.basket.within_reach():
+            yield Interactable("basket", "Lift the cloth", self.basket.lift_the_cloth, "A basket, set where it is warm")
         if self.tracker is not None and self.tracker.bell_in_reach(p):
             yield self._bell_target
         for b in self.ballistae:
@@ -1032,6 +1037,8 @@ class Game:
         self.shake = max(0.0, self.shake - dt * 1.8)
         self.particles.update(dt, self.world)
         self._ambience(dt)
+        if self.basket is not None:
+            self.basket.update(dt)
         self._drain_notices()
         self.toasts.update(dt)
         if not p.alive:

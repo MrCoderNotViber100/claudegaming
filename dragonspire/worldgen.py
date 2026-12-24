@@ -32,6 +32,8 @@ from .landscape import Prop, crenellate, smooth_noise
 from .materials import M
 from .world import World
 
+HEARTH = (56.2, 50.7, 0.3)             # a warm place on the floor of the great hall
+
 MAP_W, MAP_H = 232, 180
 MAP_VERSION = 2               # 2: the crater moved north-east and the land grew
 TOWN = (34, 40, 138, 100)      # outer walls: x0, y0, x1, y1
@@ -359,6 +361,7 @@ class _Builder:
         w.inner[73, 49:51] = M.HEARTH
         hall["lights"] += [(55.3, 50.0, 3.0, 0.7), (72.7, 50.0, 3.0, 0.7), (64.0, 54.0, 3.5, 0.9), (64.0, 47.5, 3.0, 0.5)]
         self.props.append(Prop("throne", 64.0, 46.5, 0.6, 1.9, 0.35))
+        self.props.append(Prop("covered_basket", *HEARTH, 0.8))
         for (cx, cy) in ((61.5, 46.6), (66.5, 46.6)):
             self.props.append(Prop("candle", cx, cy, float(w.floor[int(cx), int(cy)]), 0.9, 0.0))
         for tx in (56, 70):

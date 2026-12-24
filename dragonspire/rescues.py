@@ -282,6 +282,7 @@ class GivingWay(Rescue):
         if self.left <= 0:
             x, y, z = s.x, s.y, s.z
             self.fallen = True
+            g.state.set_flag("bakery_fell")
             self._under_the_beams()
             if self.person is not None:
                 self.chapter.tale.move(self.person, s.x, s.y, s.z, face=math.pi / 2, job="cower")

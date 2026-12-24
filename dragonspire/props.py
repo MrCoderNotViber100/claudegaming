@@ -244,6 +244,31 @@ def draw_hay_cart() -> pygame.Surface:
     return s
 
 
+def draw_covered_basket() -> pygame.Surface:
+    """Wicker, and a cloth over something round."""
+    rng = random.Random(4)
+    s = _surf(96, 84)
+    dark, mid, light = (92, 62, 34), (146, 102, 58), (190, 144, 88)
+    pygame.draw.arc(s, dark, (14, 2, 68, 84), 0.25, math.pi - 0.25, 6)
+    pygame.draw.arc(s, light, (15, 3, 66, 82), 0.3, math.pi - 0.3, 2)
+    pygame.draw.polygon(s, dark, [(8, 42), (88, 42), (78, 82), (18, 82)])
+    for row in range(6):
+        y = 45 + row * 6
+        inset = row * 1.7
+        for i in range(9):
+            x0 = 9 + inset + i * (78 - 2 * inset) / 9
+            pygame.draw.ellipse(s, light if (i + row) % 2 else mid, (x0, y, (78 - 2 * inset) / 9 + 1, 6))
+    wool, shade, fold = (196, 188, 170), (150, 140, 124), (222, 216, 200)
+    pygame.draw.ellipse(s, shade, (12, 14, 72, 42))
+    pygame.draw.ellipse(s, wool, (14, 12, 68, 38))
+    pygame.draw.polygon(s, wool, [(10, 38), (86, 38), (92, 52), (74, 48), (60, 56), (44, 48), (28, 57), (16, 49), (4, 54)])
+    pygame.draw.ellipse(s, fold, (26, 14, 34, 16))
+    for _ in range(9):
+        x = rng.randint(16, 78)
+        pygame.draw.line(s, shade, (x, rng.randint(26, 36)), (x + rng.randint(-5, 5), 48), 1)
+    return s
+
+
 def draw_lute() -> pygame.Surface:
     """Finn's lute, leaning on nothing much."""
     s = _surf(64, 96)
@@ -700,6 +725,7 @@ def build_prop_images() -> dict:
         "sign": [SpriteImage.from_surface(draw_sign())],
         "cart": [SpriteImage.from_surface(draw_cart())],
         "hay_cart": [SpriteImage.from_surface(draw_hay_cart())],
+        "covered_basket": [SpriteImage.from_surface(draw_covered_basket())],
         "lute": [SpriteImage.from_surface(draw_lute())],
         "maypole": [SpriteImage.from_surface(draw_maypole())],
         "apple_tree": [SpriteImage.from_surface(draw_apple_tree(i)) for i in range(3)],

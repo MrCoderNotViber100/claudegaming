@@ -16,7 +16,8 @@ from .renderer import Glow, Stripe
 from .rescues import rescues
 from .sprites import SpriteInstance
 from .ui.theme import ALARM, CREAM, GOLD
-from .vengeance_world import ROAD_END, ROAD_START, crumble, shatter
+from .keepsakes import Orphan
+from .vengeance_world import PYRE, ROAD_END, ROAD_START, crumble, shatter
 
 EGG = "dragon_egg"                            # in the pack, while it is in one's arms
 SHARP = 270.0                                 # of her strength that one fall costs her, once Bram has seen to the sword
@@ -176,6 +177,16 @@ class Chapter:
         gold = getattr(mind, "baited", False)
         pulse = 0.62 + 0.22 * math.sin(self.time * 9.0)
         return [Stripe(*mind.stripe[:4], mind.stripe[4], SAFE_GOLD if gold else FIRE_ORANGE, pulse, march=self.time * 7.0)]
+
+    def unheard(self, but=None) -> list:
+        """Marks for those who have something to say and have not been asked."""
+        return [(n.x, n.y, (150, 200, 240), "") for n in self.game.npcs
+                if n.dialogue and n is not but and not self.game.state.flag("heard:" + n.dialogue)]
+
+    def straw(self, visible) -> list:
+        """What is left of the dragon that they burned before the other one came."""
+        x, y = PYRE
+        return [SpriteInstance(x, y, 0.0, 1.05, self.game.prop_images["straw_dragon"][1])] if visible(x, y) else []
 
     def flame_glows(self, spots) -> list:
         """Light on the walls round the nearest of some fires (x, y, z, size)."""
@@ -423,7 +434,7 @@ class NightOfFire(Chapter):
             if visible(f.x, f.y):
                 img = flames[int(self.time * FLAME_RATE + i * 5) % len(flames)]
                 out.append(SpriteInstance(f.x, f.y, f.z - 0.1, 1.6 * min(1.0, f.life), img, fullbright=True))
-        return out + [s for r in self.rescues.values() for s in r.sprites() if visible(s.x, s.y)]
+        return out + self.straw(visible) + [s for r in self.rescues.values() for s in r.sprites() if visible(s.x, s.y)]
 
     def decals(self) -> list:
         fires = [(f.x, f.y, f.z, f.size) for f in self.blaze.burning] + [(f.x, f.y, f.z, 1.4) for f in self.game.fire_patches]
@@ -476,11 +487,13 @@ class QuietHour(Chapter):
     def held(self):
         return "egg", 0.0
 
+    def sprites(self, cam, visible) -> list:
+        return self.straw(visible)
+
     def markers(self) -> list:
         h = self.game.npc("hilde")
         out = [(h.x, h.y, GOLD, "Captain Hilde")] if h is not None else []
-        return out + [(n.x, n.y, (150, 200, 240), "") for n in self.game.npcs      # who has not been heard yet
-                      if n.dialogue and n is not h and not self.game.state.flag("heard:" + n.dialogue)]
+        return out + self.unheard(h)
 
 
 # ------------------------------------------------------------------ III. the pass
@@ -980,11 +993,36 @@ class Aftermath(Chapter):
         for f in self.tale.ground.fires:
             f.burning = False
         self.ending = "mercy" if g.state.flag("mercy") else "vengeance"
-        self.tale.cast(words.FOLK_AFTER)
+        self.tale.cast({**words.FOLK_AFTER, **words.FOLK_AFTER_BY[self.ending]})
         for n in g.npcs:
             n.barks = words.BARKS_AFTER[self.ending]
+        self.egg = Orphan(g) if self.ending == "vengeance" else None
         self.place(*self.start)
         g.audio.play_music("town" if self.ending == "mercy" else "lament")
+
+    def update(self, dt: float) -> None:
+        super().update(dt)
+        if self.egg is not None:
+            self.egg.update(dt)
+
+    def targets(self):
+        if self.egg is not None and self.egg.within_reach():
+            from .game import Interactable
+            yield Interactable("egg", "Put a hand on the egg", lambda: self.egg.touch(self), "It is still warm")
+
+    def markers(self) -> list:
+        out = self.unheard()
+        if self.egg is not None and not self.game.state.flag("knocked"):
+            out.insert(0, (self.egg.x, self.egg.y, GOLD, "The great hall"))
+        return out
+
+    def sprites(self, cam, visible) -> list:
+        if self.egg is not None:
+            return self.straw(visible) + [self.egg.sprite()]
+        pip = self.game.npc("pip")                               # he has kept both halves
+        halves = self.game.prop_images["open_egg"]
+        return [SpriteInstance(pip.home[0] + 0.9, pip.home[1] - 0.5, 0.0, 0.42, halves[0]),
+                SpriteInstance(pip.home[0] + 0.55, pip.home[1] - 0.85, 0.0, 0.24, halves[1])] if pip is not None else []
 
 
 CHAPTERS = {1: NightOfFire, 2: NightOfFire, 3: QuietHour, 4: AshenPass, 5: FathersBones, 6: FathersBones, 7: Aftermath}

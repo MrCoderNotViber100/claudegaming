@@ -27,6 +27,7 @@ WAYS_UP = (("greta", (79.5, 73.7), ((79, 72, 1.4), (79, 71, 2.8), (79, 70, 4.2))
            ("tomas", (103.6, 72.7), ((103, 71, 1.4), (103, 70, 2.8), (103, 69, 4.2), (103, 68, 5.6))),
            ("nell", (125.5, 69.7), ((125, 68, 1.3), (125, 67, 2.6))),
            ("monk", (45.5, 72.6), ()))
+PYRE = (64.2, 75.6)                                    # where Eldmoor burns the Ash-Wing in straw
 BELL = (40.5, 61.5)
 LUTE = (50.4, 80.6)                                    # where Finn left it
 CART = ((115.4, 65.9), (107.4, 65.9))                  # where the hay cart stands, and where it is wanted
@@ -62,6 +63,7 @@ class Grounds:
     shelters: list = field(default_factory=list)
     stones: list = field(default_factory=list)
     pip: tuple = PIP
+    scars: dict = field(default_factory=dict)          # {(x, y): (height, roof, wall) before the fire}
 
     def shelter_at(self, x: float, y: float, z: float):
         """The shelter somebody at (x, y, z) stands in, or None."""
@@ -70,6 +72,7 @@ class Grounds:
 
 def prepare(town) -> Grounds:
     w = town.world
+    town.props[:] = [p for p in town.props if p.kind != "covered_basket"]      # nobody hides it any more
     g = Grounds()
     feet = {nid: foot for nid, foot, _ in WAYS_UP}
     g.souls = [Soul(nid, x, y, w.height_at(x, y), foot=feet.get(nid)) for nid, x, y in SOULS]
@@ -141,6 +144,37 @@ def _lay_out_the_crater(town, g: Grounds) -> None:
         w.set_rect(int(x) + 2, int(y), int(x) + 5, int(y) + 1, ARENA_FLOOR, M.DARK_STONE, M.SCORCHED)
     for kind, x, y, height in BONES:
         town.props.append(Prop(kind, x, y, ARENA_FLOOR, height))
+
+
+def ruin(town, g: Grounds, days: int = 0, bakery: bool = False) -> None:
+    """The morning after the fire, or some ``days`` later: charred roofs, beams down, soot on the walls.
+
+    May be called again as time goes by.  ``bakery``: did its roof fall?
+    """
+    w = town.world
+    first = not g.scars
+    for i, f in enumerate(g.fires):
+        mended = days > 0 and i % 2 == 0
+        fx, fy = int(f.x), int(f.y)
+        for x in range(fx - 3, fx + 4):
+            for y in range(fy - 3, fy + 4):
+                d = math.hypot(x + 0.5 - f.x, y + 0.5 - f.y)
+                if first and abs(float(w.heights[x, y]) - f.z) < 0.4 and d < 3.2:
+                    g.scars.setdefault((x, y), (float(w.heights[x, y]), int(w.top[x, y]), int(w.face[x, y])))
+                if (x, y) not in g.scars or d >= 3.2:
+                    continue
+                height, top, face = g.scars[x, y]
+                rough = (x * 7 + y * 13 + i) % 5
+                edge = min(float(w.heights[x + a, y + b]) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))) < f.z - 2.0
+                w.top[x, y] = M.PLANKS if mended and d < 2.1 else M.CHARRED if d < 1.5 + 0.22 * rough else top
+                w.heights[x, y] = height
+                w.face[x, y] = M.CHARRED if edge and d < (1.5 if mended else 2.4) else face      # soot, all the way down
+                if d < 1.6 and rough < 4 and not mended:                        # beams have come down, but no room lies open
+                    least = float(w.ceil[x, y]) + 0.4 if w.hollow[x, y] else 0.0
+                    w.heights[x, y] = max(least, height - 0.5 - 0.22 * rough)
+    if bakery:
+        cave_in(w)
+    w.version += 1
 
 
 def cave_in(world) -> None:

@@ -16,11 +16,11 @@ from .light import LIGHTS
 from .state import GameState, finite
 from .story import STYLES
 from .vengeance_scenes import ash_and_feathers, mercy, one_star, sword_falls
-from .vengeance_world import Grounds, prepare
+from .vengeance_world import Grounds, prepare, ruin
 from .worldgen import MAP_VERSION
 
 QUEST = "vengeance"
-OVER = 7                                      # the last stage: the morning after
+OVER = 7                                      # the last stage: three days later
 KEPT_ITEMS = ("tonic", "bread", "ale", "fire_salve", "dragonbane", "lucky_marble")
 KEPT_FLAGS = ("blessed", "salved")
 
@@ -78,6 +78,8 @@ class Vengeance:
             g.projectiles, g.fire_patches = [], []
             g.toasts.clear()
             g.shake = 0.0
+            if stage >= 3:
+                ruin(g.town, self.ground, days=3 if stage == OVER else 0, bakery=g.state.flag("bakery_fell"))
             g.set_light(self.chapter.light)
             g.audio.play_music(self.chapter.music)
             self.chapter.enter(data or {})

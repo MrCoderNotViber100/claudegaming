@@ -327,6 +327,8 @@ DIALOGUES["hilde"] = {
     },
 }
 
+IN_THE_BASKET = O("What do you keep in the basket by the fire?", "basket", if_="flag:basket", once="basket_asked")
+
 DIALOGUES["aldric"] = {
     "entry": [("quest:main=9", "after"), ("quest:main=8", "victory"), ("quest:main=7", "go"),
               ("quest:main=6", "sword"), ("quest:main=5", "scales_found"), ("quest:main=4", "scales_wait"),
@@ -335,7 +337,9 @@ DIALOGUES["aldric"] = {
         "intro": N("So you are the runner. I am Aldric, Lord of Eldmoor. Forgive me if I skip the "
                    "courtesies - my people are frightened. Vyrmathax the Ash-Wing has woken in the crags, "
                    "and every week he grows bolder.",
-                   [O("How can I help?", "plan"), O("Why not send your soldiers?", "soldiers")]),
+                   [O("How can I help?", "plan"), O("Why not send your soldiers?", "soldiers"), IN_THE_BASKET]),
+        "basket": N("Firewood. ... Old firewood. I must ask you to leave it where it is warm.",
+                    [O("As you say, my lord.", None)]),
         "soldiers": N("I did. Twelve good men marched up the Dragonspire stair. Two came back. Steel and "
                       "courage are not enough against a beast that rules the air. I need someone who can "
                       "climb where soldiers cannot.",
@@ -346,7 +350,7 @@ DIALOGUES["aldric"] = {
                   "east of the market will test you.",
                   [O("I'll see Master Wren.", None, do=["quest:main:stage=2"])]),
         "trial_wait": N("Master Wren runs the guild yard, east of the market. Finish the Rooftop Run, then "
-                        "come back to me.", [O("Yes, my lord.", None)]),
+                        "come back to me.", [O("Yes, my lord.", None), IN_THE_BASKET]),
         "trial_done": N("Wren tells me you flew across those rooftops like a swallow. Good. Now, the second "
                         "part. A dragon's hide turns common steel. But Bram the smith swears that a blade "
                         "quenched with dragon scales will bite through it.",
@@ -358,7 +362,7 @@ DIALOGUES["aldric"] = {
                     [O("I'll find them.", None, do=["quest:main:stage=4"])]),
         "scales_wait": N("The chapel bell tower, the keep's donjon, the old watchtower east of town. Look for "
                          "the glint of dragon scale. Mind your footing up there.",
-                         [O("Yes, my lord.", None)]),
+                         [O("Yes, my lord.", None), IN_THE_BASKET]),
         "scales_found": N("Three scales! Take them to Bram at the forge, by the market square.",
                           [O("At once.", None)]),
         "sword": N("Dragonbane... I had begun to think it a children's tale. Then it is time. I will order "
@@ -369,14 +373,14 @@ DIALOGUES["aldric"] = {
         "gate_open": N("Captain! Raise the north portcullis! ... It is done. Go with the gods, runner. "
                        "All of Eldmoor will be watching the sky.", [O("I won't fail.", None)]),
         "go": N("The north gate stands open. Vyrmathax waits on the Dragonspire. Remember: towers, "
-                "ballistae, then the blade.", [O("I'm going.", None)]),
+                "ballistae, then the blade.", [O("I'm going.", None), IN_THE_BASKET]),
         "victory": N("You live! The whole town saw it - the Ash-Wing falling from the sky like a burning "
                      "star. Eldmoor is free. Kneel... Rise, Dragonslayer of Eldmoor. Take this purse, and know "
                      "that you will never pay for ale in this town again.",
                      [O("It was an honour.", "after", do=["quest:main:stage=9", "gold:250",
                                                            "set:dragonslayer"])]),
         "after": N("Dragonslayer! The bards are already arguing over the rhymes. Enjoy the peace - you "
-                   "earned it.", [BYE]),
+                   "earned it.", [IN_THE_BASKET, BYE]),
     },
 }
 

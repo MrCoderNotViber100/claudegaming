@@ -178,7 +178,7 @@ class TaleOverScene(Scene):
 
     def done(self) -> None:
         self.close()
-        self.game.add_toast("The morning after", GOLD, 5.0)
+        self.game.add_toast("Three days later", GOLD, 5.0)
 
     def on_event(self, e) -> None:
         if self.t > 2.0 and e.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):

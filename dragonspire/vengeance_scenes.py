@@ -14,11 +14,11 @@ from .lair import ARENA, ARENA_FLOOR, NEST, NEST_FLOOR
 from .light import DAY, GLOAM, NIGHT, SUNRISE
 from .renderer import Camera, Glow
 from .sprites import SpriteImage
+from .vengeance_world import PYRE
 
 EAST = 0.0
 PLAIN, FIRELIT, OLD, PALE = (255, 255, 255), (255, 226, 196), (236, 204, 158), (222, 216, 226)
 SMALL = 0.72                                    # Cindrath, beside her father
-PYRE = (64.2, 75.6)                             # where Eldmoor burns the Ash-Wing in straw
 KEEP = (64.0, 49.0, 15.0)
 HALL_FIRE = (55.4, 50.0, 0.3)                   # the western hearth of the great hall
 EMBERS = (0.7, 0.34, 0.1)                       # ... burning low

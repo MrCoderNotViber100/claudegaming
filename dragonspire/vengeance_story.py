@@ -103,6 +103,20 @@ FOLK_AFTER = {
     "carp1": dict(at=(53.8, 71.6), job="hammer", face=WEST), "carp2": dict(at=(63.0, 60.0), job="saw", face=NORTH),
     "washer": dict(at=(69.5, 57.5), gait="fetch", path=[(69.5, 57.5), (80.0, 57.5), (69.5, 57.5), (58.0, 57.5)]),
 }
+# ... and where one ending finds them and the other does not
+FOLK_AFTER_BY = {
+    "mercy": {
+        "nell": dict(at=(70.4, 79.6), job="cheer", face=WEST), "rosalind": dict(at=(66.4, 75.2), job="dance", face=SOUTH),
+        "townsman": dict(at=(62.2, 77.4), job="drink", face=EAST), "woman": dict(at=(63.6, 78.6), job="clap", face=NORTH),
+        "tobin": dict(at=(66.4, 73.6), job="dance", face=WEST)},
+    "vengeance": {
+        "aldric": dict(at=(57.5, 49.1), z=0.3, job="sit", face=WEST, talk="aldric_after"),
+        "pip": dict(at=(75.4, 84.4), job="sit", face=NORTH, talk="pip_after"),
+        "finn": dict(at=(68.0, 82.0), job="sit", face=WEST, talk="finn_after"),
+        "greta": dict(at=(71.4, 77.4), job="sweep", face=WEST, talk="greta_after"),
+        "monk": dict(at=(56.8, 79.6), job="pray", face=EAST)},
+}
+
 BARKS_AFTER = {
     "mercy": ("The little one looked right at me!", "I've stopped dreaming about it.", "They went north. Both of them.",
               "Nobody's burning any straw this year.", "Pip says it winked."),
@@ -271,6 +285,7 @@ _say("pip_after", ("a", N([
 _say("aldric_after", ("a", N([
     ("flag:mercy", "I told them, all of it, from the keep steps. I expected stones. Somebody asked whether I wanted soup. I am going "
                    "to write it down properly, and the wardens' names, and mine first."),
+    ("flag:knocked", "It answered you. ... It has never once answered me. Come again, if you can bear to. I will have the fire kept in."),
     (None, "I told them, all of it, from the keep steps. Nobody said a word. The nest is empty now, both ways. ... It has been "
            "knocking since you came down. I sit with it. I don't know what I shall say to it.")], leave="Good day, my lord.")))
 _say("bram_after", ("a", N([
@@ -295,8 +310,8 @@ _say("mirela_after", ("a", N([
 _say("tomas_after", ("a", N([
     ("flag:mercy", "*Of dragons, their gratitude.* There is no such chapter. I have cut some paper. I am going to begin with the "
                    "sneeze."),
-    (None, "I closed the book. There is nothing more to put in it. There is one line left for one egg, and I should rather not be the "
-           "one to write it.")], leave="Good day, Tomas.")))
+    (None, "An egg will not open without a dragon's breath on it. It is there in the margin. So it will knock, and go on knocking. "
+           "There is one line left on that page, and I should rather not be the one to write it.")], leave="Good day, Tomas.")))
 _say("granny_after", ("a", N([
     ("flag:mercy", "There, now. You gave a child back and you got a child back. My mother used to say that is all arithmetic is for."),
     (None, "You're not a wicked one, dear. You did what they send people up mountains to do. Sit here a while. Mind, it'll be "
@@ -321,6 +336,7 @@ EPILOGUE = {
               "In the third spring somebody left a red scale on the bakery sill,", "beside the bun."],
     "vengeance": ["There were no bells. Somebody had thought of it, and thought again.", "",
                   "Pip came home and slept for two days.",
+                  "You carried the egg back down the pass. Nobody had asked you to.",
                   "The egg lies by the fire in the great hall of the keep.",
                   "On quiet nights it knocks,", "and nobody in Eldmoor likes to be the one to say so."],
 }
