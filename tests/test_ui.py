@@ -171,3 +171,55 @@ def test_frame_limit_setting(monkeypatch, tmp_path):
     assert Settings.load().max_fps == 144
     s.frame_limit = "a million"
     assert s.clamp().max_fps == 120
+
+
+def test_the_quest_box_stays_clear_of_the_compass():
+    from types import SimpleNamespace
+
+    from dragonspire.quests import QUESTS
+    from dragonspire.state import GameState
+    from dragonspire.ui import hud
+    pygame.init()
+    for qid, q in QUESTS.items():
+        for stage in range(1, len(q["stages"]) + 1):
+            st = GameState()
+            st.set_stage(qid, stage)
+            surf = pygame.Surface((1280, 720))
+            hud.draw_objectives(SimpleNamespace(state=st), surf)
+            lit = pygame.surfarray.array3d(surf).max(-1).max(-1).nonzero()[0]
+            assert not len(lit) or lit.max() < 640 - hud.COMPASS_W // 2, (qid, stage)
+
+
+def test_a_menu_with_another_on_top_shows_nothing_of_itself():
+    import numpy as np
+
+    from dragonspire.game import Game
+    from dragonspire.ui import screens
+    g = Game(headless=True, quality="low")
+    g.boot()
+
+    def brightest(scene):
+        surf = pygame.Surface((1280, 720))
+        scene.draw(surf)
+        return int(np.max(pygame.surfarray.array3d(surf)))
+    title = g.top_scene()
+    assert brightest(title) > 200
+    g.push_scene(screens.VengeanceScene(g))
+    assert brightest(title) < 40
+    g.start_new_game()
+    g.scenes.clear()
+    g.push_scene(screens.PauseScene(g))
+    pause = g.top_scene()
+    assert brightest(pause) > 200
+    g.push_scene(screens.SettingsScene(g))
+    assert brightest(pause) < 40 and brightest(g.top_scene()) > 200
+
+
+def test_warnings_can_be_read_on_a_dark_scene():
+    """Contrast with a night sky and with the crater's rock."""
+    from dragonspire.ui.theme import ALARM
+
+    def lum(c):
+        return sum(k * ((v / 255) ** 2.2) for k, v in zip((0.2126, 0.7152, 0.0722), c))
+    for back in ((40, 32, 44), (62, 40, 34)):
+        assert (lum(ALARM) + 0.05) / (lum(back) + 0.05) > 4.5

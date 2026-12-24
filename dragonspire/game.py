@@ -42,7 +42,7 @@ from .inventory import quick_use  # noqa: E402
 from .settings import Settings  # noqa: E402
 from .ui import hud, screens, weapon  # noqa: E402
 from .ui.dialogue_box import DialogueScene  # noqa: E402
-from .ui.theme import CREAM, GOLD, RED, font  # noqa: E402
+from .ui.theme import ALARM, CREAM, GOLD, font  # noqa: E402
 from .lair import ARENA_FLOOR, ARENA_R  # noqa: E402
 from .vengeance import Vengeance  # noqa: E402
 from .worldgen import MAP_VERSION, build_eldmoor, in_old_crags  # noqa: E402
@@ -229,7 +229,7 @@ class Game:
             return
         self.tale.begin()
         if load:
-            self.add_toast("The save file was damaged - starting afresh.", RED, 5.0)
+            self.add_toast("The save file was damaged - starting afresh.", ALARM, 5.0)
 
     def _enter_world(self, greeting: str) -> None:
         self.entered = True
@@ -303,7 +303,7 @@ class Game:
             if isinstance(hp, (int, float)) and self.dragon.state != "dead":
                 self.dragon.hp = max(1.0, min(self.dragon.max_hp, float(hp)))
         except (TypeError, ValueError, AttributeError):
-            self.add_toast("The save file was damaged - starting fresh.", RED, 5.0)
+            self.add_toast("The save file was damaged - starting fresh.", ALARM, 5.0)
 
     def on_load(self) -> None:
         """Re-apply world changes recorded in the state (pickups taken, etc.)."""
@@ -418,7 +418,7 @@ class Game:
             d.wake()
             self.respawn_point = self._fight_checkpoint()
             self.audio.play_music("boss")
-            self.add_toast("Vyrmathax, the Ash-Wing!", RED, 4.0)
+            self.add_toast("Vyrmathax, the Ash-Wing!", ALARM, 4.0)
             self.add_toast("Man the ballistae on the towers to bring it down.", CREAM, 6.0)
         if d is not None:
             d.fire_resist = self.fire_resist()
@@ -488,9 +488,9 @@ class Game:
             self.particles.emit(d.x, d.y, d.z + 0.3, 50, (120, 108, 96), color_end=(60, 54, 48), speed=5.0,
                                 life=1.0, spread=1.6, up=1.0, gravity=3.0, size=0.11, drag=1.5)
             self.add_toast("It heaves you off! Back to the ballistae!" if e[1] else "Vyrmathax shakes off the blows!",
-                           RED, 3.0)
+                           ALARM, 3.0)
         elif kind == "enrage":
-            self.add_toast("Vyrmathax is enraged! The lava rises!", RED, 4.0)
+            self.add_toast("Vyrmathax is enraged! The lava rises!", ALARM, 4.0)
             self.sfx_at("roar", d.x, d.y, 1.6)
             self.shake = max(self.shake, 1.0)
             self._raise_lava()

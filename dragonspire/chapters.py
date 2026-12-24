@@ -13,7 +13,7 @@ from .lair import ARENA, ARENA_FLOOR, ARENA_R, NEST, NEST_FLOOR, PASS
 from .light import GLOAM, NIGHT, SUNRISE
 from .renderer import Glow, Stripe
 from .sprites import SpriteInstance
-from .ui.theme import CREAM, GOLD, RED
+from .ui.theme import ALARM, CREAM, GOLD
 from .vengeance_world import ROAD_END, ROAD_START, crumble, shatter
 
 FIRE_ORANGE, SAFE_GOLD, GAZE = (255, 84, 24), (255, 214, 90), (255, 236, 170)
@@ -196,7 +196,7 @@ class NightOfFire(Chapter):
             if g.npc("pip") is None:
                 self.tale.add("pip", (x, y), z=g.world.height_at(x, y), job="gaze", face=math.pi / 2)
             g.add_toast("That is everyone. The whole town is passing buckets.", GOLD, 5.0)
-            g.add_toast("\"Pip! He's on top of the keep! He's got his KITE!\"", RED, 7.0)
+            g.add_toast("\"Pip! He's on top of the keep! He's got his KITE!\"", ALARM, 7.0)
 
     # ------------------------------------------------------------- playing
     def update(self, dt: float) -> None:
@@ -280,7 +280,7 @@ class NightOfFire(Chapter):
         g, kind = self.game, e[0]
         if kind == "warn" and self.told < 3:
             self.told += 1
-            g.add_toast("The ground glows where her fire will fall. Get off it!", RED, 3.5)
+            g.add_toast("The ground glows where her fire will fall. Get off it!", ALARM, 3.5)
         elif kind == "scorch":
             self.blaze.scorch(*e[1:])
         elif kind == "player_hit" and self.blaze.spill():
@@ -319,7 +319,7 @@ class NightOfFire(Chapter):
         g, p = self.game, self.game.player
         if self.tale.stage == 2:
             x, y = self.tale.ground.pip
-            return [(x, y, RED, "Pip")]
+            return [(x, y, ALARM, "Pip")]
         left = sorted((s for s in self.blaze.souls if not s.safe), key=lambda s: math.hypot(s.x - p.x, s.y - p.y))
         out = [(s.x, s.y, GOLD if i == 0 else (240, 170, 90), words.SOUL_NAMES[s.id] if i == 0 else "") for i, s in enumerate(left)]
         if not self.blaze.bucket and g.player.alive:
@@ -477,7 +477,7 @@ class AshenPass(Chapter):
         g, kind = self.game, e[0]
         if kind == "spotted":
             g.sfx_at("roar", g.dragon.x, g.dragon.y, 1.5)
-            g.add_toast("She has seen you! Get under a roof!", RED, 3.0)
+            g.add_toast("She has seen you! Get under a roof!", ALARM, 3.0)
             g.shake = max(g.shake, 0.6)
             return True
         return False
@@ -490,7 +490,7 @@ class AshenPass(Chapter):
         p, shelters = self.game.player, self.tale.ground.shelters
         ahead = [s for s in shelters if s.x0 > p.x]
         if not ahead:
-            return [(*ARENA, RED, "The crater")]
+            return [(*ARENA, ALARM, "The crater")]
         return [(ahead[0].x, ahead[0].y, GOLD, "Shelter")]
 
     def decals(self) -> list:
@@ -584,7 +584,7 @@ class FathersBones(Chapter):
         if d.state == "dormant" and self.tale.stage == 5 and p.alive and g.in_arena():
             d.wake()
             g.audio.play_music("boss")
-            g.add_toast("Cindrath, Daughter of Ash", RED, 4.0)
+            g.add_toast("Cindrath, Daughter of Ash", ALARM, 4.0)
             g.add_toast("The ballistae are ashes. The towers still stand.", CREAM, 6.0)
         if self.tale.stage == 6:
             if g.rng.random() < dt * 8:
@@ -642,11 +642,11 @@ class FathersBones(Chapter):
         if kind == "shake_off":
             g.sfx_at("roar", d.x, d.y, 1.3)
             g.shake = max(g.shake, 0.8)
-            g.add_toast("She throws you off!" if e[1] else "She is up again!", RED, 2.5)
+            g.add_toast("She throws you off!" if e[1] else "She is up again!", ALARM, 2.5)
             return True
         if kind == "enrage":
             g.sfx_at("roar", d.x, d.y, 1.6)
-            g.add_toast("She will not stop at one charge now!", RED, 4.0)
+            g.add_toast("She will not stop at one charge now!", ALARM, 4.0)
             return True
         if kind == "leave":
             g.audio.play_music("lament")
@@ -679,7 +679,7 @@ class FathersBones(Chapter):
         d = self.game.dragon
         if self.tale.stage == 6:
             return [(d.x, d.y, GOLD, "Cindrath")]
-        return [(*ARENA, RED, "The crater")] if d.state == "dormant" else []
+        return [(*ARENA, ALARM, "The crater")] if d.state == "dormant" else []
 
     def sprites(self, cam, visible) -> list:
         return [self.egg] if visible(self.egg.x, self.egg.y) else []

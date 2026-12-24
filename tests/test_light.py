@@ -184,3 +184,73 @@ def test_people_by_a_fire_are_lit_by_it(tex):
     assert fire[0] > fire[2] and fire[0] > dark[0] + 40        # and orange by the fire
     assert np.array_equal(far, dark)
     assert np.array_equal(middle(DAY, [Glow(14.5, 17.5, 0.8, 6.0)]), middle(DAY, []))
+
+
+def test_marks_are_looked_for_only_where_they_can_be_and_all_of_them_are_found(tex, monkeypatch):
+    """The box on the screen that a mark is searched in must hold every pixel of it."""
+    import random
+    w = World(40, 40)
+    w.set_rect(18, 12, 22, 18, 3.0)
+    r = make(w, tex, NIGHT)
+    rng = random.Random(4)
+    boxes = Renderer._box
+    smaller = 0
+    for _ in range(60):
+        marks = [Glow(rng.uniform(8, 32), rng.uniform(8, 32), rng.uniform(0, 3.5), rng.uniform(1.5, 7)) for _ in range(3)]
+        for _ in range(3):
+            x, y = rng.uniform(8, 32), rng.uniform(8, 32)
+            marks.append(Decal(x, y, rng.uniform(0.5, 4), w.height_at(x, y), color=rng.choice([None, (255, 80, 20)])))
+        cam = Camera(rng.uniform(5, 35), rng.uniform(5, 35), rng.uniform(1.2, 7.0), rng.uniform(-3.1, 3.1), rng.uniform(-1.3, 1.2))
+        cam.z += w.height_at(cam.x, cam.y)
+        quick = r.render(cam, [], 0.0, marks).copy()
+        for m in marks:
+            box = boxes(r, cam, m)
+            smaller += box is None or (box[1] - box[0]) * (box[3] - box[2]) < 0.5 * r.w * r.h
+        monkeypatch.setattr(Renderer, "_box", lambda self, cam, d: (0, self.w, 0, self.h))
+        assert np.array_equal(quick, r.render(cam, [], 0.0, marks))
+        monkeypatch.setattr(Renderer, "_box", boxes)
+    assert smaller > 180                                         # of 360
+
+
+def test_the_light_of_two_fires_adds_up(tex):
+    """... so that a street full of small fires is bright, but not white."""
+    r = make(World(40, 40), tex, NIGHT)
+    cam = Camera(17.0, 20.5, 1.6, 0.0, -0.5)
+    one, two = Glow(20.0, 20.5, 1.0, 3.4, (0.5, 0.3, 0.1)), Glow(20.0, 20.5, 1.0, 3.4, (1.0, 0.6, 0.2))
+    assert np.abs(picture(r, cam, [], 0.0, [one, one]) - picture(r, cam, [], 0.0, [two])).max() <= 1
+    assert picture(r, cam, [], 0.0, [two]).sum() > picture(r, cam, [], 0.0, [one]).sum() + 1000
+
+
+def test_firelight_falls_the_same_with_water_in_the_picture(tex):
+    dry, wet = World(40, 40), World(40, 40)
+    wet.set_rect(20, 22, 26, 26, 0.0, top=M.WATER)
+    cam = Camera(17.0, 20.5, 1.6, 0.0, -0.5)
+    fires = [Glow(20.0, 19.5, 0.5, 2.0), Glow(21.0, 19.0, 0.5, 2.0)]
+    a, b = (picture(make(w, tex, NIGHT), cam, [], 0.0, fires) for w in (dry, wet))
+    left = slice(0, W // 2 - 5)                                  # the pond is on the right
+    assert np.array_equal(a[left], b[left])
+    assert not np.array_equal(a, b)
+
+
+@pytest.mark.parametrize("light", (DAY, NIGHT, GLOAM, SUNRISE), ids=lambda v: v.name)
+def test_the_brightest_walls_do_not_turn_green_in_the_haze(light):
+    """White paint in full sun, seen through the haze, once ran over the top and lost its red."""
+    away = light.azimuth + np.pi                                 # looking at the walls that face the sun
+    seen = 0
+    for far in range(4, 64, 4):
+        w = World(240, 240)
+        x, y = (120 + far if step > 0 else 116 - far for step in (np.cos(away), np.sin(away)))
+        w.set_rect(x, 0, x + 4, 240, 30.0)
+        w.set_rect(0, y, 240, y + 4, 30.0)
+        r = make(w, tex_white(), light)
+        r.tex[:] = 0xFFFFFF                                      # lamplit panes are as bright at night
+        p = picture(r, Camera(120.5, 120.5, 1.6, away, 0.1))
+        wall = np.isfinite(r.depth) & (r.flat == 0)
+        seen += int(wall.sum())
+        if wall.any():
+            assert (p.max(-1) - p.min(-1))[wall].max() < 120, far
+    assert seen > 40_000
+
+
+def tex_white():
+    return np.full((len(M), 32, 32, 3), 255, np.uint8)

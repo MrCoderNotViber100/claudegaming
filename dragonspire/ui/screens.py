@@ -13,7 +13,7 @@ from .. import save as savefile
 from ..quests import QUEST_ORDER, QUESTS, objective
 from . import Scene
 from .icons import coin_icon, item_icon
-from .theme import CREAM, GOLD, GOLD_DARK, INK, INK_SOFT, RED, draw_panel, font, text, wrap
+from .theme import ALARM, CREAM, GOLD, GOLD_DARK, INK, INK_SOFT, draw_panel, font, text, wrap
 from .widgets import Menu, MenuItem
 
 
@@ -56,6 +56,8 @@ class MenuScene(Scene):
         self.menu.handle(e)
 
     def draw(self, surf) -> None:
+        if self.game.top_scene() is not self:
+            return                                               # what lies on top dims the world itself
         _dim(surf, self.dim)
         self.menu.layout()
         if self.heading:
@@ -115,6 +117,8 @@ class TitleScene(Scene):
             a = int(150 * max(0.0, (y / H - 0.35) / 0.65) ** 1.2)
             pygame.draw.rect(grad, (12, 8, 6, a), (0, y, W, 4))
         surf.blit(grad, (0, 0))
+        if self.game.top_scene() is not self:
+            return
         _title(surf, "DRAGONSPIRE", int(H * 0.2), 96)
         _title(surf, "Rooftops of Eldmoor", int(H * 0.2) + 70, 34, CREAM)
         self.menu.draw(surf)
@@ -233,7 +237,7 @@ class PauseScene(MenuScene):
 
     def save(self) -> None:
         ok = self.game.save()
-        self.game.add_toast("Game saved." if ok else "Could not save the game!", GOLD if ok else RED)
+        self.game.add_toast("Game saved." if ok else "Could not save the game!", GOLD if ok else ALARM)
         self.saved_msg = 2.0
 
     def quit_to_title(self) -> None:

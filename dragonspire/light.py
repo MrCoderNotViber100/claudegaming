@@ -34,6 +34,11 @@ class Light:
     shade: float = SHADOW_DARKEN               # brightness of ground in the shade
     lamps: bool = False                        # windows are lit
 
+    @property
+    def gloom(self) -> float:
+        """How much a fire brightens what is near it: not at all by day."""
+        return max(0.0, 1.8 * (1 - sum(self.tone) / 3))
+
     def on(self, color) -> tuple:
         """What something of this colour looks like out of doors: smoke, dust ..."""
         return tuple(min(255, int(c * t)) for c, t in zip(color, self.tone))

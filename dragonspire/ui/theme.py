@@ -10,7 +10,7 @@ INK_SOFT = (96, 70, 46)
 GOLD = (232, 196, 96)
 GOLD_DARK = (150, 110, 40)
 CREAM = (246, 234, 206)
-RED = (180, 40, 36)
+ALARM = (255, 122, 98)           # a red that can still be read against the night
 PARCH = (226, 208, 170)
 DARK = (24, 18, 14)
 

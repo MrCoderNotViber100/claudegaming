@@ -32,6 +32,7 @@ F4, I4, U4 = np.float32, np.int32, np.uint32
 STRIP = 22_500                   # pixels shaded at a time: few enough to stay in the processor's cache
 CELL_W, CELL_H = 0.9, 0.75        # size of a cell of the visibility table, in pixels at the centre of the screen
 SHIFT = 16384                    # keeps texture coordinates positive; a multiple of every texture size
+FLAT = 0.35                      # a decal lies on what is no further than this above or below it
 GLOW = 1.4                       # lava and embers outshine the sun: their textures are stored brighter
 AO_FOOT, AO_RISE = 0.72, 0.28 / 0.6      # walls darken towards their foot
 SHADED = np.array((0.92, 1.0, 1.07))     # tint of what lies in the shade ...
@@ -348,8 +349,10 @@ class Renderer:
         table, segs = look_around(self.grid, view, cam.yaw, px, py, eye, self.max_dist, self.portal_dist,
                                   self._shadow_at)
         surf = self._surfaces(segs, eye, px, py, t)
+        boxed = [(d, self._box(cam, d)) for d in decals]
+        boxed = [(d, box) for d, box in boxed if box is not None]
         for strip in self.strips:
-            self._shade(strip, cam, view, table, segs, surf, px, py, eye, t, decals)
+            self._shade(strip, cam, view, table, segs, surf, px, py, eye, t, boxed)
         self._draw_sprites(cam, sprites, view, scenery, [d for d in decals if isinstance(d, Glow)])
         return self.frame
 
@@ -450,9 +453,10 @@ class Renderer:
             self._light_indoors(np.flatnonzero(flags & 8), seg, segs, surf["room"], light, f[0], f[1], z, t)
         flat = np.right_shift(flags, 6, out=self.flat.reshape(-1)[s])
         self.surface.reshape(-1)[s] = z
-        for dcl in decals:
-            if isinstance(dcl, Decal) and dcl.color is None:
-                self._apply_shadow(dcl, light, flat, z, f[0], f[1])
+        c0, c1 = s.start // self.h, s.stop // self.h                    # the columns of this strip
+        for dcl, box in decals:
+            if isinstance(dcl, Decal) and dcl.color is None and box[0] < c1 and box[1] > c0:
+                self._apply_shadow(dcl, box, c0, c1, light, flat, z, f[0], f[1])
 
         # ---- fog toward the haze gradient, and out as packed colours
         fog = np.subtract(dist, F4(self.fog_start), out=f[7])
@@ -462,8 +466,8 @@ class Renderer:
         k = np.subtract(F4(3), add(fog, fog, out=f[4]), out=f[4])
         fog *= fog
         fog *= k
+        np.minimum(light, F4(1), out=light)                             # with the haze it must not run over the top
         light *= np.subtract(F4(256), mul(fog, F4(256), out=fog), out=f[4])
-        np.minimum(light, F4(256), out=light)
         np.copyto(i3, light, casting="unsafe")
         a = i3.view(U4)
         np.copyto(i1, fog, casting="unsafe")
@@ -480,13 +484,17 @@ class Renderer:
         rb &= RB
         g &= G
         out = np.bitwise_or(rb, g, out=self.px.reshape(-1)[s])
-        for dcl in decals:
+        here = [(dcl, box) for dcl, box in decals if box[0] < c1 and box[1] > c0]
+        glows = [d for d in here if isinstance(d[0], Glow)]
+        if glows:
+            self._firelight(glows, c0, c1, out, z, f[0], f[1])
+        for dcl, box in here:
             if isinstance(dcl, Glow):
-                self._apply_glow(dcl, out, z, f[0], f[1])
-            elif isinstance(dcl, Stripe):
+                continue
+            if isinstance(dcl, Stripe):
                 self._apply_stripe(dcl, out, flat, f[0], f[1])
             elif dcl.color is not None:
-                self._apply_ring(dcl, out, flat, z, f[0], f[1])
+                self._apply_ring(dcl, box, c0, c1, out, flat, z, f[0], f[1])
 
         # ---- sky pixels
         if some & 4:
@@ -579,20 +587,67 @@ class Renderer:
         light[j] = lv
 
     # ------------------------------------------------------------- decals
-    @staticmethod
-    def _under(d: Decal, flat, z, wx, wy):
-        """Pixels on which a decal lies, and how far each is from its centre."""
-        dd = (wx - F4(d.x)) ** 2 + (wy - F4(d.y)) ** 2
-        j = np.flatnonzero((dd < d.r * d.r) & (flat == 1) & (np.abs(z - F4(d.z)) < 0.35))
-        return j, np.sqrt(dd[j]) / F4(d.r)
+    def _box(self, cam: Camera, d):
+        """The part of the picture that something round can be in: (first column, end, first row, end), or None."""
+        W, H = self.w, self.h
+        if isinstance(d, Stripe):
+            return 0, W, 0, H
+        if isinstance(d, Glow) and self.light.gloom <= 0:
+            return None                                                 # by day nobody notices a fire's light
+        r = d.r if isinstance(d, Glow) else math.hypot(d.r, FLAT)
+        cy, sy, cp, sp = math.cos(cam.yaw), math.sin(cam.yaw), math.cos(cam.pitch), math.sin(cam.pitch)
+        rx, ry, rz = d.x - cam.x, d.y - cam.y, d.z - cam.z
+        ahead = rx * cy + ry * sy
+        depth, f = ahead * cp + rz * sp, self.focal(cam)
+        out = []
+        for off, size in ((ry * cy - rx * sy, W), (ahead * sp - rz * cp, H)):
+            far = math.hypot(off, depth)
+            if far < r * 1.02:
+                out += [0, size]                                        # the viewer is in the midst of it
+                continue
+            a, b = math.atan2(off, depth), math.asin(r / far)
+            lo, hi = a - b, a + b
+            if lo > 1.55 or hi < -1.55:
+                return None
+            first = 0 if lo < -1.55 else int(max(0.0, min(size, size / 2 + f * math.tan(lo) - 3)))
+            end = size if hi > 1.55 else int(max(0.0, min(size, size / 2 + f * math.tan(hi) + 4)))
+            if first >= end:
+                return None
+            out += [first, end]
+        return tuple(out)
 
-    def _apply_shadow(self, d: Decal, light, flat, z, wx, wy) -> None:
-        j, k = self._under(d, flat, z, wx, wy)
+    def _within(self, d, box, c0: int, c1: int, wx, wy):
+        """Pixels of a strip (columns ``c0`` to ``c1``) that are less than ``d.r`` from it in plan, and how far (squared)."""
+        H = self.h
+        a, b, y0, y1 = max(box[0], c0) - c0, min(box[1], c1) - c0, box[2], box[3]
+        dd = wx.reshape(-1, H)[a:b, y0:y1] - F4(d.x)
+        dy = wy.reshape(-1, H)[a:b, y0:y1] - F4(d.y)
+        dd *= dd
+        dy *= dy
+        dd += dy
+        dd = dd.reshape(-1)
+        j = np.flatnonzero(dd < d.r * d.r)
+        dd = dd[j]
+        if y1 - y0 != H:
+            col, row = np.divmod(j, y1 - y0)
+            col *= H
+            col += row
+            j = col + y0
+        return j + a * H, dd
+
+    def _under(self, d: Decal, box, c0, c1, flat, z, wx, wy):
+        """Pixels on which a decal lies, and how far each is from its centre."""
+        j, dd = self._within(d, box, c0, c1, wx, wy)
+        on = np.flatnonzero((flat[j] == 1) & (np.abs(z[j] - F4(d.z)) < FLAT))
+        return j[on], np.sqrt(dd[on]) / F4(d.r)
+
+    def _apply_shadow(self, d: Decal, box, c0, c1, light, flat, z, wx, wy) -> None:
+        j, k = self._under(d, box, c0, c1, flat, z, wx, wy)
         if len(j):
             light[j] *= 1 - d.strength * np.minimum((1 - k) * 1.6, 1)
 
-    def _apply_ring(self, d: Decal, out, flat, z, wx, wy) -> None:
-        j, k = self._under(d, flat, z, wx, wy)
+    def _apply_ring(self, d: Decal, box, c0, c1, out, flat, z, wx, wy) -> None:
+        j, k = self._under(d, box, c0, c1, flat, z, wx, wy)
         j = j[np.abs(k - 0.85) < 0.1]
         if len(j):
             w = U4(max(0.0, min(1.0, d.strength)) * 256)
@@ -618,21 +673,34 @@ class Renderer:
         w = w.astype(U4)
         out[j] = blend(out[j], U4(256) - w, U4(d.color[0] << 16 | d.color[1] << 8 | d.color[2]), w)
 
-    def _apply_glow(self, d: Glow, out, z, wx, wy) -> None:
-        dark = 1.8 * (1 - sum(self.light.tone) / 3)                     # by day nobody notices a fire's light
-        if dark <= 0:
-            return
-        near = (wx - F4(d.x)) ** 2 + (wy - F4(d.y)) ** 2
-        j = np.flatnonzero(near < d.r * d.r)
-        if not len(j):
-            return
-        dd = near[j] + (z[j] - F4(d.z)) ** 2
-        k = np.maximum(F4(0), 1 - dd * F4(1 / (d.r * d.r)))
-        k *= k
-        c = out[j]
-        lit = [np.minimum(((c >> U4(at)) & U4(255)) * (1 + F4(gain * dark) * k), F4(255)).astype(U4) << U4(at)
-               for at, gain in zip((16, 8, 0), d.color, strict=True)]
-        out[j] = lit[0] | lit[1] | lit[2]
+    def _firelight(self, glows, c0, c1, out, z, wx, wy) -> None:
+        """Fires near the same spot add up; then their light falls on the picture, once for each colour."""
+        H, n = self.h, len(out)
+        for color in dict.fromkeys(d.color for d, _ in glows):
+            total = self._f[9][:n]
+            total.fill(0)
+            for d, (a, b, y0, y1) in glows:
+                if d.color != color:
+                    continue
+                part = slice(max(a, c0) - c0, min(b, c1) - c0), slice(y0, y1)
+                shape = part[0].stop - part[0].start, y1 - y0
+                k, e = (self._f[i][:shape[0] * shape[1]].reshape(shape) for i in (10, 11))
+                k.fill(1.0)
+                for pos, at in ((wx, d.x), (wy, d.y), (z, d.z)):
+                    np.subtract(pos.reshape(-1, H)[part], F4(at), out=e)
+                    e *= F4(1 / d.r)
+                    e *= e
+                    k -= e
+                np.maximum(k, F4(0), out=k)
+                k *= k
+                total.reshape(-1, H)[part] += k
+            j = np.flatnonzero(total > F4(0.004))
+            if not len(j):
+                continue
+            k, c = total[j], out[j]
+            lit = [np.minimum(((c >> U4(at)) & U4(255)) * (1 + F4(gain * self.light.gloom) * k), F4(255)).astype(U4) << U4(at)
+                   for at, gain in zip((16, 8, 0), color, strict=True)]
+            out[j] = lit[0] | lit[1] | lit[2]
 
     # ------------------------------------------------------------- sprites
     def _draw_sprites(self, cam: Camera, sprites, view, scenery, fires=()) -> None:

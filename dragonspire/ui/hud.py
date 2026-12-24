@@ -11,7 +11,7 @@ from ..materials import M
 from ..quests import QUESTS, active_quests, objective
 from ..textures import material_colors
 from .icons import coin_icon
-from .theme import CREAM, GOLD, GOLD_DARK, font, text
+from .theme import CREAM, GOLD, GOLD_DARK, font, text, wrap
 
 MINI = 180          # minimap size in pixels
 MINI_SCALE = 3      # pixels per metre on the minimap
@@ -63,10 +63,13 @@ def _bar(surf, x, y, w, h, frac, color, label=None, value=None):
              shadow=(0, 0, 0))
 
 
+COMPASS_W = 560
+
+
 def draw_compass(game, surf) -> None:
     W = surf.get_width()
     p = game.player
-    cw, ch = 560, 34
+    cw, ch = COMPASS_W, 34
     x0, y0 = W // 2 - cw // 2, 10
     bg = pygame.Surface((cw, ch), pygame.SRCALPHA)
     bg.fill((16, 12, 10, 150))
@@ -164,11 +167,14 @@ def draw_objectives(game, surf) -> None:
         return
     y = 16
     x = 18
+    room = surf.get_width() // 2 - COMPASS_W // 2 - x - 30        # as wide as fits beside the compass
     lines = []
     for i, qid in enumerate(qs[:3]):
         q = QUESTS[qid]
         lines.append((q["title"], GOLD if i == 0 else (214, 190, 130), 19 if i == 0 else 16))
-        lines.append(("  " + objective(st, qid), CREAM if i == 0 else (210, 200, 180), 17 if i == 0 else 15))
+        size = 17 if i == 0 else 15
+        for line in wrap(objective(st, qid), font(size, bold=True), room):
+            lines.append(("  " + line, CREAM if i == 0 else (210, 200, 180), size))
     w = max(font(s, bold=True).size(t)[0] for t, _, s in lines) + 26
     h = sum(font(s).get_linesize() for _, _, s in lines) + 16
     bg = pygame.Surface((w, h), pygame.SRCALPHA)
