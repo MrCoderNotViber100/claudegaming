@@ -155,6 +155,7 @@ def _march(grid: Grid, rays: Rays, low, high, inside, eye: float, reach: float, 
     """Follow rays outwards.  ``low`` and ``high`` bound the slopes still open to each ray,
     ``inside`` marks rays that travel through hollow cells (or None)."""
     stages = []
+    roofed = inside is not None
     eye = F4(eye)
     cell = rays.idx
     f = grid.height.take(cell)
@@ -198,6 +199,8 @@ def _march(grid: Grid, rays: Rays, low, high, inside, eye: float, reach: float, 
             floor[gone] = -INF
             wall[gone] = -INF
         s.low = _above(low, floor, wall, np.maximum)
+        if nc is None and roofed:
+            np.minimum(s.low, high, out=s.low)                   # nothing shows above the doorway it is seen through
         s.c = s.nc = s.high = None
         if nc is not None:
             s.c = np.concatenate([c[None], nc[:-1]])

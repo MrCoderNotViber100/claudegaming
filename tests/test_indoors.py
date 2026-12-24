@@ -170,3 +170,32 @@ def test_map_keeps_its_proportions():
     sc = screens.MapScene(g)
     box = sc.map_box(pygame.Surface((1280, 720)))
     assert abs(box.w / box.h - g.world.w / g.world.h) < 0.02
+
+
+def test_every_view_from_a_room_is_whole(monkeypatch):
+    """Looking out past something taller than the doorway once shifted the whole picture."""
+    import random
+
+    import numpy as np
+
+    from dragonspire import renderer
+    from dragonspire.renderer import Camera, Renderer
+    from dragonspire.textures import build_sky, build_textures
+    from dragonspire.worldgen import build_eldmoor
+    w = build_eldmoor().world
+    r = Renderer(w, build_textures(16), build_sky(64, 32), build_sky(64, 32, haze_only=True), 96, 54)
+    look_around, wrong = renderer.look_around, []
+
+    def checked(grid, view, *args):
+        table, segs = look_around(grid, view, *args)
+        if len(table) != view["cols"] * view["rows"]:
+            wrong.append(args[:4])
+        return table, segs
+    monkeypatch.setattr(renderer, "look_around", checked)
+    rng = random.Random(5)
+    rooms = np.argwhere(w.hollow)
+    for _ in range(200):
+        x, y = rooms[rng.randrange(len(rooms))]
+        r.render(Camera(x + rng.random(), y + rng.random(), w.floor[x, y] + rng.uniform(0.8, 2.2), rng.uniform(-3.1, 3.1),
+                        rng.uniform(-0.6, 0.4)), [], 0.0)
+    assert not wrong
