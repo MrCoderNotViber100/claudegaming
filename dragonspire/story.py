@@ -739,12 +739,27 @@ DIALOGUES["carpenter"] = {
 }
 
 DIALOGUES["shepherd"] = {
-    "entry": "start",
+    "entry": [("quest:flock=2", "home"), ("quest:flock=1", "wait"), (None, "start")],
     "nodes": {
-        "start": N([("quest:main>=8", "All my sheep, all night, all accounted for. You can't know what that means. "
+        "start": N([(("quest:flock=0", "quest:main>=8"), "They sleep through the night now, and so do I. Nearly. Forty-one, "
+                                                         "forty-two... no. No."),
+                    ("quest:main>=8", "All my sheep, all night, all accounted for. You can't know what that means. "
                                       "Thank you."),
+                    ("quest:flock=3", "Forty-five, every morning. I count them twice, just because I can."),
                     (None, "Don't run at them, they scatter. Then I have to start counting again.")],
-                   [O("How many has the dragon taken?", "taken", if_="quest:main<8"), BYE]),
+                   [O("Are some missing?", "missing", if_="quest:flock=0"),
+                    O("How many has the dragon taken?", "taken", if_="quest:main<8"), BYE]),
+        "missing": N("Three. They bolted when it came over the village, clean through the gap in the wall. They'll be standing "
+                     "about in the lanes, my red mark on their backs, too stupid to come home. And I can't leave the rest.",
+                     [O("I'll bring them home.", "how", do=["quest:flock:stage=1"]), O("I'm sorry, not now.", None)]),
+        "how": N("Then listen, runner, for this is one thing you can't do running. A sheep walks away from you. So get behind it, "
+                 "and *walk*. Close to the wall it will see the gap and think it was its own idea.",
+                 [O("Behind it, and slowly.", None)]),
+        "wait": N("Behind them, and slowly. If they scatter, stand still until they've forgotten you. That takes no time at all.",
+                  [O("I'll find them.", None)]),
+        "home": N("Forty-three, forty-four, forty-five. All of them. I thought I'd never say that number again. Take this, and "
+                  "don't argue. And look: they're not afraid of you any more.",
+                  [O("Glad to help.", "start", do=["quest:flock:stage=3", "gold:35", "give:bread"])]),
         "taken": N("Nineteen since spring. It carries them up north, over the pass. There's a gate at the foot of it "
                    "now, as if a gate ever stopped a thing with wings.", [O("I'm sorry.", "start")]),
     },

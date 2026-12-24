@@ -46,6 +46,7 @@ from .ui.dialogue_box import DialogueScene  # noqa: E402
 from .ui.theme import ALARM, CREAM, GOLD, rich  # noqa: E402
 from .ui.toasts import Toasts  # noqa: E402
 from .keepsakes import Basket  # noqa: E402
+from .flock import Flock  # noqa: E402
 from .lessons import Lessons  # noqa: E402
 from .lair import ARENA_FLOOR, ARENA_R  # noqa: E402
 from .vengeance import Vengeance  # noqa: E402
@@ -186,6 +187,7 @@ class Game:
             self.state.notices.clear()
         self._install_hooks()
         self.lessons = Lessons(self)
+        self.flock = Flock(self) if tale is None else None
         self.tracker = QuestTracker(self.town, self.state) if tale is None else None
         self.basket = next((Basket(self, p) for p in self.town.props if p.kind == "covered_basket"), None)
         self.trial = None
@@ -781,7 +783,10 @@ class Game:
             if isinstance(who, NPC):
                 who.update(k, self.world, p, self.rng)
             else:
-                who.update(k, self.world, p)
+                friend = self.flock is not None and self.flock.tame and who.kind in ("sheep", "stray")
+                who.update(k, self.world, None if friend else p)
+        if self.flock is not None:
+            self.flock.update(dt)
 
     def npc(self, nid: str) -> NPC | None:
         for n in self.npcs:
@@ -1237,6 +1242,7 @@ class Game:
         ("main", 7): "poi:arena_center", ("main", 8): "npc:aldric",
         ("pages", 1): "pickup:page", ("pages", 2): "npc:tomas",
         ("kite", 1): "pickup:kite", ("kite", 2): "npc:pip",
+        ("flock", 1): "stray", ("flock", 2): "npc:edda",
         ("walls", 1): "towers", ("walls", 2): "npc:hilde",
         ("bell", 1): "poi:bell_tower_top", ("bell", 2): "npc:maeve",
     }
@@ -1257,6 +1263,9 @@ class Game:
             return self.nearest_pickup(arg)
         if kind == "towers":
             return self.nearest_tower()
+        if kind == "stray":
+            goal = self.flock.goal()
+            return goal[:2] if goal else None
         return None
 
     PLACE_NAMES = {"arena_center": "The Dragonspire", "bell_tower_top": "The bell", "dragon_scale": "Dragon scale", "page": "A lost page",
@@ -1265,6 +1274,8 @@ class Game:
     def objective_name(self, qid: str) -> str:
         """Whom or what the compass points at for a quest."""
         kind, _, arg = self.QUEST_TARGETS[(qid, self.state.quest_stage(qid))].partition(":")
+        if kind == "stray":
+            return self.flock.goal()[2]
         return self.npc(arg).name if kind == "npc" else self.PLACE_NAMES[arg or kind]
 
     def nearest_pickup(self, kind: str):
@@ -1291,13 +1302,13 @@ class Game:
             for b in sorted((b for b in self.ballistae if b.burning <= 0), key=lambda b: math.hypot(b.x - p.x, b.y - p.y)):
                 out.append((b.x, b.y, GOLD, "" if out else "Ballista"))
             return out
-        for i, qid in enumerate(active_quests(self.state)[:3]):
-            t = self.objective_target(qid)
-            if t is None:
-                continue
+        goals = [(q, t) for q in active_quests(self.state) if (t := self.objective_target(q)) is not None]
+        errands = sorted(goals[1:], key=lambda g: math.hypot(g[1][0] - p.x, g[1][1] - p.y))
+        for i, (qid, t) in enumerate(goals[:1] + errands[:2]):
             first = i == 0 and not out
-            color = GOLD if first else (150, 200, 240)
-            out.append((t[0], t[1], color, self.objective_name(qid) if first else ""))
+            # the others are named only when one looks towards them
+            looked_at = abs(math.remainder(math.atan2(t[1] - p.y, t[0] - p.x) - p.yaw, math.tau)) < 0.25
+            out.append((t[0], t[1], GOLD if first else (150, 200, 240), self.objective_name(qid) if first or looked_at else ""))
         return out
 
     def map_surface(self):

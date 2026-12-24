@@ -587,6 +587,16 @@ def _sfx_growl(rng, v):
     return _norm((_band(voice, 90, 900, 1) + _noise(rng, n, 150, 1200) * 0.3) * _bump(n, 0.8), 0.6)
 
 
+def _sfx_bleat(rng, v):
+    n = _n(0.62 + 0.1 * v)
+    t = _time(n)
+    shake = np.sin(TAU * (8.5 + v) * t)
+    f = (330 + 45 * v) * (1 + 0.035 * shake) * (1 - 0.12 * t)
+    voice = sum(np.sin(k * _phase(f)) / k ** 0.8 for k in range(1, 14)) * (0.62 + 0.38 * shake)
+    throat = _band(voice, 550, 1300, 2) + 0.35 * _band(voice, 2200, 3200, 2) + 0.12 * _noise(rng, n, 800, 3000)
+    return _norm(throat * np.minimum(1.0, t / 0.05) * np.minimum(1.0, (t[-1] - t) / 0.16), 0.45)
+
+
 def _sfx_crumble(rng, v):
     """A tower comes down: one blow, then stone after stone."""
     n = _n(2.4)
@@ -635,11 +645,11 @@ SFX = {
     "ballista": _sfx_ballista, "wing": _sfx_wing, "checkpoint": _sfx_checkpoint, "beep": _sfx_beep,
     "go": _sfx_go, "bird": _sfx_bird, "heal": _sfx_heal, "shop": _sfx_shop, "breath": _sfx_breath,
     "stomp": _sfx_stomp, "swim": _sfx_swim, "blip": _sfx_blip,
-    "growl": _sfx_growl, "crumble": _sfx_crumble, "egg_knock": _sfx_egg_knock, "egg_stir": _sfx_egg_stir, "set_down": _sfx_set_down,
+    "bleat": _sfx_bleat, "growl": _sfx_growl, "crumble": _sfx_crumble, "egg_knock": _sfx_egg_knock, "egg_stir": _sfx_egg_stir, "set_down": _sfx_set_down,
     "cheer": _sfx_cheer, "scream": _sfx_scream, "strain": _sfx_strain, "unsheathe": _sfx_unsheathe,
 }
 SOUND_NAMES = tuple(SFX)
-VARIANTS = {"step": 4, "bird": 4, "lute": 3, "swim": 2, "wallrun": 2, "type": 3, "cheer": 2, "scream": 3}
+VARIANTS = {"bleat": 3, "step": 4, "bird": 4, "lute": 3, "swim": 2, "wallrun": 2, "type": 3, "cheer": 2, "scream": 3}
 
 
 def synth(name: str, variant: int = 0) -> np.ndarray:

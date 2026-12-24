@@ -13,6 +13,7 @@ from .sprites import SpriteImage
 # height in metres, walking speed, how near a walker may come before they step aside
 KINDS = {
     "sheep": dict(height=0.95, speed=0.6, shy=1.6, run=3.2),
+    "stray": dict(height=0.95, speed=0.5, shy=2.6, run=3.0),
     "cow": dict(height=1.5, speed=0.5, shy=1.3, run=1.4),
     "pig": dict(height=0.75, speed=0.6, shy=1.2, run=2.6),
     "chicken": dict(height=0.45, speed=0.7, shy=1.5, run=4.0),
@@ -46,8 +47,13 @@ class Animal:
             return False
         if world.crop[int(x), int(y)] > 0:
             return False
-        r = 0.45 if self.kind in ("cow", "sheep") else 0.2
+        r = 0.45 if self.kind in ("cow", "sheep", "stray") else 0.2
         return self.kind == "duck" or world.max_height_in_circle(x, y, r, self.z) <= self.z + 0.3
+
+    def _refuge(self, dx: float, dy: float, player) -> tuple:
+        """Where to run from somebody who is (-dx, -dy) away."""
+        away = math.atan2(dy, dx) + self.rng.uniform(-0.5, 0.5)
+        return self.x + 3.0 * math.cos(away), self.y + 3.0 * math.sin(away)
 
     def update(self, dt: float, world, player=None) -> None:
         if self.z is None:
@@ -58,8 +64,7 @@ class Animal:
             dx, dy = self.x - player.x, self.y - player.y
             d = math.hypot(dx, dy) or 0.01
             if d < self.spec["shy"] + 0.35 * math.hypot(player.vx, player.vy):
-                away = math.atan2(dy, dx) + rng.uniform(-0.5, 0.5)
-                self.target = (self.x + 3.0 * math.cos(away), self.y + 3.0 * math.sin(away))
+                self.target = self._refuge(dx, dy, player)
                 self.fleeing = 0.8
         if self.target is None:
             self.phase = (self.phase + dt * 0.7) % 1.0
@@ -262,6 +267,9 @@ def _bird(view, action, f, body, wing, head, beak, comb, swims):
 def _draw(kind, view, action, f):
     if kind == "sheep":
         return _quad(view, action, f, (232, 226, 208), (60, 52, 48), (66, 56, 50), (44, 34), wool=True)
+    if kind == "stray":                                     # Edda's mark on its back
+        return _quad(view, action, f, (232, 226, 208), (60, 52, 48), (66, 56, 50), (44, 34), wool=True,
+                     spots=[(-0.12, -0.24, 0.42, 0.34, (196, 44, 40))])
     if kind == "cow":
         brown = (96, 58, 38)
         return _quad(view, action, f, (226, 214, 196), (110, 70, 48), (190, 176, 158), (58, 42), horns=True,

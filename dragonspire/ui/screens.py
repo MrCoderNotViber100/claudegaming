@@ -13,6 +13,7 @@ from .. import save as savefile
 from ..quests import QUEST_ORDER, QUESTS, objective
 from . import Scene
 from .icons import coin_icon, item_icon
+from .hud import callers
 from .theme import ALARM, CREAM, GOLD, GOLD_DARK, INK, INK_SOFT, draw_panel, font, text, wrap
 from .widgets import Menu, MenuItem
 
@@ -530,13 +531,14 @@ class MapScene(Scene):
             return int(box.x + x * k), int(box.y + y * k)
 
         hover = None
+        waiting = callers(g)
         mpos = pygame.mouse.get_pos()
         for npc in g.npcs:
             if npc.title in ("Guard",):
                 continue
             c = P(npc.x, npc.y)
             pygame.draw.circle(surf, (30, 20, 10), c, 5)
-            pygame.draw.circle(surf, (110, 180, 240), c, 4)
+            pygame.draw.circle(surf, GOLD if npc in waiting else (110, 180, 240), c, 4)
             if math.hypot(c[0] - mpos[0], c[1] - mpos[1]) < 8:
                 hover = npc
         for label, r in self.label_spots(surf):
@@ -565,6 +567,7 @@ class MapScene(Scene):
         text(surf, "Eldmoor", font(32, bold=True), (110, 30, 24), (lb.centerx, lb.y + 16), anchor="midtop")
         y = lb.y + 70
         for sym, desc, col in (("arrow", "You", (200, 30, 30)), ("dot", "Townsfolk", (110, 180, 240)),
+                               ("dot", "They have work for you", GOLD),
                                ("diamond", "Objective", GOLD)):
             if sym == "arrow":
                 pygame.draw.polygon(surf, col, [(lb.x + 30, y + 2), (lb.x + 40, y + 18), (lb.x + 20, y + 18)])

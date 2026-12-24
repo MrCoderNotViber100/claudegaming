@@ -9,7 +9,7 @@ import numpy as np
 import pygame
 
 from ..materials import M
-from ..quests import QUESTS, active_quests, objective
+from ..quests import QUESTS, active_quests, calls, objective
 from ..textures import material_colors
 from .icons import coin_icon
 from .theme import CREAM, GOLD, GOLD_DARK, font, rendered, rich, text, wrap
@@ -124,6 +124,24 @@ def draw_compass(game, surf) -> None:
     pygame.draw.line(surf, GOLD, (W // 2, y0 - 2), (W // 2, y0 + 6), 2)
 
 
+def callers(game) -> list:
+    """Everybody who has work to give, or waits for news of it."""
+    return [n for n in game.npcs if calls(game.state, n.id)] if game.tale is None else []
+
+
+def draw_calls(game, surf) -> None:
+    """A golden sign over the heads of people one ought to talk to."""
+    cam = game.player.camera()
+    for n in callers(game):
+        d = math.hypot(n.x - cam.x, n.y - cam.y)
+        top = n.z + n.height + 0.25
+        if d > 26 or n.talking or n.bark is not None or not game.world.line_of_sight(cam.x, cam.y, cam.z, n.x, n.y, top):
+            continue
+        at = game.to_screen(n.x, n.y, top + 0.06 * math.sin(game.time * 2.5))
+        if at is not None:
+            text(surf, "!", font(int(max(22, min(46, 150 / max(d, 1.0)))), bold=True), GOLD, at[:2], anchor="midbottom", shadow=(40, 24, 8))
+
+
 def draw_minimap(game, surf) -> None:
     W = surf.get_width()
     p = game.player
@@ -135,13 +153,14 @@ def draw_minimap(game, surf) -> None:
     sy = p.y * MINI_SCALE - MINI / 2
     view.blit(big, (-sx, -sy))
     # named NPC dots
+    waiting = callers(game)
     for npc in game.npcs:
         if npc.title in ("Guard",):
             continue
         dx, dy = (npc.x * MINI_SCALE - sx), (npc.y * MINI_SCALE - sy)
         if 0 <= dx < MINI and 0 <= dy < MINI:
             pygame.draw.circle(view, (40, 30, 20), (int(dx), int(dy)), 4)
-            pygame.draw.circle(view, (120, 190, 240), (int(dx), int(dy)), 3)
+            pygame.draw.circle(view, GOLD if npc in waiting else (120, 190, 240), (int(dx), int(dy)), 3)
     for mx, my, color, label in game.compass_markers():
         dx, dy = mx * MINI_SCALE - sx, my * MINI_SCALE - sy
         cx, cy = MINI / 2, MINI / 2
@@ -340,6 +359,7 @@ def draw_hud(game, surf) -> None:
         txt = "  ".join(f"{st.count(i)} {i}" for i in quick)
         text(surf, f"[Q] use  ({txt})", font(15), (220, 206, 180), (110, H - 81), anchor="midleft",
              shadow=(0, 0, 0))
+    draw_calls(game, surf)
     game.draw_barks()
     # interaction prompt
     target = game.interact_target()

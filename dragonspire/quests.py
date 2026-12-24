@@ -34,6 +34,11 @@ QUESTS = {
         2: "Return to Sister Maeve",
         3: "Completed",
     }),
+    "flock": dict(title="Edda's Strays", final=3, stages={
+        1: "Walk Edda's strays home to her pasture ({strays}/3)",
+        2: "Tell Edda that they are home",
+        3: "Completed",
+    }),
     "vengeance": dict(title="Dragon's Vengeance", final=7, stages={
         1: "Bring six people down from the burning roofs ({saved}/6)",
         2: "Find Pip: climb to the top of the keep",
@@ -46,7 +51,14 @@ QUESTS = {
         7: "Three days later",
     }),
 }
-QUEST_ORDER = ["vengeance", "main", "walls", "bell", "pages", "kite"]
+QUEST_ORDER = ["vengeance", "main", "walls", "bell", "pages", "kite", "flock"]
+# who has work to give, and which
+GIVERS = {"hilde": "walls", "maeve": "bell", "tomas": "pages", "pip": "kite", "edda": "flock"}
+
+
+def calls(state, who: str) -> bool:
+    """Has somebody work to give, or is there something to tell them?"""
+    return who in GIVERS and state.quest_stage(GIVERS[who]) in (0, 2)
 
 
 def objective(state, qid: str, stage: int | None = None) -> str:
@@ -54,10 +66,11 @@ def objective(state, qid: str, stage: int | None = None) -> str:
     now = state.quest_stage(qid)
     stage = now if stage is None else stage
     if stage < now:
-        count = dict(scales=3, pages=5, towers=4, saved=6)
+        count = dict(scales=3, pages=5, towers=4, saved=6, strays=3)
     else:
         count = dict(scales=state.count("dragon_scale"), pages=state.count("page"),
-                     towers=sum(1 for i in range(4) if state.flag(f"tower_{i}")), saved=int(state.stat("saved")))
+                     towers=sum(1 for i in range(4) if state.flag(f"tower_{i}")), saved=int(state.stat("saved")),
+                     strays=sum(1 for i in range(3) if state.flag(f"stray_{i}")))
     if qid == "vengeance" and stage == now == 5 and state.count("dragon_egg"):
         stage = "refused" if state.flag("refused") else "egg"
     return QUESTS[qid]["stages"].get(stage, "").format(**count)
