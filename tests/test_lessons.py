@@ -134,7 +134,9 @@ def test_lessons_can_be_turned_off_and_are_saved_with_the_game(game):
     assert GameState.from_dict(game.state.to_dict()).flag("learnt:roll")
 
 
-def test_the_second_tale_does_not_teach_walking(game):
+def test_the_second_tale_does_not_teach_walking_to_a_dragon_slayer(game):
+    from dragonspire import save as savefile
+    savefile.remember_first_story()
     game.begin_vengeance()
     game.top_scene().finish()
     game.scenes.clear()

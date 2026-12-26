@@ -529,7 +529,7 @@ class Game:
             st = self.state
             st.set_flag("dragon_slain")
             st.set_flag("ending_due")
-            savefile.unlock_vengeance()
+            savefile.remember_first_story()
             for npc in self.npcs:
                 npc.festive = True
             if st.quest_stage("main") < 8:

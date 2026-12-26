@@ -65,33 +65,55 @@ def put(g, x, y, z=None):
 
 
 # -------------------------------------------------------------- the way in
-def test_it_is_locked_until_the_first_story_is_over(game):
-    assert not savefile.vengeance_unlocked()
-    game.boot()
-    item = next(i for i in game.top_scene().menu.items if "Vengeance" in i.label)
-    assert not item.enabled
-    game.start_new_game()
-    game._dragon_event(("dead",))
-    assert savefile.vengeance_unlocked()
+def test_it_can_be_played_from_the_outset(game):
+    assert not savefile.first_story_told()
     game.boot()
     item = next(i for i in game.top_scene().menu.items if "Vengeance" in i.label)
     assert item.enabled
+    item.action()
+    assert isinstance(game.top_scene(), screens.VengeanceScene)
+    game.draw()
+    game.top_scene().menu.items[1].action()
+    skip(game)
+    assert game.tale.stage == 1 and game.state.count("dragonbane") == 1 and game.player.max_health == 125
 
 
-def test_an_old_save_with_a_dead_dragon_unlocks_it_too():
+def test_the_first_story_is_remembered_once_it_is_over(game):
+    game.start_new_game()
+    game._dragon_event(("dead",))
+    assert savefile.first_story_told()
+
+
+def test_who_begins_with_the_second_story_is_taught_the_moves(game):
+    for told in (False, True):
+        if told:
+            savefile.remember_first_story()
+        begin(game)
+        game.settings.hints = True
+        said = []
+        for _ in range(90):
+            game.step(1 / 30, InputState())
+            game.scenes.clear()
+            if game.lessons.said() is not None:
+                said.append(game.lessons.said()[0])
+        game.draw()
+        assert any("[W A S D]" in s for s in said) is not told
+
+
+def test_an_old_save_with_a_dead_dragon_counts_too():
     savefile.save_game({"state": {"flags": ["dragon_slain"]}})
-    assert savefile.vengeance_unlocked()
+    assert savefile.first_story_told()
 
 
-def test_a_new_game_does_not_lock_it_again():
-    savefile.unlock_vengeance()
+def test_a_new_game_does_not_make_one_forget():
+    savefile.remember_first_story()
     savefile.save_game({"state": {"flags": []}})
-    assert savefile.vengeance_unlocked()
+    assert savefile.first_story_told()
 
 
 def test_a_damaged_profile_is_no_disaster(home):
     (home / "profile.json").write_text('{"vengeance": 3, "endings": 12')
-    assert not savefile.vengeance_unlocked() and savefile.endings_seen() == ()
+    assert not savefile.first_story_told() and savefile.endings_seen() == ()
     (home / "profile.json").write_text('{"endings": [4, "mercy", {}]}')
     assert savefile.endings_seen() == ("mercy",)
     savefile.remember_ending("vengeance")
@@ -99,7 +121,7 @@ def test_a_damaged_profile_is_no_disaster(home):
 
 
 def test_from_the_title_to_the_burning_town(game):
-    savefile.unlock_vengeance()
+    savefile.remember_first_story()
     game.boot()
     title = game.top_scene()
     i = next(i for i, it in enumerate(title.menu.items) if "Vengeance" in it.label)
@@ -814,7 +836,7 @@ def test_from_the_credits_straight_into_the_second_story(game):
     game.start_new_game()
     game.scenes.clear()
     game.state.set_flag("dragon_slain")
-    savefile.unlock_vengeance()
+    savefile.remember_first_story()
     game.push_scene(screens.VictoryScene(game, dict(game.player.stats)))
     frames(game, 5, [key(pygame.K_v)])
     assert game.tale is None and isinstance(game.top_scene(), screens.VictoryScene)      # not by accident

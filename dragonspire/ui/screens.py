@@ -105,8 +105,7 @@ class TitleScene(Scene):
         self.menu = Menu([
             MenuItem("New Game", self.new_game),
             MenuItem("Continue", self.continue_game, enabled=has_save),
-            MenuItem("Dragon's Vengeance", lambda: game.push_scene(VengeanceScene(game)),
-                     enabled=savefile.vengeance_unlocked(), hint="Slay the dragon to open this tale"),
+            MenuItem("Dragon's Vengeance", lambda: game.push_scene(VengeanceScene(game))),
             MenuItem("Settings", lambda: game.push_scene(SettingsScene(game))),
             MenuItem("Controls", lambda: game.push_scene(ControlsScene(game))),
             MenuItem("Quit", game.quit),
@@ -176,6 +175,7 @@ class VengeanceScene(MenuScene):
             MenuItem("Back", self.back),
         ], width=320, y=int(game.screen.get_height() * 0.66))
         self.seen = savefile.endings_seen()
+        self.told = savefile.first_story_told()
 
     def draw(self, surf) -> None:
         if self.game.top_scene() is not self:
@@ -185,6 +185,9 @@ class VengeanceScene(MenuScene):
         _title(surf, self.heading, int(H * 0.2), 72)
         for i, line in enumerate(self.TEASER):
             text(surf, line, font(23), CREAM, (W // 2, int(H * 0.33) + 32 * i), anchor="center", shadow=(0, 0, 0))
+        if not self.told:
+            text(surf, "It takes place after the first story, and gives its ending away.", font(18), (220, 206, 180),
+                 (W // 2, int(H * 0.33) + 70), anchor="center", shadow=(0, 0, 0))
         self.menu.layout()
         self.menu.draw(surf)
         ends = "     ".join(ENDING_NAMES[e] if e in self.seen else "- - -" for e in savefile.ENDINGS)

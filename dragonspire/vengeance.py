@@ -61,6 +61,8 @@ class Vengeance:
         st.items = {i: n for i, n in old.items.items() if i in KEPT_ITEMS}
         st.items.setdefault("dragonbane", 1)
         st.flags = {f for f in old.flags if f in KEPT_FLAGS}
+        if not savefile.first_story_told():
+            st.set_flag("newcomer")                           # nobody has taught them the moves yet
         g.player.max_health = min(200.0, max(100.0, health))
         g.player.health = g.player.max_health
         st.notices.clear()

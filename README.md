@@ -6,7 +6,7 @@ The dragon **Vyrmathax, the Ash-Wing**, burns the village below the walls of Eld
 arrive the morning after. Run across the rooftops of the town and talk to its people. Climb
 towers, chase collectibles and race Master Wren's time trial. In the end you climb the
 Dragonspire and slay the dragon. Then its daughter comes for you, in a second story:
-**Dragon's Vengeance**.
+**Dragon's Vengeance**, which can also be played on its own from the start.
 
 Everything you see and hear is generated in code: textures, sprites, the dragon, the
 music and the sound effects. There are no asset files.
@@ -113,6 +113,7 @@ walls. It has five quest lines:
 - **The Silent Bell**: climb the bell tower and ring the bell.
 - **The Scholar's Pages**: recover Old Tomas's five pages from the rooftops.
 - **Pip's Kite**: fetch the kite from the tavern roof.
+- **Edda's Strays**: walk three stray sheep home to their pasture. Run, and they scatter.
 
 Coins are scattered over the roofs. **Master Wren's Rooftop Run** is an 11-banner time
 trial with gold, silver and bronze medals. A procedural soundtrack plays throughout, with
@@ -143,8 +144,8 @@ wounds.
 
 ## Dragon's Vengeance
 
-Kill the Ash-Wing and a second tale opens on the title screen (or press V in the credits). If
-you have finished the game before, it is open already.
+The second tale can be played from the outset: choose it on the title screen (or press V in the
+credits of the first). It takes place after the first story and gives its ending away.
 
 A year later the town is dancing round a straw dragon when one of the stars turns out not to be
 a star. **Cindrath, Daughter of Ash**, saw what happened to her father, and what Eldmoor took
@@ -182,6 +183,7 @@ remembers which ending you have seen.
 | `dragonspire/world.py`, `worldgen.py` | the height/material map and the town of Eldmoor |
 | `dragonspire/farmland.py`, `landscape.py`, `lair.py` | the village and fields, scenery shared by all, the dragon's nest |
 | `dragonspire/player.py` | first-person physics and every parkour move |
+| `dragonspire/flock.py` | the shepherdess's strays and how to drive them |
 | `dragonspire/lessons.py` | hints on the moves, each when it would help and never to somebody who knows it |
 | `dragonspire/npc.py`, `dialogue.py`, `story.py` | townsfolk, the dialogue engine and all the dialogue |
 | `dragonspire/npc_anim.py`, `animals.py` | how people move at work and play; the livestock |

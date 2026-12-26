@@ -67,7 +67,7 @@ def delete_save(slot: str = "save") -> None:
 
 # ------------------------------------------------------- what outlives a save
 def _profile() -> dict:
-    """What has been unlocked and seen, whatever becomes of the saves."""
+    """What has been finished and seen, whatever becomes of the saves."""
     try:
         data = json.loads(save_path("profile").read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeDecodeError):
@@ -75,7 +75,7 @@ def _profile() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def vengeance_unlocked() -> bool:
+def first_story_told() -> bool:
     """Has the first game been finished (in this version or in an earlier one)?"""
     if _profile().get("vengeance") is True:
         return True
@@ -84,7 +84,7 @@ def vengeance_unlocked() -> bool:
     return isinstance(flags, list) and "dragon_slain" in flags
 
 
-def unlock_vengeance() -> None:
+def remember_first_story() -> None:
     save_game({**_profile(), "vengeance": True}, "profile")
 
 

@@ -312,6 +312,8 @@ def draw_tale(game, surf) -> None:
         _bar(surf, W // 2 - 260, y, 520, 14, frac, color)
         text(surf, words, font(16, bold=True), CREAM, (W // 2, y + 22), anchor="midtop", shadow=(0, 0, 0))
         y -= 76
+    if said is None and (lesson := game.lessons.said()) is not None:
+        draw_lesson(surf, lesson, min(H - 114, y + 32))
 
 
 def prompt_words(target) -> tuple:

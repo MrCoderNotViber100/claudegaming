@@ -14,7 +14,7 @@ from .npc import _angle_diff
 PEN = (129, 142, 148, 151)                                    # her pasture, wall included
 _MX, _MY = float((PEN[0] + PEN[2]) // 2), float((PEN[1] + PEN[3]) // 2)
 GATES = (((_MX, PEN[1] + 0.5), (0, 1)), ((PEN[2] - 0.5, _MY), (-1, 0)), ((PEN[0] + 0.5, _MY), (1, 0)))
-SPOTS = ((121.5, 129.5), (153.0, 158.0), (168.0, 130.0))      # where they stand about
+SPOTS = ((152.5, 135.0), (153.0, 158.0), (168.0, 130.0))      # where they stand about
 KNOWS, DRIVEN = 8.0, 9.0                                      # metres to a gap it goes for; to a sheep one is driving
 LOST, UNSEEN = 14.0, 40.0                                     # so far from its spot, and from the player, it comes back
 PRAISE = ("That's one! Slowly, slowly!", "Two! You've a gift for this!", "Forty-five! All of them! Come here, you!")

@@ -87,7 +87,8 @@ class Lessons:
 
     def update(self, dt: float, inp, events) -> None:
         self._watch(dt, inp, events)
-        if self.game.tale is not None or not self.game.settings.hints:
+        tale = self.game.tale
+        if not self.game.settings.hints or tale is not None and (tale.stage > 5 or not self.game.state.flag("newcomer")):
             self.showing = None
             return
         if self.showing is not None:
